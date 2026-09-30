@@ -11,8 +11,13 @@ Deterministic output gets unit tests (see `testing.md`); model output gets evals
 | Extracting durable facts from a session trace | Fast | Misses a real lesson, or files noise and trivia |
 | Deciding that a new fact supersedes an old one | Fast | Stale fact kept alive, or a still-true fact buried |
 | Detecting implicit signals (corrections, reverts, re-discoveries) | Observe | Wrong signal counts leading to wrong optimizations |
-| Proposing harness changes (instructions, skills, hooks) | Slow | PRs that are wrong, redundant, or would be rejected |
-| Ranking the wake-up block | Fast | Useful memories crowded out by dead weight |
+| Proposing harness changes along the ladder (v1: skills, rules files, AGENTS.md rules, including removals) | Slow | PRs that are wrong, redundant, or would be rejected |
+| Ranking the wake-up block | Fast | Useful memories crowded out by dead weight. *Note (2026-09-30): v1 ranking is deterministic server code (pinned, then recency and in-links), so it is unit-tested; this row applies only if ranking later becomes model-driven.* |
+| **What the condenser keeps** (the engine's input) | Fast | Lessons that exist in the transcript but are invisible to the engine because their category was dropped |
+
+## Ablations (rule 19)
+
+Model-quality defaults are chosen by pre-registered ablations: the arms, datasets, metrics and decision rule are all written down **before** any arm runs. The first is the condenser study, `docs/plans/02-laptop-app-fast-lane/condenser-ablation.md`. It uses a synthetic planted-lesson set (each category carries a lesson visible only there), judged real sessions split into dev and holdout, and the rule "cheapest arm within 5% of the best recall". New ablations copy that structure.
 
 ## Writing Evals
 

@@ -20,6 +20,10 @@ Surfaces with known failure modes to check early:
 - **Hooks**: a hook that errors or hangs must degrade silently (exit 0), so hook bugs show up as *missing* context rather than as errors. Check the hook's own log output.
 - **Search quality**: compare keyword-only and vector-only results before blaming the RRF merge; a NULL embedding means the backfill task has not run yet.
 - **Permissions**: reproduce through the single `Scope` function, never by editing ad-hoc SQL.
+- **Daemon "unauthorized" or "command not found"**: launchd does not load shell profiles. The daemon gets no `HARNESS_API_KEY` from `~/.zshrc`, and may have a shorter `PATH` that can't find `claude` or `gh`. Check the daemon's environment (in `harness doctor` output), not your terminal's.
+- **Engine filed nothing**: check the condenser tripwire first. A condensed file far smaller than usual relative to the raw transcript means the transcript format probably changed. Then read the run's `--output-format json` record in `~/.harness/logs/`.
+- **Engine loop** (the queue keeps refilling): an engine run triggered our hooks. Confirm `HARNESS_ENGINE=1` is set on the spawned process and that the run uses `--no-session-persistence`.
+- **Server DB errors about prepared statements**: the connection string points at Supabase's transaction-mode pooler. Use a direct connection or session mode (see `api.md`).
 
 ## Writing Error-Log Entries
 

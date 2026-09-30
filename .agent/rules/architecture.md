@@ -2,29 +2,58 @@
 
 How the system is structured, which way dependencies point, and where new code goes. AGENTS.md is the executive summary; this file holds the detail for architecture.
 
-## Product Shape (design so far, not yet an approved spec)
+The full design lives in `docs/plans/00-architecture/spec.md`. This file keeps the parts an agent needs while coding.
 
-harness-engineer is an app deployed to a repo. It gives that repo's coding agents shared memory and search, and improves their harness in two lanes:
+## Product Shape (decided 2026-09-30; full reasoning in the 00-architecture spec)
+
+**A hybrid of "smart laptops" and a thin server.** Every teammate runs the laptop app, and the team shares one thin server.
+
+| Component | Runs on | Does | Never does |
+|---|---|---|---|
+| **Laptop app** (`harness` binary: hooks + `harness daemon`) | Each teammate's Mac (LaunchAgent) | Captures sessions through shim hooks, condenses transcripts, runs the **engine** (headless `claude -p`) for the fast lane and, later, the slow lane | Sends raw transcripts anywhere (rule 18) |
+| **Thin server** (`harness-server`) | Fly.io | Key checks, the `Scope` visibility rule, memory rules, hybrid search, wake-up block, 5 MCP tools, access log, embeddings backfill | LLM calls; holding transcripts |
+| **Database** | Postgres + pgvector (Supabase Cloud Pro by default; swappable for any Postgres by changing `DATABASE_URL`) | Stores and searches everything | — |
 
 | Lane | When | Works on | Produces |
 |---|---|---|---|
-| **Fast** | Minutes after each session ends | One session's trace + the memory store | Memories filed, stale ones superseded, wake-up ranking updated |
-| **Slow** | Nightly or weekly | Many sessions + the repo itself | Harness changes (instructions, skills, hooks, processes) proposed as PRs |
+| **Fast** | About 10 minutes after a session ends (debounced, batched per repo) | One condensed session + the memory store | Memories filed or superseded through the MCP tools |
+| **Slow** (sub-project 03) | Nightly | Many sessions + shared signal summaries + the repo | PRs moving knowledge along the context-cost ladder |
 
-The feedback signal is **implicit trace signals**: corrections, reverts, repeated tool failures, re-discovered facts, tests going from fail to pass, turns to finish, plus the memory access log.
+**Context-cost ladder.** The slow lane moves knowledge up and down it based on evidence:
 
-The **deployment form is an open research question**: GitHub App, GitHub Actions, a background desktop app, hooks-only, a self-hosted worker, and others. See `docs/research/` once the research lands. Decisions made so far:
+1. memory
+2. wake-up block
+3. skill
+4. path-scoped rule
+5. AGENTS.md rule
+6. hook / permission
 
-- Rust, Supabase Postgres + pgvector (no graph DB), Voyage embeddings.
-- One memory per fact (`name`, `description`, `type`, markdown `body`), `project` or `private` visibility, `pinned`, soft delete, a revision row per edit, `memory_links` from `[[name]]`, `superseded_by`/`superseded_at`, and an append-only access log.
-- Five MCP tools: `memory_search`, `memory_get`, `memory_write` (with an optional `supersedes`), `memory_update` (requires `base_revision`), `memory_archive`.
-- Hybrid search: Postgres full-text + pgvector merged by Reciprocal Rank Fusion, falling back to keyword-only.
-- Per-user API keys stored as SHA-256 hashes; tables live in a private schema with RLS on and no policies; admin runs only through server subcommands.
+Rungs 1–2 change automatically. Rungs 3–5 change only by PR; that is v1 scope. Rung 6 is deferred.
+
+**Scoreboard:** implicit trace signals (corrections, reverts, repeated tool failures, re-discovered facts, test fail→pass, turns to finish) plus the access log.
+
+### Decisions made so far (still in force)
+
+- Rust; Postgres + pgvector (not a graph DB, MongoDB or GraphQL layer); Voyage embeddings (`voyage-4`, 1024 dimensions by default).
+- One memory per fact (`name`, `description`, `type`, markdown `body`); `project` or `private` visibility; `pinned`; soft delete; a revision row per edit; `memory_links` from `[[name]]`; `superseded_by`/`superseded_at`; an append-only access log; `source` ∈ `agent | human | import | engine`.
+- Five MCP tools: `memory_search`, `memory_get`, `memory_write` (optional `supersedes`), `memory_update` (requires `base_revision`), `memory_archive`.
+- Hybrid search: Postgres full-text + pgvector, merged by Reciprocal Rank Fusion, falling back to keyword-only.
+- Per-user API keys stored as SHA-256 hashes; tables in a private `harness` schema with RLS on and no policies; admin only through server subcommands.
 - A size-capped, server-ranked wake-up block injected by the SessionStart hook.
+
+### Documented decisions (deliberately not numbered rules)
+
+The user chose to record these as decisions rather than non-negotiables. Follow them unless a spec changes them (rule 8).
+
+- **The server makes no LLM calls.** All model calls run on laptops through the engine, so the server holds no Anthropic key.
+- **Engine isolation recipe.**
+  - Run from a neutral empty folder (never inside the repo), with `HARNESS_ENGINE=1` so our hooks do nothing.
+  - Flags: `--tools "Read"`, `--mcp-config` (harness only) with `--strict-mcp-config`, `--no-session-persistence`, `--permission-prompts none`, `--max-turns`, `--output-format json`.
+  - Auth is the user's subscription in v1.
 
 ## Proposed Product Principles (NOT adopted; open for negotiation, rule 7)
 
-These came out of design discussion. The user explicitly deferred them, so they are **not** rules. Do not enforce them in code or reviews until the user adopts them, and they may be changed or dropped.
+These came out of design discussion. The user explicitly deferred them, so they are **not** rules. Do not enforce them in code or reviews until the user adopts them, and they may be changed or dropped. (Principle 3 overlaps with the engine recipe above, which *is* decided; the principle's broader form is not.)
 
 1. Harness changes (instructions, skills, hooks, config) ship only via human-approved PR; only memory-level changes auto-apply.
 2. Every engineer change carries provenance (session ids + signals).
@@ -37,31 +66,39 @@ These came out of design discussion. The user explicitly deferred them, so they 
 ## Dependency Rules
 
 - `harness-core` depends on no other workspace crate and does no I/O.
-- `harness-server` and `harness-cli` depend on `harness-core` and never on each other (rule 9); the CLI talks to the server only over HTTP.
-- External services are reached only through their adapter module (rule 11): `db` (sqlx), `embed` (Voyage), `llm` (Anthropic), `github`.
+- `harness-server` and `harness-cli` depend on `harness-core` and never on each other (rule 9); the CLI and daemon talk to the server only over HTTP (REST or MCP).
+- External services are reached only through their adapter module (rule 11):
+  - Server: `db` (sqlx) and `embed` (Voyage).
+  - Laptop: `engine` (the `claude -p` subprocess), `server_client` (HTTP) and `github` (`gh`, sub-project 03).
 
 ## Layering
 
 ```
-harness-cli ──HTTP──▶ harness-server
-     │                  ├─ http/ + mcp/     (axum routes, rmcp tools: thin, async)
-     │                  ├─ domain/          (use cases: take Scope, call adapters)
-     │                  └─ adapters/        (db, embed, llm, github: all I/O)
-     └──────────┬───────┘
-          harness-core                      (types, pure logic: sync, no I/O)
+harness-cli (laptop)                         harness-server (Fly)
+ ├─ commands/  setup, init, doctor, search,   ├─ http/v1/ + mcp/   (thin, async)
+ │             import, status, pause          ├─ domain/           (use cases; take Scope)
+ ├─ hooks/     session-start, end (shim)      └─ adapters/         (db, embed)
+ ├─ daemon/    queue, debounce, scheduler
+ └─ adapters/  engine, server_client, github
+            └──────────────┬──────────────────────┘
+                     harness-core   types, condenser, secret scanner, link parser,
+                                    RRF merge, wake-up packer, config merge (sync, no I/O)
 ```
 
-Decision/IO split: parsing, ranking, secret scanning, link extraction and config merging are pure functions in `harness-core` (rule 10); handlers orchestrate and adapters perform I/O.
+Decision/IO split: every parser, ranker, scanner, merger and the **transcript condenser** are pure functions in `harness-core` (rule 10). Handlers orchestrate and adapters perform I/O.
 
 ## Where New Code Goes
 
 | Adding… | Put it in… |
 |---|---|
 | A shared type or enum used by server and CLI | `crates/harness-core/src/` |
-| Pure logic (parsing, scoring, scanning, merging) | `crates/harness-core/src/` |
+| Pure logic (parsing, scoring, scanning, merging, condensing) | `crates/harness-core/src/` |
 | A new MCP tool | `crates/harness-server/src/mcp/` (args struct) + `domain/` (logic) |
 | A REST route for hooks or the CLI | `crates/harness-server/src/http/v1/` |
-| A query | the `db` adapter, using `sqlx::query!` |
+| A query | the server's `db` adapter, using `sqlx::query!` |
 | A schema change | a new file in `migrations/`; never edit an applied migration |
 | A teammate-facing command | `crates/harness-cli/src/commands/` |
-| A research finding or design decision | `docs/research/` or `docs/superpowers/specs/` |
+| Daemon behavior (queue, scheduling, engine runs) | `crates/harness-cli/src/daemon/` |
+| A design for a sub-project | `docs/plans/NN-feature/spec.md` |
+| An experiment plan (e.g. an ablation) | `docs/plans/NN-feature/<name>.md` |
+| A research finding | `docs/research/YYYY-MM-DD-slug.md` |

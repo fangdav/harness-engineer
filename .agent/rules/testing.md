@@ -25,8 +25,11 @@ How the Rust workspace is tested and what must have tests. AGENTS.md is the exec
 | `Scope` visibility | `#[sqlx::test]` | Private memories hidden from others, non-members rejected, archived and superseded rows hidden, stale `base_revision` rejected, duplicate names rejected, `supersedes` atomic |
 | MCP tools | End-to-end | Every tool, success and error text |
 | Real agents | Manual acceptance | Claude Code and Codex both see the wake-up block and can search, write and supersede |
+| **Transcript condenser** (sub-project 02) | Unit with synthetic JSONL fixtures | Every config flag; **unknown fields and unknown entry types are ignored, not errors**; truncation limits; the size-ratio tripwire; resumed sessions (processing from a byte offset) |
+| **Daemon queue** (02) | Unit + temp-dir integration | At-least-once delivery (an item is deleted only after the engine exits 0), 10-minute debounce, per-repo batching, daily cap, `HARNESS_ENGINE=1` makes hooks do nothing |
+| **Engine runner** (02) | Integration with a **fake `claude`** | A stub script placed first on `PATH` emits canned `--output-format json`, so the recipe's flags, timeouts and error paths are tested without any model call |
 
-Model outputs (fast-lane extraction, slow-lane proposals) are evaluated, not unit-tested; see `agent-evals.md`.
+Model outputs (fast-lane extraction, slow-lane proposals) are evaluated, not unit-tested; see `agent-evals.md`. The condenser's *content* defaults are settled by the ablation study in `docs/plans/02-laptop-app-fast-lane/condenser-ablation.md` (rule 19).
 
 ## Patterns
 

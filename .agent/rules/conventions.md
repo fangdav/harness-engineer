@@ -28,19 +28,32 @@ Planned once implementation starts:
 ```
 crates/
 ├── harness-core/     # shared types (Memory, Visibility, MemoryType, Scope), secret scanner, link parser
-├── harness-server/   # axum + rmcp server, sqlx queries, fast-lane worker, `harness-server admin …`
-└── harness-cli/      # `harness` binary: setup, deploy, doctor, search, import, hook subcommands
+├── harness-server/   # axum + rmcp server, sqlx queries, embeddings backfill, `harness-server admin …` (no LLM calls)
+└── harness-cli/      # `harness` binary: setup, init, doctor, search, import, status, hook subcommands, `harness daemon`
 migrations/           # sqlx migrations (private `harness` schema)
 .sqlx/                # committed sqlx offline query cache
-docs/superpowers/specs/  # approved design specs
+evals/                # synthetic eval sets + dated results (see agent-evals.md)
+docs/plans/
+├── README.md                     # roadmap index and status of every sub-project
+├── 00-architecture/spec.md       # whole-system design and decision log
+├── 01-thin-server-and-install/   # spec.md (+ plan.md once written)
+├── 02-laptop-app-fast-lane/      # spec.md, condenser-ablation.md
+├── 03-slow-lane-signals/  04-menubar-ui/  05-close-the-loop/
+└── change_logs/
 ```
+
+(Supersedes the earlier `docs/superpowers/specs/` location: the user chose to keep specs in feature folders under `docs/plans/`.)
 
 ## Naming
 
 - **Crates** are `harness-core`, `harness-server` and `harness-cli`, never bare `core`: a crate named `core` shadows Rust's built-in `core` crate.
 - **Binaries**: `harness` (teammate CLI) and `harness-server`.
 - **Rust**: `snake_case` for modules, functions and files; `CamelCase` for types; enums for closed sets (`Visibility`, `MemoryType`, `Source`) instead of strings.
-- **Docs**: `docs/<area>/YYYY-MM-DD-kebab-slug.md` for dated artifacts (specs, research, change logs, error logs).
+- **Docs**: `docs/<area>/YYYY-MM-DD-kebab-slug.md` for dated artifacts (research, change logs, error logs). Specs are **not** dated in the filename: `docs/plans/NN-feature/spec.md`, with a status and date header at the top of the file. `NN` is the roadmap order.
+- **Laptop files** (product runtime layout):
+  - `~/.config/harness/config.toml` (server URL, engine settings) and `~/.config/harness/credentials` (API key, mode 0600).
+  - `~/.harness/queue/` (one file per queued session), `~/.harness/work/` (condensed transcripts, deleted after each run), `~/.harness/logs/` and `~/.harness/state/` (per-session processed offsets).
+  - `.harness/config.toml` in each opted-in repo holds its project slug, and is committed.
 - **Memory names** (product data): kebab-case slugs, unique per project; `[[name]]` is the link syntax.
 
 ## Formatting & Lint

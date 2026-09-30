@@ -1,0 +1,312 @@
+# 01 — Thin server + install
+
+**Status:** Draft, for user review (implementation-ready once approved) · **Date:** 2026-09-30 · **Depends on:** nothing · **Architecture:** `../00-architecture/spec.md`
+
+Claims are marked ✅ (verified in-session), 📄 (cited by research) or ❓ (verify during implementation), per rule 6.
+
+## 1. Goal
+
+Stand up the **shared memory service** and the **one-command install**, so that every teammate's Claude Code and Codex sessions share searchable team memory, see a wake-up block at session start, and can read and write memories. The fight-stack pool is imported as the first project.
+
+There is **no AI anywhere in this sub-project.** The fast lane, the engine and the daemon belong to 02.
+
+### Acceptance criteria
+
+| # | Criterion |
+|---|---|
+| A1 | `harness-server` runs on Fly against Supabase Cloud Pro; `GET /healthz` returns 200. |
+| A2 | The admin creates a user, key and project; the teammate runs `harness setup --server … --key …`, and `harness doctor` prints all PASS. |
+| A3 | After `harness init --project fight-stack` in a repo, a new **Claude Code** session and a new **Codex** session both show the wake-up block. |
+| A4 | In both agents: `memory_search` returns keyword and meaning matches; `memory_get` shows links and backlinks; write, update and archive work; a stale `base_revision` is rejected; `supersedes` hides the old memory. |
+| A5 | `harness import ~/.claude/memory-pools/fight-stack --project fight-stack` imports every file that passes the secret scan. Counts are reported, and spot-checked `[[links]]` resolve. |
+| A6 | A git worktree of the repo resolves to the same project with no extra setup. |
+| A7 | With the server stopped, sessions still start within the hook timeout and show a one-line "team memory unreachable" note. |
+
+### Non-goals (later sub-projects)
+
+- Daemon, Stop/SessionEnd hooks, condenser, engine (02).
+- Signals, `promoted_to`, PRs (03).
+- UI (04).
+- API-key engine auth, a Linux daemon, a GitHub App, realtime push, rate limiting, renaming memories.
+
+## 2. Workspace
+
+```
+Cargo.toml                 # workspace, edition 2024
+crates/harness-core/       # types, secret scanner, link parser, RRF merge, wake-up packer, config merge (sync, no I/O)
+crates/harness-server/     # axum + rmcp + sqlx; http/v1, mcp, domain, adapters/{db,embed}; `admin` subcommands
+crates/harness-cli/        # `harness`: setup, init, doctor, search, get, import, hook session-start
+migrations/                # sqlx migrations
+.sqlx/                     # committed offline query cache
+```
+
+## 3. Data model (Postgres schema `harness`)
+
+All tables live in schema `harness`. **RLS is enabled with no policies** (only the server's own role connects), and the `pgvector` extension is on.
+
+```sql
+users           (id uuid pk, handle text unique not null, created_at timestamptz not null default now())
+api_keys        (id uuid pk, user_id uuid not null → users, key_hash bytea unique not null,
+                 label text, created_at timestamptz not null, last_used_at timestamptz, revoked_at timestamptz)
+projects        (id uuid pk, slug text unique not null, name text not null, created_at timestamptz not null)
+project_members (project_id → projects, user_id → users, role text not null check (role in ('member','admin')),
+                 primary key (project_id, user_id))
+
+memories (
+  id              uuid primary key,
+  project_id      uuid not null → projects,
+  visibility      text not null check (visibility in ('project','private')),
+  author_id       uuid not null → users,
+  name            text not null check (name ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  description     text not null check (length(description) between 1 and 300),
+  type            text not null check (type in ('user','feedback','project','reference')),
+  body            text not null check (octet_length(body) <= 65536),
+  pinned          boolean not null default false,
+  source          text not null check (source in ('agent','human','import','engine')),
+  revision        integer not null default 1,
+  fts             tsvector generated always as (
+                    setweight(to_tsvector('english', replace(replace(name,'-',' '),'_',' ')), 'A') ||
+                    setweight(to_tsvector('english', description), 'B') ||
+                    setweight(to_tsvector('english', body), 'C')) stored,
+  embedding       vector(1024),
+  embedding_model text,
+  superseded_by   uuid → memories,
+  superseded_at   timestamptz,
+  archived_at     timestamptz,
+  archive_reason  text,
+  created_at      timestamptz not null,
+  updated_at      timestamptz not null
+)
+unique (project_id, name)            where visibility = 'project'
+unique (project_id, author_id, name) where visibility = 'private'
+gin (fts);  btree (project_id, updated_at desc)
+
+memory_revisions (id bigserial pk, memory_id → memories, revision int not null, description text, body text,
+                  type text, edited_by → users, source text, edited_at timestamptz, unique (memory_id, revision))
+                  -- stores the PRIOR state on every update; current row + revisions = full history
+
+memory_links     (from_memory_id → memories on delete cascade, to_name text not null,
+                  primary key (from_memory_id, to_name));  btree (to_name)   -- backlinks
+
+access_log       (id bigserial pk, at timestamptz not null, user_id → users, project_id → projects null,
+                  kind text check (kind in ('wakeup','search','get','write','update','archive')),
+                  query text, memory_ids uuid[] not null default '{}', source text not null)
+                  btree (project_id, at)
+```
+
+Notes:
+
+- **Name charset.** ✅ The fight-stack pool has 898 memory files. 3 names use uppercase or a dot (`…perSecond…`, `…0.40…`), so the check allows `A–Z` and `.`. Lowercase kebab remains the convention for new names.
+- **Body cap of 64 KB.** ✅ The pool's largest body is 55 KB; the p99 is 17 KB.
+- **The `_team` project** is created by the first migration. `admin add-user` adds every new user to it.
+- **No vector index in v1.** An exact cosine scan is fast at this scale and avoids the recall loss of filtered approximate search. Add HNSW when a project passes roughly 50k memories.
+- **`vector(1024)`** matches ✅ `voyage-4`'s default dimension. Changing dimension needs a migration.
+- **Links resolve** within the same project first, then `_team`. Anything else is reported as unresolved.
+- **Name collisions.** A write fails if the name already exists in any memory **visible to the caller**. If another user later creates a project memory with the same name as someone's private one, `memory_get` returns the project memory and notes that a private one also exists.
+
+## 4. Scope (the single visibility rule)
+
+```rust
+pub struct Scope { pub user_id: Uuid, pub project_ids: Vec<Uuid> }   // requested project + _team
+```
+
+- **Built per request** from the `project` argument. It fails with "not a member of <slug>" or "unknown project <slug>".
+- **Every read** filters with one function-generated predicate: `project_id = ANY($1) AND (visibility = 'project' OR author_id = $2) AND archived_at IS NULL`. Search and wake-up also add `AND superseded_by IS NULL`.
+- **Writes** go to exactly the `project` passed, which may be `_team`.
+- **No other code builds visibility SQL.** Tests enumerate the cases (§12).
+
+## 5. MCP tools (`/mcp`, streamable HTTP)
+
+Every tool **requires `project`**. When it is missing, the error reads: *"pass `project` from the session-start note (e.g. `fight-stack`)"*. The server never guesses a default.
+
+| Tool | Args | Returns | Errors (say what to do next) |
+|---|---|---|---|
+| `memory_search` | `project`, `query`, `type?`, `limit?` (default 10, max 25) | `results[]`: `name, project, description, type, visibility, updated_at, snippet, score`; `related[]`: up to 3 one-hop link neighbours of the top 3 results; `note?` (e.g. "keyword-only: embeddings unavailable") | none beyond auth/scope |
+| `memory_get` | `project`, `name` | full memory + `revision`, `author`, `source`; `links[]` as `{name, description \| null}` (null = unresolved); `backlinks[]`; `superseded_by?` shown as a name with a "superseded by X" note | "no memory named X in <project>"; "archived: restore via admin" |
+| `memory_write` | `project`, `name`, `description`, `type`, `body`, `visibility?` (default `project`), `supersedes?` | `{name, revision: 1}` | "name exists: use memory_update"; "looks like a <kind> on line N: redact and retry"; "invalid name: use kebab-case"; "supersedes target X not found" |
+| `memory_update` | `project`, `name`, `base_revision`, `description?`, `body?`, `type?`, `pinned?` | `{revision}` | "stale: current revision is N; call memory_get, merge, retry"; secret error as above |
+| `memory_archive` | `project`, `name`, `reason` | `{archived: true}` | "no memory named X" |
+
+Behaviour:
+
+- **Writes and updates** run the secret scanner (§10), re-extract `[[links]]`, embed with a 3 s timeout (NULL on failure; §9), and log to `access_log`.
+- **`memory_update`** first inserts the prior state into `memory_revisions`, then bumps `revision`, all in one transaction guarded by `WHERE revision = base_revision`.
+- **`supersedes`** inserts the new row and sets `superseded_by`/`superseded_at` on the old row **in one transaction**.
+- **`source`** is `agent` for MCP writes, or `engine` when the request carries `X-Harness-Source: engine` (used by 02).
+- **Tool descriptions** are agent-facing guidance. For example, `memory_search`: *"Search team memory before assuming how this repo works."* `memory_write`: *"Search first; write durable, non-obvious facts future sessions need; one fact per memory."*
+
+## 6. REST API (`/v1`, Bearer auth except `/healthz`)
+
+| Route | Purpose | Used by |
+|---|---|---|
+| `GET /healthz` | DB ping | Fly health check, `doctor` |
+| `GET /v1/me` | `{handle, projects[]}` | `doctor`, `init` |
+| `GET /v1/wakeup?project=` | `{text}`: the fully rendered wake-up block | session-start hook |
+| `GET /v1/search?project=&q=&type=&limit=` | same as `memory_search` | `harness search` |
+| `GET /v1/memories/{project}/{name}` | same as `memory_get` | `harness get` |
+| `POST /v1/import` | `{project, memories[]}` up to 100 per batch; existing names are skipped and reported; `source = import`; `created_at` taken from frontmatter `metadata.modified` when present | `harness import` |
+
+Request body limit: 256 KB, or 8 MB for `/v1/import`.
+
+## 7. Search
+
+1. **Keyword.** `websearch_to_tsquery('english', q)`, ranked by `ts_rank_cd(fts, query)`, top 50 within scope.
+2. **Meaning.** Embed `q` with `input_type = query` (2 s timeout), then take the top 50 by `embedding <=> $v` within scope where the embedding is not NULL.
+3. **Merge.** Reciprocal Rank Fusion: `score = Σ 1 / (60 + rank)`, keeping the top `limit`. Pure function in `harness-core`.
+4. **Snippet.** `ts_headline` (one fragment, about 25 words) on a keyword hit; otherwise the first 160 characters of the body.
+5. **Related.** Outgoing links and backlinks of the top 3 results, excluding anything already listed, at most 3.
+6. **Fallback.** If embedding fails, use the keyword results alone and set `note`.
+
+## 8. Wake-up block
+
+- **Budget: 3,200 characters.** ✅ This is the same bound MemPalace uses for its always-loaded layer (`website/concepts/memory-stack.md`). It sits well under 📄 Claude Code's 10k-character and Codex's ~2.5k-token injection caps.
+- **Layout.**
+  - Header: project name and short instructions ("pass `project: "<slug>"` to memory tools; search before assuming; write durable team facts; search before writing; supersede stale facts").
+  - **Pinned** memories, using at most half the budget.
+  - **Ranked** memories: updated in the last 14 days first, ties broken by in-link count, grouped by `type`.
+  - Each line reads `- name — description`, with the description cut at 140 characters.
+  - A footer says how many more exist and suggests `memory_search`.
+- **Excludes** archived and superseded memories.
+- **Deterministic.** The packer is a pure `harness-core` function with boundary tests. The instruction text is a server constant, so it can change without any client update.
+
+## 9. Embeddings
+
+- **Interface.** A `trait Embedder { fn embed(&self, texts: &[String], kind: Kind) -> … }` where `Kind` is `Document` or `Query`. The only implementation is Voyage: `POST https://api.voyageai.com/v1/embeddings` with `model`, `input` and ✅ `input_type`.
+- **Model.** Configured by `HARNESS_EMBED_MODEL` (default `voyage-4`). ✅ It has 32k-token context and 1024 dimensions by default.
+- **Embedded text:** `name`, `description`, `body`.
+- **Backfill.** A server task runs every 5 minutes and re-embeds, in batches of 64, rows whose `embedding` is NULL or whose `embedding_model` differs from the configured model.
+
+## 10. Secret scanner (`harness-core`)
+
+**What it detects:**
+
+- PEM private key blocks.
+- Anthropic keys (`sk-ant-`), `sk-` style keys, AWS access key IDs (`AKIA…`), GitHub tokens (`ghp_`, `gho_`, `github_pat_`), Slack tokens (`xox?-`).
+- Our own `hk_` keys.
+- Postgres URLs with a password.
+- Generic `key|secret|token|password = <24+ char value>` assignments.
+- `0x` + 64 hex characters **only** when "private", "secret" or "key" appears on the same line. This avoids rejecting transaction hashes.
+
+**How it reports:**
+
+- It returns `Finding { kind, line }` and **never echoes the matched value**.
+- MCP writes are rejected with a message naming the kind and line.
+- `harness import` skips flagged files and lists them for the user to fix.
+
+## 11. Auth and admin
+
+- **Keys** are `hk_` + base62 of 32 random bytes, stored as SHA-256 in `key_hash` and shown once.
+- **Middleware** resolves the user and their memberships, and updates `last_used_at` at most once a minute. A revoked key gets `401 key revoked`; an unknown key gets `401`.
+- **Admin commands** (`harness-server admin …`) connect to the database directly and are never exposed over HTTP:
+
+| Command | Does |
+|---|---|
+| `migrate` | apply migrations |
+| `add-user <handle>` | create a user and add them to `_team` |
+| `add-key <handle> [--label]` | create a key and print it once |
+| `revoke-key <key-id>` | revoke a key |
+| `add-project <slug> [--name]` | create a project |
+| `add-member <slug> <handle> [--admin]` | add someone to a project |
+| `remove-member` | remove someone from a project |
+| `restore <project> <name>` | un-archive a memory |
+| `list` | list users, projects and key IDs; never secrets |
+
+## 12. Teammate CLI (`harness`)
+
+### `harness setup --server URL --key KEY`
+
+It is idempotent, and it makes a **timestamped backup of every file before merging into it**.
+
+1. Write `~/.config/harness/config.toml` (`server_url`) and `~/.config/harness/credentials` (mode 0600).
+2. Add a marked block to the shell profile (`~/.zshrc` for zsh, `~/.bashrc` for bash) that exports `HARNESS_API_KEY` from the credentials file. If the block already exists, replace it.
+3. Register MCP:
+   - **Claude Code:** `claude mcp add --scope user --transport http harness <url>/mcp --header "Authorization: Bearer ${HARNESS_API_KEY}"`.
+   - ❓ Check whether user-scope configs expand `${VAR}`. 📄 This is documented for project `.mcp.json`. If it isn't expanded, write the literal header instead.
+   - **Codex:** merge `[mcp_servers.harness]` with `url = "<url>/mcp"` and `bearer_token_env_var = "HARNESS_API_KEY"` into `~/.codex/config.toml` (✅ fields in `codex-rs/config/src/mcp_types.rs:378-387`).
+4. Install the SessionStart hook in `~/.claude/settings.json` and `~/.codex/hooks.json`: command `harness hook session-start`, timeout 5 s. Then tell the user that **Codex requires approving new hooks in `/hooks`** (✅ `codex-rs/hooks/src/engine/discovery.rs:678-720`).
+5. Run `harness doctor`.
+
+### `harness init --project SLUG`
+
+Checks membership through `/v1/me`, writes `.harness/config.toml` (`project = "SLUG"`), and tells the user to commit it. `fight-model` and `prediction-market` both commit `project = "fight-stack"`.
+
+### `harness doctor`
+
+Prints a PASS or FAIL line per check, and exits non-zero on any FAIL. Checks:
+
+- credentials file exists with mode 0600;
+- `/healthz` responds;
+- the key is valid (`/v1/me`);
+- the Claude MCP entry exists;
+- the Codex MCP entry exists;
+- both hooks are installed;
+- the current directory resolves to `.harness/config.toml` for a project the user belongs to;
+- a reminder about Codex hook trust (❓ whether trust state can be read programmatically).
+
+### `harness search <query>` / `harness get <name>`
+
+Human-facing wrappers over the REST API. The project comes from `.harness/config.toml`, or from `--project`.
+
+### `harness import <dir> --project SLUG [--dry-run]`
+
+- Reads `*.md` files except `MEMORY.md`, parsing frontmatter `name`, `description` and `metadata.type`.
+- A missing type defaults to `project` with a warning (✅ 1 such file in the pool).
+- Validates the name, runs the secret scan, and posts batches of 100.
+- Reports imported, skipped (already existed), flagged (secret) and invalid counts.
+
+### `harness hook session-start`
+
+1. Read the hook JSON from stdin.
+2. If `HARNESS_ENGINE=1`, exit 0 silently.
+3. Walk up from `cwd` to `.harness/config.toml`. If none is found, exit 0 silently.
+4. Call `GET /v1/wakeup`, with a **3 s total timeout**.
+5. Print `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"<text>"}}`. 📄 Codex mirrors this schema (❓ confirm with a real Codex session). On any failure, print the same shape with `"harness: team memory unreachable"`.
+6. **Always exit 0.**
+
+## 13. Server runtime and deployment
+
+- **Routes.** `axum` serves `/healthz`, `/v1/*`, and `/mcp`, which is the `rmcp` streamable HTTP service mounted as a tower service (📄 the rmcp README; ❓ confirm the current mounting API).
+- **Configuration.** Env vars `DATABASE_URL`, `VOYAGE_API_KEY`, `HARNESS_EMBED_MODEL` and `PORT`. No Anthropic key.
+- **Database connection.** Use a **direct connection or Supabase's session-mode pooler, never transaction mode.** ✅ Transaction mode "does not support prepared statements", which `sqlx` uses (supabase.com/docs/guides/database/connecting-to-postgres). A direct connection needs IPv6 or the IPv4 add-on (❓ Fly egress).
+- **Fly.io.**
+  - A multi-stage Dockerfile.
+  - `release_command = "harness-server admin migrate"`.
+  - **Minimum one machine always running**, so session-start hooks never wait on a cold start.
+  - Health check on `/healthz`.
+- **Logs.** Structured `tracing` JSON. Never log keys, memory bodies or query text; lengths and IDs only (rule 2).
+- **Client distribution.** `cargo-dist` publishes `harness` to GitHub Releases for macOS arm64/x86_64 and Linux, with a curl installer.
+
+## 14. Testing
+
+Per `.agent/rules/testing.md`:
+
+- **Unit tests (`harness-core`).** Secret scanner (every pattern, including the transaction-hash exception), link parser, RRF merge, wake-up packer (budget boundaries, pinned cap), and config merging (fixtures shaped like real `settings.json`, `hooks.json` and `config.toml`: preserves existing hooks, idempotent, writes a backup).
+- **`#[sqlx::test]`.** Every `Scope` case: private hidden from others, non-member rejected, archived and superseded hidden, `_team` visible to all, stale `base_revision`, duplicate names, atomic `supersedes`, a revision row written per update, links and backlinks.
+- **Fake `Embedder`.** Deterministic vectors, so the RRF and fallback paths are exercised. A live Voyage smoke test runs only when `VOYAGE_API_KEY` is set.
+- **MCP end to end.** An in-process server plus the `rmcp` client, covering all 5 tools and their error text.
+- **Import.** A synthetic pool fixture that includes a non-kebab name, a missing type and a planted fake secret.
+- **Acceptance.** A1–A7 by hand, with evidence recorded in a change log (`docs/plans/change_logs/`).
+- **Gate.** `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --workspace && cargo sqlx prepare --check`.
+
+## 15. Build order (input for the implementation plan)
+
+1. `harness-core`: types, scanner, link parser, RRF, packer, config merge (TDD).
+2. Migrations, the `db` adapter, `Scope`, and the `#[sqlx::test]` suite.
+3. Domain use cases, then the MCP tools, then REST.
+4. The `Embedder` trait, the Voyage adapter and the backfill task.
+5. Admin subcommands.
+6. CLI: `setup`, `init`, `doctor`, `hook session-start`, `search`/`get`, `import`.
+7. Deploy to Fly and Supabase, import the fight-stack pool, run acceptance A1–A7.
+
+## 16. Verify during implementation (❓)
+
+1. Whether Claude Code user-scope MCP headers expand `${HARNESS_API_KEY}`.
+2. That Codex accepts SessionStart output as `hookSpecificOutput.additionalContext`.
+3. Fly outbound IPv6 to a Supabase direct connection (otherwise use session mode).
+4. How to mount `rmcp`'s streamable HTTP service in the current version.
+5. Whether Codex hook-trust state is readable, for `doctor`.
+
+## 17. Carried forward (decided, built later)
+
+- **02:** `harness hook end`, the queue, the daemon, the condenser + ablation, the engine recipe on the user's subscription, cost controls. The only change made here for it is the `engine` source value and the `X-Harness-Source` header.
+- **03:** signal summaries (a new table), `promoted_to`, ladder PRs on rungs 3–5, checking closed PRs to avoid re-proposing rejected changes.

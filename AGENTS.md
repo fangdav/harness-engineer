@@ -1,15 +1,15 @@
 # AGENTS.md
 
-harness-engineer: an app you deploy to a repo that gives its coding agents (Claude Code, Codex) shared long-term memory and search, and keeps improving their harness from what it observes. Currently in research and design, with no product code yet.
+harness-engineer: a background app on each teammate's laptop plus a thin shared Rust server. Together they give a repo's coding agents (Claude Code, Codex) shared long-term memory and search, and keep improving their harness from observed sessions. Currently in design, with no product code yet.
 
 ## Codebase Map
 
-**Stack** (planned): Rust Cargo workspace (`tokio`, `axum`, `rmcp`, `sqlx`, `serde`, `reqwest`, `clap`), Supabase Postgres + pgvector, Voyage embeddings, Anthropic Messages API; client agents are Claude Code and Codex.
+**Stack** (planned): Rust Cargo workspace (`tokio`, `axum`, `rmcp`, `sqlx`, `serde`, `reqwest`, `clap`, `notify`); Postgres + pgvector (Supabase Cloud Pro by default); Voyage embeddings; a laptop engine that runs headless Claude Code (`claude -p`) on the user's subscription, launched by a macOS LaunchAgent; client agents are Claude Code and Codex.
 
 **Key directories:**
 
 - `.agent/rules/` — convention detail files (`conventions.md`, `testing.md`, `debugging.md`, `architecture.md`, `change-logs.md`, `api.md`, `agent-evals.md`, `design.md`); **read the matching file before working in that area**
-- `docs/plans/` — implementation plans and PRDs (write before building anything non-trivial); completed autonomous/large work gets a dated change log in `docs/plans/change_logs/`
+- `docs/plans/` — one folder per sub-project (`NN-feature/spec.md` plus its plans), roadmap in `docs/plans/README.md`; **read the relevant spec before building**; completed autonomous/large work gets a dated change log in `docs/plans/change_logs/`
 - `docs/error_log/` — debugging investigation logs (check before investigating any bug)
 - `docs/research/` — dated research reports that feed design decisions (read before proposing a product direction)
 
@@ -23,6 +23,7 @@ Non-negotiable for every change.
 2. **NEVER log or print key material, transcript bodies, or private memory contents.**
 3. **ALWAYS use synthetic data in tests and fixtures, never real session transcripts or real memories.**
 4. **NEVER paste real transcripts or memory-pool contents into committed docs without redacting them first.**
+18. **NEVER send raw session transcripts off the laptop; only memories and signal summaries reach the server.**
 
 ### Design Discipline
 
@@ -30,6 +31,7 @@ Non-negotiable for every change.
 6. **ALWAYS mark each claim in research and design docs as verified (with a source URL or `path:line`) or explicitly unverified.**
 7. **NEVER enforce the proposed product principles in `architecture.md` as rules; they are open for negotiation until the user adopts them.**
 8. **ALWAYS record a product decision with its reason in the relevant spec, and say so explicitly when reopening one.**
+19. **ALWAYS settle condenser contents and other model-quality defaults with a pre-registered ablation, never by assumption.**
 
 ### Architecture
 
