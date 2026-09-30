@@ -214,6 +214,34 @@ What changes is where compute runs and where the store lives. S2 and S5 are opti
 
 ---
 
+## 8. Decision update (2026-09-30, after discussion with the user)
+
+**Chosen direction: a hybrid of "smart laptops" and a thin server.** This combines S1/S2's simplicity with S3's team sharing.
+
+- **The laptop app (S1, with S2's menu bar later) runs on every teammate's machine.**
+  - Shim hooks capture sessions.
+  - The fast and slow lanes run **locally** on that teammate's own Claude Code or Codex.
+  - **Raw transcripts never leave the laptop.**
+  - What gets shared is memories and *signal summaries* (for example "`cargo test` failed 4× across 2 sessions: missing `--features db`").
+- **The shared layer is option C: a thin Rust server** (`axum` + `rmcp` + `sqlx`) in front of Postgres + pgvector.
+  - It stores and searches memories, signal summaries and the access log.
+  - It serves the remote MCP tools and the wake-up block.
+  - It makes **no LLM calls**; Voyage embeddings are its only outbound AI call.
+- **Database:** Supabase Cloud on the Pro tier by default.
+  - The free tier is ruled out: ✅ "Free projects are paused after 1 week of inactivity" (supabase.com/pricing).
+  - C uses only standard Postgres + pgvector, so moving to self-hosted Postgres means changing `DATABASE_URL` plus a dump and restore.
+  - Self-hosted Supabase is rejected: its Docker stack runs a dozen services C doesn't use.
+- **Two memory tiers:**
+  - Tier 1 is candidates from the fast lane, stored on the server.
+  - Tier 2 is the team harness, kept as markdown in the repo and changed only through PRs.
+
+**Rejected alternatives and why:**
+- **B, apps talking to Supabase directly.** The product's rules would be split across SQL policies, SQL functions and every laptop app, which invites version skew. Supabase's Rust clients are community-maintained only ✅ (`supabase-community/postgrest-rs`, `supabase-auth-rs`; official clients are JS, Python, Swift, Flutter and C#). The Voyage key would have to sit on every laptop, or in a TypeScript Edge Function.
+- **A, git as the shared store.** Kept as a fallback if running a server becomes a burden.
+- **S3's server-side fast lane and transcript upload.** Superseded by local compute. **This reopens the Sections 1–4 server design (rule 8).** Its data model, tools, auth and install flow carry over. The server-side AI worker and transcript store are dropped.
+
+---
+
 ## References
 
 **Claude Code** (all under `https://code.claude.com/docs/en/`):
