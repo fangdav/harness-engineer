@@ -11,6 +11,7 @@ harness-engineer: an app you deploy to a repo that gives its coding agents (Clau
 - `.agent/rules/` — convention detail files (`conventions.md`, `testing.md`, `debugging.md`, `architecture.md`, `change-logs.md`, `api.md`, `agent-evals.md`, `design.md`); **read the matching file before working in that area**
 - `docs/plans/` — implementation plans and PRDs (write before building anything non-trivial); completed autonomous/large work gets a dated change log in `docs/plans/change_logs/`
 - `docs/error_log/` — debugging investigation logs (check before investigating any bug)
+- `docs/research/` — dated research reports that feed design decisions (read before proposing a product direction)
 
 ## Rules
 
