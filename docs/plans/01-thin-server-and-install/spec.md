@@ -1,6 +1,6 @@
 # 01 — Thin server + install
 
-**Status:** Draft, for user review (implementation-ready once approved) · **Date:** 2026-09-30 · **Depends on:** nothing · **Architecture:** `../00-architecture/spec.md`
+**Status:** Approved 2026-09-30 ("start making this"); amended during planning (§18) · **Date:** 2026-09-30 · **Depends on:** nothing · **Architecture:** `../00-architecture/spec.md`
 
 Claims are marked ✅ (verified in-session), 📄 (cited by research) or ❓ (verify during implementation), per rule 6.
 
@@ -58,7 +58,7 @@ memories (
   visibility      text not null check (visibility in ('project','private')),
   author_id       uuid not null → users,
   name            text not null check (name ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
-  description     text not null check (length(description) between 1 and 300),
+  description     text not null check (length(description) between 1 and 2000),
   type            text not null check (type in ('user','feedback','project','reference')),
   body            text not null check (octet_length(body) <= 65536),
   pinned          boolean not null default false,
@@ -310,3 +310,18 @@ Per `.agent/rules/testing.md`:
 
 - **02:** `harness hook end`, the queue, the daemon, the condenser + ablation, the engine recipe on the user's subscription, cost controls. The only change made here for it is the `engine` source value and the `X-Harness-Source` header.
 - **03:** signal summaries (a new table), `promoted_to`, ladder PRs on rungs 3–5, checking closed PRs to avoid re-proposing rejected changes.
+
+## 18. Changes made during implementation planning (2026-09-30, rule 8)
+
+Writing the plan against the real libraries and the real fight-stack pool changed these details.
+
+| Section | Change | Why |
+|---|---|---|
+| §3 description | Cap raised from 300 to **2,000** characters. Agent guidance still says "aim for under 200", and the wake-up block cuts at 140. | ✅ 296 of 905 pool descriptions exceed 300 (median 251, max 1,579). A 300 cap would reject a third of the import. |
+| §4 Scope | The visibility predicate is **one SQL function, `harness.is_visible(...)`**, defined in the migration and called by every read query. | `sqlx::query!` needs literal SQL, so a Rust function can't build the predicate. A single DB function keeps one chokepoint and works with compile-time checking. |
+| §3, §9 pgvector | Queries that bind or compare `vector` values use runtime `sqlx::query` instead of the `query!` macro. | The macros can't type-check the `vector` parameter type. Everything else stays macro-checked. |
+| §9 Embedder | An `enum Embedder { Voyage, Fake, Disabled }` instead of a trait object. | No `async-trait` dependency or boxing; tests and local development use `Fake`, and a missing key means `Disabled` (keyword-only search). |
+| §7 snippet | `ts_headline` for every result. With no keyword match it returns the start of the body. | Same effect as "first 160 chars" with one code path. |
+| §11 keys | `hk_` + 64 hex characters from two UUIDv4s (244 random bits from the OS RNG). | Drops the `rand` and `base62` dependencies; still unguessable. |
+| §13 MCP | `rmcp`'s Streamable HTTP server **only accepts loopback `Host` headers by default**. The public Fly hostname must go into `HARNESS_ALLOWED_HOSTS`. | ✅ `StreamableHttpServerConfig::allowed_hosts` (rmcp v3.5.0, `transport/streamable_http_server/tower.rs:101-110`). Without it, every production MCP call is rejected. |
+| §13 MCP sessions | Uses `LocalSessionManager` (in-memory sessions), so Fly runs **exactly one machine** (min = max = 1). | Scaling out would need sticky sessions or stateless mode, which is out of scope for v1. |
