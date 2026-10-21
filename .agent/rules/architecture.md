@@ -17,7 +17,7 @@ The full design lives in `docs/plans/00-architecture/spec.md`. This file keeps t
 | Lane | When | Works on | Produces |
 |---|---|---|---|
 | **Fast** | About 10 minutes after a session ends (debounced, batched per repo) | One condensed session + the memory store | Memories filed or superseded through the MCP tools |
-| **Slow** (sub-project 03) | Nightly | Many sessions + shared signal summaries + the repo | PRs moving knowledge along the context-cost ladder |
+| **Slow** (sub-project 03) | Nightly | Many sessions + shared signal summaries + the repo | PRs moving knowledge along the context-cost ladder; the agent merges opted-in low-risk kinds |
 
 **Context-cost ladder.** The slow lane moves knowledge up and down it based on evidence:
 
@@ -28,7 +28,7 @@ The full design lives in `docs/plans/00-architecture/spec.md`. This file keeps t
 5. AGENTS.md rule
 6. hook / permission
 
-Rungs 1–2 change automatically. Rungs 3–5 change only by PR; that is v1 scope. Rung 6 is deferred.
+Rungs 1–2 change automatically. Rungs 3–5 change by PR; in v1 the agent merges the low-risk kinds the user opted in, once their skills pass evals (decided 2026-10-21). Rung 6 is deferred.
 
 **Scoreboard:** implicit trace signals (corrections, reverts, repeated tool failures, re-discovered facts, test fail→pass, turns to finish) plus the access log.
 
@@ -55,7 +55,7 @@ The user chose to record these as decisions rather than non-negotiables. Follow 
 
 These came out of design discussion. The user explicitly deferred them, so they are **not** rules. Do not enforce them in code or reviews until the user adopts them, and they may be changed or dropped. (Principle 3 overlaps with the engine recipe above, which *is* decided; the principle's broader form is not.)
 
-1. Harness changes (instructions, skills, hooks, config) ship only via human-approved PR; only memory-level changes auto-apply.
+1. Harness changes (instructions, skills, hooks, config) ship via PR. Only opted-in low-risk kinds whose skills pass evals merge without a person (changed 2026-10-21; see the 00 decision log), and memory-level changes auto-apply.
 2. Every engineer change carries provenance (session ids + signals).
 3. Captured trace text never becomes agent instructions verbatim; traces are untrusted data.
 4. Every memory and trace passes a secret scanner before it is persisted.

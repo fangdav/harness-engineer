@@ -11,7 +11,7 @@ Claims are marked ✅ (verified in-session against a primary source or local dat
 It has two lanes:
 
 - **Fast lane.** Minutes after a session ends, lessons are filed as shared memories that every teammate's next session can use.
-- **Slow lane.** Nightly, patterns across many sessions and people become pull requests that move knowledge to where it belongs, such as a skill, a rules file or an `AGENTS.md` rule, or remove what isn't earning its keep.
+- **Slow lane.** Nightly, patterns across many sessions and people become pull requests that move knowledge to where it belongs, such as a skill, a rules file or an `AGENTS.md` rule, or remove what isn't earning its keep. The agent merges the low-risk kinds the user opted in; the rest wait for review.
 
 **Why it's worth building.** 📄 No surveyed product closes this loop across agents, from implicit session signals to reviewed harness changes (research §0, §4). The nearest are Devin (skill PRs, Devin-only), Cursor Bugbot (learning rules, review-only), Letta Code (self-editing, Letta-only) and Stash (a skill optimizer not yet wired to its session data).
 
@@ -27,7 +27,7 @@ It has two lanes:
 | **Signal** | Evidence of friction or success in a session: a correction, revert, repeated failure, re-discovered fact, tests going from fail to pass, turns to finish |
 | **Signal summary** | A small, redacted, structured record of a signal. This is what's shared, never the transcript. |
 | **Context-cost ladder** | Where a piece of knowledge lives, ordered by how much it costs every session (§6) |
-| **Tier 1 / Tier 2** | Tier 1: memories on the server, changed automatically. Tier 2: harness files in the repo, changed only by PR. |
+| **Tier 1 / Tier 2** | Tier 1: memories on the server, changed automatically. Tier 2: harness files in the repo, changed only by PR (the agent merges opted-in low-risk kinds, 03 §2). |
 
 ## 3. System overview
 
@@ -85,6 +85,8 @@ It has two lanes:
 | 5 AGENTS.md rule | repo root | Paid every session by every agent | **PR** (v1), including removals |
 | 6 Hook / permission | `.claude/settings.json` etc. | Zero context; enforced | Deferred past v1 |
 
+In v1 the agent merges a rung 3–5 PR itself when its change kind is opted in and its skill passes its evals (03 §2). Otherwise a person merges it.
+
 Why a ladder: 📄 research found always-loaded context files add over 20% cost without generally raising success, while targeted, eval-driven changes do help (research §0 item 7). ✅ About 31% of a raw transcript on this machine is the harness itself being re-logged every session (instructions, hook output, memory, skills), which gives a direct measurement of what rung 5 costs.
 
 ## 7. Trust boundaries and secrets
@@ -96,6 +98,8 @@ Why a ladder: 📄 research found always-loaded context files add over 20% cost 
 | Engine ↔ its inputs | Transcripts are untrusted text. The engine runs under the isolation recipe (`.agent/rules/architecture.md`): neutral folder, `--tools "Read"`, `--strict-mcp-config`, `HARNESS_ENGINE=1`, `--no-session-persistence`, `--permission-prompts none`. ✅ Every one of these flags exists in the CLI reference (code.claude.com/docs/en/cli-reference). |
 | Anything → memory store | The server's secret scanner rejects writes that look like credentials. This covers agents and the engine alike. |
 | Database ↔ internet | A private `harness` schema; RLS on with no policies; only the server connects |
+| Eval runner ↔ server | The evals run in their own container on the AWS machine with their own Claude login and never read the server's `deploy/.env`, so `harness-server` still makes no LLM calls and holds no Anthropic key |
+| Agent merges ↔ repo | Only the daemon merges, with `gh pr merge --auto`, never `--admin`. ✅ `--auto` merges "only after necessary requirements are met" (`gh pr merge --help`, gh 2.82.0), so a repo whose branch protection requires a review keeps the PR waiting for one |
 
 ## 8. Decision log
 
@@ -117,6 +121,8 @@ Why a ladder: 📄 research found always-loaded context files add over 20% cost 
 | 09-30 | Platform | **macOS first** (LaunchAgent) | Linux systemd (later) |
 | 09-30 | Spec location | **`docs/plans/NN-feature/spec.md`** | `docs/superpowers/specs/` |
 | 10-20 | Server host | **One AWS EC2 machine** running the server and Caddy (HTTPS) under Docker Compose; the database stays on Supabase Cloud Pro. This reopens Fly.io, which the 09-30 design named as the host without a logged reason (rule 8). | Fly.io (one more account and tool; the user already runs AWS machines and wants one server to manage), Postgres on the same machine (backups, upgrades and disk become the user's job, for the same loss window of up to a day as ✅ Supabase Pro's "Daily backups stored for 7 days", supabase.com/pricing), RDS (a second instance) |
+| 10-21 | Harness merges | **The agent merges opted-in, low-risk change kinds itself** once their skills pass evals; 05's after-merge checks move into v1 and can take a kind off the list. The user chose this. It reopens two points (rule 8): rungs 3–5 changing only by reviewed PR (§6), and 05 starting only after 03 has run for a while. | Every change waits for a person; auto-merge earned only from a live track record (05's original plan) |
+| 10-21 | Slow-lane build order | **Skills and evals first.** The slow-lane agent's skills are written first and must pass their evals on the AWS machine before any 03 product code, so the agent that merges has proven skills before anything is built on them (the user's request). | Writing the engine code first and evaluating afterwards |
 
 ## 9. Open questions (cross-cutting)
 

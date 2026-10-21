@@ -11,13 +11,18 @@ Deterministic output gets unit tests (see `testing.md`); model output gets evals
 | Extracting durable facts from a session trace | Fast | Misses a real lesson, or files noise and trivia |
 | Deciding that a new fact supersedes an old one | Fast | Stale fact kept alive, or a still-true fact buried |
 | Detecting implicit signals (corrections, reverts, re-discoveries) | Observe | Wrong signal counts leading to wrong optimizations |
-| Proposing harness changes along the ladder (v1: skills, rules files, AGENTS.md rules, including removals) | Slow | PRs that are wrong, redundant, or would be rejected |
+| Proposing harness changes along the ladder (v1: skills, rules files, AGENTS.md rules, including removals) | Slow | PRs that are wrong, redundant, or would be rejected; a bad change the agent merged itself |
+| Finding instructions that merged code made stale (05, in v1) | Slow | A still-true instruction deleted, or a dead one kept |
 | Ranking the wake-up block | Fast | Useful memories crowded out by dead weight. *Note (2026-09-30): v1 ranking is deterministic server code (pinned, then recency and in-links), so it is unit-tested; this row applies only if ranking later becomes model-driven.* |
 | **What the condenser keeps** (the engine's input) | Fast | Lessons that exist in the transcript but are invisible to the engine because their category was dropped |
 
 ## Ablations (rule 19)
 
 Model-quality defaults are chosen by pre-registered ablations: the arms, datasets, metrics and decision rule are all written down **before** any arm runs. The first is the condenser study, `docs/plans/02-laptop-app-fast-lane/condenser-ablation.md`. It uses a synthetic planted-lesson set (each category carries a lesson visible only there), judged real sessions split into dev and holdout, and the rule "cheapest arm within 5% of the best recall". New ablations copy that structure.
+
+## Where Evals Run
+
+Evals run on the AWS machine, in an `evals` container with its own Claude login that never reads the server's `deploy/.env` (`docs/plans/00-architecture/spec.md` §7). The slow-lane agent's skills must pass their suites there before any 03 product code is written. The agent may merge a change kind only while that kind's suite passes (`docs/plans/03-slow-lane-signals/spec.md` §2).
 
 ## Writing Evals
 
@@ -30,11 +35,11 @@ Model-quality defaults are chosen by pre-registered ablations: the arms, dataset
 
 - **Extraction**: precision and recall of planted facts. A fact counts as found when a filed memory's name or description matches the planted one, as judged by an LLM grader with a fixed rubric.
 - **Supersede**: exact-match on which memory ids end up superseded.
-- **Harness proposals**: a rubric grader asks whether the diff addresses the planted friction, stays within allowed levers and cites provenance. Online, the **merged-vs-rejected PR rate** is the real-world metric.
+- **Harness proposals**: a rubric grader asks whether the diff addresses the planted friction, stays within allowed levers and cites provenance. Each change kind the agent may merge has its own pass threshold. Online, the **merged-vs-rejected-or-reverted PR rate** per kind is the real-world metric.
 - Record pass thresholds next to each eval suite, and change a threshold only with a written reason.
 
 ## Maintenance
 
-- Re-run the affected suite whenever a prompt, model id or extraction schema changes.
+- Re-run the affected suite whenever a prompt, skill, model id or extraction schema changes.
 - Store results as dated files under `evals/results/` so regressions can be diffed.
 - Watch for measurement traps: an eval that stops measuring what it names, or a metric improved by teaching to the test. Add a case whenever a fake improvement is caught.
