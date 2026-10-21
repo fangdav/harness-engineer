@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build the shared Rust memory server (Postgres + pgvector, hybrid search, 5 MCP tools, wake-up block, access log) and the `harness` CLI (setup, init, doctor, search, get, import, session-start hook), deploy the server to Fly against Supabase, and import the fight-stack pool.
+**Goal:** Build the shared Rust memory server (Postgres + pgvector, hybrid search, 5 MCP tools, wake-up block, access log) and the `harness` CLI (setup, init, doctor, search, get, import, session-start hook), deploy the server to one AWS EC2 machine against Supabase, and import the fight-stack pool.
 
 **Architecture:** A Cargo workspace with three crates.
 - `harness-core`: pure logic, no I/O.
@@ -11,7 +11,7 @@
 
 Every read query enforces visibility through one SQL function, `harness.is_visible`. MCP tools and REST routes call the same `domain` functions. The server makes no LLM calls; Voyage is its only outbound AI call.
 
-**Tech Stack:** Rust 1.97 (edition 2024), tokio 1.53, axum 0.8, rmcp 3.5, sqlx 0.9 (Postgres, macros, migrate), pgvector 0.4, reqwest 0.13 (rustls), clap 4.6, serde, serde_json, toml_edit 0.25, serde_yaml_ng 0.10, regex, sha2 0.11, uuid 1, chrono 0.4, thiserror 2, anyhow 1, tracing. Local Postgres via Docker `pgvector/pgvector:pg17`. Fly.io + Supabase Cloud Pro.
+**Tech Stack:** Rust 1.97 (edition 2024), tokio 1.53, axum 0.8, rmcp 3.5, sqlx 0.9 (Postgres, macros, migrate), pgvector 0.4, reqwest 0.13 (rustls), clap 4.6, serde, serde_json, toml_edit 0.25, serde_yaml_ng 0.10, regex, sha2 0.11, uuid 1, chrono 0.4, thiserror 2, anyhow 1, tracing. Local Postgres via Docker `pgvector/pgvector:pg17`. One AWS EC2 machine (Docker Compose + Caddy) + Supabase Cloud Pro.
 
 **Spec:** `docs/plans/01-thin-server-and-install/spec.md`, including §18 "Changes made during implementation planning". The architecture is in `docs/plans/00-architecture/spec.md`. Read both; this plan argues from them.
 
@@ -41,7 +41,7 @@ Copied from the spec. Every task implicitly includes these.
 **API, MCP and security**
 - API keys: `hk_` + 64 hex characters, stored as SHA-256. `last_used_at` is written at most once a minute.
 - Request body limit 256 KB; `/v1/import` 8 MB with batches of at most 100.
-- MCP: `rmcp` Streamable HTTP at `/mcp`, `LocalSessionManager`, `allowed_hosts` taken from `HARNESS_ALLOWED_HOSTS` (default `localhost,127.0.0.1`). Fly runs exactly one machine.
+- MCP: `rmcp` Streamable HTTP at `/mcp`, `LocalSessionManager`, `allowed_hosts` taken from `HARNESS_ALLOWED_HOSTS` (default `localhost,127.0.0.1`). Exactly one server process runs.
 - The server never logs keys, memory bodies or query text (rule 2), and holds no Anthropic key.
 - Tests use synthetic data only (rule 3).
 
@@ -94,7 +94,8 @@ crates/harness-server/tests/
 crates/harness-cli/src/
   main.rs, paths.rs, settings.rs, client.rs
   commands/{mod,setup,init,doctor,search,import,hook}.rs
-Dockerfile, .dockerignore, fly.toml
+Dockerfile, .dockerignore
+deploy/                            # compose.yaml + Caddyfile for the AWS machine
 ```
 
 ---
@@ -5135,10 +5136,10 @@ git commit -m "Add harness import for frontmatter memory pools"
 
 ---
 
-### Task 20: Deploy to Fly + Supabase, import the pool, acceptance A1–A7
+### Task 20: Deploy to AWS + Supabase, import the pool, acceptance A1–A7
 
 **Files:**
-- Create: `Dockerfile`, `.dockerignore`, `fly.toml`
+- Create: `Dockerfile`, `.dockerignore`, `deploy/compose.yaml`, `deploy/Caddyfile`
 - Create: `docs/plans/change_logs/<date>-thin-server-deploy.md` (with evidence)
 - Modify: `docs/plans/01-thin-server-and-install/spec.md` §16 (resolve each ❓ with what was observed)
 
@@ -5165,10 +5166,10 @@ CMD ["harness-server", "serve"]
 ```
 If the `rust:1.97-slim-bookworm` tag doesn't exist, use the matching `-trixie` pair for **both** stages. The two stages must share a glibc version.
 
-`.dockerignore`:
+`.dockerignore` (`**/.env` also keeps the machine's `deploy/.env` out of the build):
 ```
 target
-.env
+**/.env
 .git
 docs
 ```
@@ -5184,58 +5185,75 @@ Expected: the build succeeds offline thanks to the committed `.sqlx/`.
    - If it fails with `type "vector" does not exist`, Supabase installed pgvector in the `extensions` schema. Run `alter role postgres set search_path = "$user", public, extensions;` in the SQL editor, then retry.
    - Record which fix was needed in the change log.
 
-- [ ] **Step 3: Fly**
+- [ ] **Step 3: AWS machine**
 
-`fly.toml`:
-```toml
-app = "harness-engineer"
-primary_region = "sjc"
+1. Launch one EC2 machine with the Linux image you already use and attach an Elastic IP. Security group: 80 and 443 from anywhere, 22 from your IP only.
+2. Install git and Docker with the Compose plugin, then `sudo systemctl enable --now docker` so the containers come back after a reboot.
+3. Point a DNS `A` record (e.g. `harness.<your-domain>`) at the Elastic IP.
+4. Use the Supabase region nearest the machine's AWS region.
 
-[deploy]
-  release_command = "harness-server admin migrate"
-
-[env]
-  PORT = "8080"
-  HARNESS_EMBED_MODEL = "voyage-4"
-  HARNESS_ALLOWED_HOSTS = "harness-engineer.fly.dev"
-
-[http_service]
-  internal_port = 8080
-  force_https = true
-  auto_stop_machines = "off"
-  auto_start_machines = true
-  min_machines_running = 1
-
-  [[http_service.checks]]
-    method = "GET"
-    path = "/healthz"
-    interval = "15s"
-    timeout = "5s"
-    grace_period = "10s"
+`deploy/compose.yaml`:
+```yaml
+services:
+  server:
+    build: ..
+    env_file: .env
+    environment:
+      PORT: "8080"
+      HARNESS_EMBED_MODEL: voyage-4
+      HARNESS_ALLOWED_HOSTS: ${HARNESS_DOMAIN}
+    restart: always
+  caddy:
+    image: caddy:2
+    ports: ["80:80", "443:443"]
+    environment:
+      HARNESS_DOMAIN: ${HARNESS_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data   # keeps certificates across restarts
+    depends_on: [server]
+    restart: always
+volumes:
+  caddy_data: {}
 ```
-Run:
+`deploy/Caddyfile`:
+```
+{$HARNESS_DOMAIN} {
+	reverse_proxy server:8080
+}
+```
+On the machine only, write `deploy/.env` and `chmod 600` it. It is never committed; `.gitignore`'s `.env` matches at any depth.
+```
+HARNESS_DOMAIN=harness.<your-domain>
+DATABASE_URL=<supabase direct or session-mode string>
+VOYAGE_API_KEY=<key>
+```
+Run on the machine:
 ```bash
-fly apps create harness-engineer        # if the name is taken, pick another AND update HARNESS_ALLOWED_HOSTS
-fly secrets set DATABASE_URL='<supabase session/direct string>' VOYAGE_API_KEY='<key>'
-fly deploy
-fly scale count 1                       # exactly one machine: MCP sessions are in-memory
+git clone <repo-url> ~/harness-engineer && cd ~/harness-engineer/deploy   # then write .env as above
+docker compose build                    # if the Rust build runs out of memory, add a swap file and retry
+docker compose run --rm server harness-server admin migrate
+docker compose up -d
 ```
-**A1:** `curl -s https://harness-engineer.fly.dev/healthz` prints `ok`. If the Fly→Supabase direct connection fails on IPv6, switch the secret to the session-mode string and note it.
+Later deploys repeat the last three commands after `git pull`, from `~/harness-engineer/deploy`.
+
+**A1:** `curl -s https://harness.<your-domain>/healthz` prints `ok`. If the direct Supabase connection fails on IPv6, switch `DATABASE_URL` in `.env` to the session-mode string, run `docker compose up -d`, and note it.
 
 - [ ] **Step 4: Admin bootstrap (A2, part 1)**
 
+On the machine, from `~/harness-engineer/deploy`:
 ```bash
-fly ssh console -C "harness-server admin add-user david"
-fly ssh console -C "harness-server admin add-project fight-stack --name 'Fight stack'"
-fly ssh console -C "harness-server admin add-member fight-stack david --admin"
-fly ssh console -C "harness-server admin add-key david --label laptop"   # copy the hk_… key now
+docker compose exec server harness-server admin add-user david
+docker compose exec server harness-server admin add-project fight-stack --name 'Fight stack'
+docker compose exec server harness-server admin add-member fight-stack david --admin
+docker compose exec server harness-server admin add-key david --label laptop   # copy the hk_… key now
 ```
 
 - [ ] **Step 5: Install the CLI and run setup (A2, part 2)**
 
 ```bash
 cargo install --path crates/harness-cli
-harness setup --server https://harness-engineer.fly.dev --key hk_…
+harness setup --server https://harness.<your-domain> --key hk_…
 exec $SHELL
 harness doctor
 ```
@@ -5251,7 +5269,7 @@ cd ~/Documents/GitHub/fight-model      && harness init --project fight-stack   #
 harness import ~/.claude/memory-pools/fight-stack --project fight-stack
 ```
 Expected: the imported count matches the Task 19 dry run, minus anything already present. Within one backfill interval (5 min), embeddings exist:
-`fly ssh console -C "harness-server admin list"` for counts, or query `select count(*) from harness.memories where embedding is null` in the Supabase SQL editor; it should trend to 0.
+`docker compose exec server harness-server admin list` on the machine for counts, or query `select count(*) from harness.memories where embedding is null` in the Supabase SQL editor; it should trend to 0.
 
 - [ ] **Step 7: Agent acceptance (A3, A4, A6, A7)**
 
@@ -5260,14 +5278,14 @@ Expected: the imported count matches the Task 19 dry run, minus anything already
 | A3 | A new Claude Code session in `prediction-market` shows the wake-up block (ask: "what does the session-start note say?"). Do the same in Codex. |
 | A4 | In each agent: search for something you know is in the pool (e.g. "attribution join key"), get the result, write a test memory, update it with a stale revision (expect the stale error), supersede it, then archive it. |
 | A6 | `git worktree add ../pm-wt-test` and open a session there; the wake-up block names `fight-stack`. Remove the worktree afterwards. |
-| A7 | `fly scale count 0`, open a session: it starts within about 3 s with "team memory unreachable". Then `fly scale count 1`. |
+| A7 | `docker compose stop server` on the machine, open a session: it starts within about 3 s with "team memory unreachable". Then `docker compose start server`. |
 
 - [ ] **Step 8: Record evidence and resolve the ❓ items**
 
 Write `docs/plans/change_logs/<date>-thin-server-deploy.md` using the format in `.agent/rules/change-logs.md`. Include the commands, outputs (no keys), the import counts, and a screenshot or transcript excerpt for A3 and A4 (redacted, rule 4). Update spec §16 with what was observed for each ❓.
 ```bash
-git add Dockerfile .dockerignore fly.toml docs/plans
-git commit -m "Deploy thin server to Fly + Supabase; acceptance A1-A7 recorded"
+git add Dockerfile .dockerignore deploy docs/plans
+git commit -m "Deploy thin server to AWS + Supabase; acceptance A1-A7 recorded"
 git push
 ```
 

@@ -25,7 +25,7 @@ Autonomous runs and multi-session changes leave scattered trails across commits,
 - <bullet per change, linking the file: [crates/harness-server/src/scope.rs](../../../crates/harness-server/src/scope.rs)>
 
 ## Where it runs
-<local only | Fly server | teammate machines via installer | CI>
+<local only | AWS server | teammate machines via installer | CI>
 
 ## Verification performed
 <exact commands run and their results; manual checks with evidence>

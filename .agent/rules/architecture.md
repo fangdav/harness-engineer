@@ -11,7 +11,7 @@ The full design lives in `docs/plans/00-architecture/spec.md`. This file keeps t
 | Component | Runs on | Does | Never does |
 |---|---|---|---|
 | **Laptop app** (`harness` binary: hooks + `harness daemon`) | Each teammate's Mac (LaunchAgent) | Captures sessions through shim hooks, condenses transcripts, runs the **engine** (headless `claude -p`) for the fast lane and, later, the slow lane | Sends raw transcripts anywhere (rule 18) |
-| **Thin server** (`harness-server`) | Fly.io | Key checks, the `Scope` visibility rule, memory rules, hybrid search, wake-up block, 5 MCP tools, access log, embeddings backfill | LLM calls; holding transcripts |
+| **Thin server** (`harness-server`) | One AWS EC2 machine | Key checks, the `Scope` visibility rule, memory rules, hybrid search, wake-up block, 5 MCP tools, access log, embeddings backfill | LLM calls; holding transcripts |
 | **Database** | Postgres + pgvector (Supabase Cloud Pro by default; swappable for any Postgres by changing `DATABASE_URL`) | Stores and searches everything | — |
 
 | Lane | When | Works on | Produces |
@@ -74,7 +74,7 @@ These came out of design discussion. The user explicitly deferred them, so they 
 ## Layering
 
 ```
-harness-cli (laptop)                         harness-server (Fly)
+harness-cli (laptop)                         harness-server (AWS)
  ├─ commands/  setup, init, doctor, search,   ├─ http/v1/ + mcp/   (thin, async)
  │             import, status, pause          ├─ domain/           (use cases; take Scope)
  ├─ hooks/     session-start, end (shim)      └─ adapters/         (db, embed)

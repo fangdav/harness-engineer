@@ -46,7 +46,7 @@ It has two lanes:
 │  raw transcripts never leave this box (rule 18)                              │  │
 └──────────────────────────────────────────────────────────────────────────────┘  │
                                                                                   ▼
-                   ┌──────────── harness-server (Rust, Fly.io) ─────────────┐
+                   ┌──────────── harness-server (Rust, AWS EC2) ─────────────┐
                    │ key check → Scope → memory rules → hybrid search        │──► Voyage
                    │ /mcp (5 tools) · /v1 REST · wake-up · access log        │   (embeddings only)
                    │ NO LLM calls · NO transcripts                           │
@@ -60,7 +60,7 @@ It has two lanes:
 | Component | Crate / home | Responsibilities | Spec |
 |---|---|---|---|
 | `harness-core` | library crate | Shared types; pure logic (secret scanner, `[[link]]` parser, RRF merge, wake-up packer, config merging, transcript condenser); no I/O | 01, 02 |
-| `harness-server` | binary on Fly | The 9 server jobs: key check, `Scope`, memory rules, hybrid search, wake-up block, MCP, access log, embeddings backfill, admin subcommands | 01 |
+| `harness-server` | binary on one AWS EC2 machine | The 9 server jobs: key check, `Scope`, memory rules, hybrid search, wake-up block, MCP, access log, embeddings backfill, admin subcommands | 01 |
 | `harness` CLI | binary on laptops | `setup`, `init`, `doctor`, `search`, `get`, `import`, `hook session-start` (01); `hook end`, `daemon`, `status`, `pause`, `resume` (02) | 01, 02 |
 | `harness daemon` | the same binary, run as a LaunchAgent | Queue, debounce, condenser, engine runs, cost controls; nightly slow lane (03) | 02, 03 |
 | Engine | a `claude -p` subprocess | Reads the condensed session, calls the MCP tools, files and supersedes memories; slow lane: proposes PRs | 02, 03 |
@@ -116,6 +116,7 @@ Why a ladder: 📄 research found always-loaded context files add over 20% cost 
 | 09-30 | Slow-lane levers (v1) | **Rungs 3–5, including removals** | Hooks and permissions (deferred) |
 | 09-30 | Platform | **macOS first** (LaunchAgent) | Linux systemd (later) |
 | 09-30 | Spec location | **`docs/plans/NN-feature/spec.md`** | `docs/superpowers/specs/` |
+| 10-20 | Server host | **One AWS EC2 machine** running the server and Caddy (HTTPS) under Docker Compose; the database stays on Supabase Cloud Pro. This reopens Fly.io, which the 09-30 design named as the host without a logged reason (rule 8). | Fly.io (one more account and tool; the user already runs AWS machines and wants one server to manage), Postgres on the same machine (backups, upgrades and disk become the user's job, for the same loss window of up to a day as ✅ Supabase Pro's "Daily backups stored for 7 days", supabase.com/pricing), RDS (a second instance) |
 
 ## 9. Open questions (cross-cutting)
 

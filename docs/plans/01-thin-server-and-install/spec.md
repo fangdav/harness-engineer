@@ -14,7 +14,7 @@ There is **no AI anywhere in this sub-project.** The fast lane, the engine and t
 
 | # | Criterion |
 |---|---|
-| A1 | `harness-server` runs on Fly against Supabase Cloud Pro; `GET /healthz` returns 200. |
+| A1 | `harness-server` runs on the AWS EC2 machine against Supabase Cloud Pro; `GET https://<domain>/healthz` returns 200. |
 | A2 | The admin creates a user, key and project; the teammate runs `harness setup --server … --key …`, and `harness doctor` prints all PASS. |
 | A3 | After `harness init --project fight-stack` in a repo, a new **Claude Code** session and a new **Codex** session both show the wake-up block. |
 | A4 | In both agents: `memory_search` returns keyword and meaning matches; `memory_get` shows links and backlinks; write, update and archive work; a stale `base_revision` is rejected; `supersedes` hides the old memory. |
@@ -139,7 +139,7 @@ Behaviour:
 
 | Route | Purpose | Used by |
 |---|---|---|
-| `GET /healthz` | DB ping | Fly health check, `doctor` |
+| `GET /healthz` | DB ping | `doctor`, the deploy check (A1) |
 | `GET /v1/me` | `{handle, projects[]}` | `doctor`, `init` |
 | `GET /v1/wakeup?project=` | `{text}`: the fully rendered wake-up block | session-start hook |
 | `GET /v1/search?project=&q=&type=&limit=` | same as `memory_search` | `harness search` |
@@ -267,12 +267,14 @@ Human-facing wrappers over the REST API. The project comes from `.harness/config
 
 - **Routes.** `axum` serves `/healthz`, `/v1/*`, and `/mcp`, which is the `rmcp` streamable HTTP service mounted as a tower service (📄 the rmcp README; ❓ confirm the current mounting API).
 - **Configuration.** Env vars `DATABASE_URL`, `VOYAGE_API_KEY`, `HARNESS_EMBED_MODEL` and `PORT`. No Anthropic key.
-- **Database connection.** Use a **direct connection or Supabase's session-mode pooler, never transaction mode.** ✅ Transaction mode "does not support prepared statements", which `sqlx` uses (supabase.com/docs/guides/database/connecting-to-postgres). A direct connection needs IPv6 or the IPv4 add-on (❓ Fly egress).
-- **Fly.io.**
-  - A multi-stage Dockerfile.
-  - `release_command = "harness-server admin migrate"`.
-  - **Minimum one machine always running**, so session-start hooks never wait on a cold start.
-  - Health check on `/healthz`.
+- **Database connection.** Use a **direct connection or Supabase's session-mode pooler, never transaction mode.** ✅ Transaction mode "does not support prepared statements", which `sqlx` uses (supabase.com/docs/guides/database/connecting-to-postgres). A direct connection needs IPv6 or the IPv4 add-on (❓ EC2 outbound IPv6).
+- **One AWS EC2 machine** (chosen 2026-10-20; the reason is in the 00 decision log).
+  - A fixed address (Elastic IP) and a DNS name. The firewall opens 80 and 443 to everyone and SSH only to the admin's IP.
+  - Docker Compose in `deploy/` runs the server, built from the multi-stage root `Dockerfile`, with Caddy in front for HTTPS. ✅ Caddy "provisions TLS certificates for all your sites and keeps them renewed" once the domain points at the machine and ports 80 and 443 are open (caddyserver.com/docs/automatic-https).
+  - ✅ Caddy passes the incoming `Host` header to the server unchanged (caddyserver.com/docs/caddyfile/directives/reverse_proxy), so `HARNESS_ALLOWED_HOSTS` is the public domain (§18).
+  - `restart: always` on both containers: ✅ "Always restart the container if it stops" (docs.docker.com/engine/containers/start-containers-automatically).
+  - Migrations are a deploy step that runs before the new server starts: `docker compose run --rm server harness-server admin migrate`.
+  - Secrets live only in `deploy/.env` on the machine (mode 0600, git-ignored).
 - **Logs.** Structured `tracing` JSON. Never log keys, memory bodies or query text; lengths and IDs only (rule 2).
 - **Client distribution.** `cargo-dist` publishes `harness` to GitHub Releases for macOS arm64/x86_64 and Linux, with a curl installer.
 
@@ -296,13 +298,13 @@ Per `.agent/rules/testing.md`:
 4. The `Embedder` trait, the Voyage adapter and the backfill task.
 5. Admin subcommands.
 6. CLI: `setup`, `init`, `doctor`, `hook session-start`, `search`/`get`, `import`.
-7. Deploy to Fly and Supabase, import the fight-stack pool, run acceptance A1–A7.
+7. Deploy to the AWS machine and Supabase, import the fight-stack pool, run acceptance A1–A7.
 
 ## 16. Verify during implementation (❓)
 
 1. Whether Claude Code user-scope MCP headers expand `${HARNESS_API_KEY}`.
 2. That Codex accepts SessionStart output as `hookSpecificOutput.additionalContext`.
-3. Fly outbound IPv6 to a Supabase direct connection (otherwise use session mode).
+3. EC2 outbound IPv6 to a Supabase direct connection (otherwise use session mode).
 4. How to mount `rmcp`'s streamable HTTP service in the current version.
 5. Whether Codex hook-trust state is readable, for `doctor`.
 
@@ -323,5 +325,5 @@ Writing the plan against the real libraries and the real fight-stack pool change
 | §9 Embedder | An `enum Embedder { Voyage, Fake, Disabled }` instead of a trait object. | No `async-trait` dependency or boxing; tests and local development use `Fake`, and a missing key means `Disabled` (keyword-only search). |
 | §7 snippet | `ts_headline` for every result. With no keyword match it returns the start of the body. | Same effect as "first 160 chars" with one code path. |
 | §11 keys | `hk_` + 64 hex characters from two UUIDv4s (244 random bits from the OS RNG). | Drops the `rand` and `base62` dependencies; still unguessable. |
-| §13 MCP | `rmcp`'s Streamable HTTP server **only accepts loopback `Host` headers by default**. The public Fly hostname must go into `HARNESS_ALLOWED_HOSTS`. | ✅ `StreamableHttpServerConfig::allowed_hosts` (rmcp v3.5.0, `transport/streamable_http_server/tower.rs:101-110`). Without it, every production MCP call is rejected. |
-| §13 MCP sessions | Uses `LocalSessionManager` (in-memory sessions), so Fly runs **exactly one machine** (min = max = 1). | Scaling out would need sticky sessions or stateless mode, which is out of scope for v1. |
+| §13 MCP | `rmcp`'s Streamable HTTP server **only accepts loopback `Host` headers by default**. The public hostname must go into `HARNESS_ALLOWED_HOSTS`. | ✅ `StreamableHttpServerConfig::allowed_hosts` (rmcp v3.5.0, `transport/streamable_http_server/tower.rs:101-110`). Without it, every production MCP call is rejected. |
+| §13 MCP sessions | Uses `LocalSessionManager` (in-memory sessions), so **exactly one server process** runs. | Scaling out would need sticky sessions or stateless mode, which is out of scope for v1. |
