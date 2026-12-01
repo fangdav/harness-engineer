@@ -1,3 +1,5 @@
+#[expect(dead_code, reason = "the daemon runs the engine from Task 5")]
+mod adapters;
 mod client;
 mod commands;
 mod daemon;

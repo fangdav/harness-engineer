@@ -1,0 +1,366 @@
+//! The only place that starts `claude` for the fast lane (rule 11). The flags are the isolation
+//! recipe in docs/plans/02-laptop-app-fast-lane/spec.md §5; change them there first.
+
+use anyhow::Context;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    fs::File,
+    path::Path,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+pub const PROMPT: &str = include_str!("fast_lane_prompt.md");
+pub const TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const ALLOWED_TOOLS: &str =
+    "mcp__harness__memory_search,mcp__harness__memory_get,mcp__harness__memory_write";
+const OUTPUT_FILE: &str = "engine-output.json";
+
+pub struct EngineRun<'a> {
+    pub claude_path: &'a Path,
+    pub model: &'a str,
+    pub max_turns: u32,
+    pub server_url: &'a str,
+    pub key: &'a str,
+    /// The run's own folder: the cwd, and the only place the engine can read.
+    pub work_dir: &'a Path,
+    pub prompt: &'a str,
+    pub timeout: Duration,
+    pub stderr_log: &'a Path,
+}
+
+/// What the daemon keeps from a run. `result` is the final text, which the prompt limits to memory names.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EngineResult {
+    pub exit_ok: bool,
+    pub is_error: bool,
+    pub subtype: String,
+    pub num_turns: u64,
+    pub total_cost_usd: f64,
+    pub duration_ms: u64,
+    pub result: String,
+}
+
+impl EngineResult {
+    pub(crate) fn failed(subtype: &str) -> Self {
+        EngineResult {
+            exit_ok: false,
+            is_error: true,
+            subtype: subtype.into(),
+            num_turns: 0,
+            total_cost_usd: 0.0,
+            duration_ms: 0,
+            result: String::new(),
+        }
+    }
+
+    /// Exit 0 alone is not enough: an engine that could not reach memory still exits 0.
+    pub fn ok(&self) -> bool {
+        let reported = self.result.lines().any(|l| {
+            let l = l.trim();
+            l.starts_with("filed: ") || l.starts_with("superseded: ") || l == "nothing to file"
+        });
+        self.exit_ok && !self.is_error && reported && !self.result.contains("memory unavailable")
+    }
+}
+
+/// `${HARNESS_API_KEY}` is expanded by Claude Code from the child's environment, so the key is not in `ps`.
+fn mcp_config(server_url: &str) -> String {
+    json!({"mcpServers": {"harness": {
+        "type": "http",
+        "url": format!("{}/mcp", server_url.trim_end_matches('/')),
+        "headers": {"Authorization": "Bearer ${HARNESS_API_KEY}", "X-Harness-Source": "engine"}
+    }}})
+    .to_string()
+}
+
+fn args(run: &EngineRun) -> Vec<String> {
+    let mcp = mcp_config(run.server_url);
+    let max_turns = run.max_turns.to_string();
+    [
+        "-p",
+        run.prompt,
+        "--model",
+        run.model,
+        "--restricted",
+        "--tools",
+        "Read",
+        "--allowedTools",
+        ALLOWED_TOOLS,
+        "--mcp-config",
+        &mcp,
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        "--permission-prompts",
+        "none",
+        "--max-turns",
+        &max_turns,
+        "--output-format",
+        "json",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+/// Stdout is one result object, or an array of events whose last `result` element is the record.
+pub fn parse_output(text: &str) -> Option<EngineResult> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    let record = match &value {
+        Value::Array(events) => events.iter().rev().find(|e| e["type"] == "result")?,
+        Value::Object(_) if value["type"] == "result" => &value,
+        _ => return None,
+    };
+    Some(EngineResult {
+        exit_ok: true,
+        is_error: record["is_error"].as_bool().unwrap_or(true),
+        subtype: record["subtype"].as_str().unwrap_or_default().to_string(),
+        num_turns: record["num_turns"].as_u64().unwrap_or(0),
+        total_cost_usd: record["total_cost_usd"].as_f64().unwrap_or(0.0),
+        duration_ms: record["duration_ms"].as_u64().unwrap_or(0),
+        result: record["result"].as_str().unwrap_or_default().to_string(),
+    })
+}
+
+/// Err only when the process could not be started at all. Every other bad end is a failed `EngineResult`.
+pub fn run(run: &EngineRun) -> anyhow::Result<EngineResult> {
+    let out_path = run.work_dir.join(OUTPUT_FILE);
+    let stderr = File::options()
+        .create(true)
+        .append(true)
+        .open(run.stderr_log)?;
+    // Stdout goes to a file, not a pipe: a pipe fills up while we wait and the child would stall.
+    let mut child = Command::new(run.claude_path)
+        .args(args(run))
+        .current_dir(run.work_dir)
+        .env("HARNESS_ENGINE", "1")
+        .env("HARNESS_API_KEY", run.key)
+        .stdin(Stdio::null())
+        .stdout(File::create(&out_path)?)
+        .stderr(stderr)
+        .spawn()
+        .with_context(|| format!("could not start {}", run.claude_path.display()))?;
+    let deadline = Instant::now() + run.timeout;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(EngineResult::failed("timeout"));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let Some(mut result) = parse_output(&std::fs::read_to_string(&out_path).unwrap_or_default())
+    else {
+        return Ok(EngineResult::failed("no_result"));
+    };
+    result.exit_ok = status.success();
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    const OBJECT: &str = r#"{"type":"result","subtype":"success","is_error":false,"num_turns":4,"total_cost_usd":0.031,"duration_ms":41000,"result":"filed: orders-tests-need-db-feature"}"#;
+
+    fn script(dir: &Path, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("claude");
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    /// A stand-in `claude` that records its arguments, cwd and environment, then prints `stdout`.
+    fn fake_claude(dir: &Path, stdout: &str, exit: i32) -> PathBuf {
+        std::fs::write(dir.join("canned"), stdout).unwrap();
+        let d = dir.display();
+        script(
+            dir,
+            &format!(
+                "printf '%s\\n' \"$@\" > '{d}/args'\npwd > '{d}/cwd'\nprintf '%s|%s' \"$HARNESS_ENGINE\" \"$HARNESS_API_KEY\" > '{d}/env'\ncat '{d}/canned'\nexit {exit}"
+            ),
+        )
+    }
+
+    fn run_with(fake: &Path, work: &Path, timeout: Duration) -> EngineResult {
+        run(&EngineRun {
+            claude_path: fake,
+            model: "sonnet",
+            max_turns: 30,
+            server_url: "https://h.example",
+            key: "hk_test",
+            work_dir: work,
+            prompt: "PROMPT",
+            timeout,
+            stderr_log: &work.join("stderr.log"),
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn passes_the_recipe_and_keeps_the_key_out_of_the_arguments() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let out = run_with(
+            &fake_claude(dir.path(), OBJECT, 0),
+            work.path(),
+            Duration::from_secs(10),
+        );
+        assert!(out.ok());
+        assert_eq!(
+            (out.num_turns, out.result.as_str()),
+            (4, "filed: orders-tests-need-db-feature")
+        );
+        let args = std::fs::read_to_string(dir.path().join("args")).unwrap();
+        let lines: Vec<&str> = args.lines().collect();
+        assert_eq!(&lines[..2], ["-p", "PROMPT"]);
+        for flag in [
+            "--restricted",
+            "--strict-mcp-config",
+            "--no-session-persistence",
+        ] {
+            assert!(lines.contains(&flag), "{flag}");
+        }
+        for (flag, value) in [
+            ("--model", "sonnet"),
+            ("--tools", "Read"),
+            (
+                "--allowedTools",
+                "mcp__harness__memory_search,mcp__harness__memory_get,mcp__harness__memory_write",
+            ),
+            (
+                "--mcp-config",
+                r#"{"mcpServers":{"harness":{"type":"http","url":"https://h.example/mcp","headers":{"Authorization":"Bearer ${HARNESS_API_KEY}","X-Harness-Source":"engine"}}}}"#,
+            ),
+            ("--permission-prompts", "none"),
+            ("--max-turns", "30"),
+            ("--output-format", "json"),
+        ] {
+            let at = lines
+                .iter()
+                .position(|l| *l == flag)
+                .unwrap_or_else(|| panic!("{flag} missing"));
+            assert_eq!(lines[at + 1], value, "{flag}");
+        }
+        assert!(
+            !args.contains("hk_test"),
+            "the key travels in the environment only"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("env")).unwrap(),
+            "1|hk_test"
+        );
+        let cwd = std::fs::read_to_string(dir.path().join("cwd")).unwrap();
+        assert_eq!(
+            Path::new(cwd.trim()).canonicalize().unwrap(),
+            work.path().canonicalize().unwrap()
+        );
+    }
+
+    #[test]
+    fn parses_object_and_array_output() {
+        let array =
+            format!(r#"[{{"type":"system","subtype":"init"}},{{"type":"assistant"}},{OBJECT}]"#);
+        for text in [OBJECT.to_string(), array] {
+            let r = parse_output(&text).unwrap();
+            assert_eq!(
+                (r.subtype.as_str(), r.is_error, r.total_cost_usd),
+                ("success", false, 0.031)
+            );
+        }
+        assert!(parse_output("").is_none());
+        assert!(parse_output(r#"[{"type":"system"}]"#).is_none());
+        assert!(parse_output(r#"{"type":"system"}"#).is_none());
+    }
+
+    #[test]
+    fn hitting_the_turn_limit_is_a_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let canned = r#"[{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":31,"total_cost_usd":0.2,"duration_ms":90000}]"#;
+        let out = run_with(
+            &fake_claude(dir.path(), canned, 1),
+            work.path(),
+            Duration::from_secs(10),
+        );
+        assert!(!out.ok());
+        assert_eq!(out.subtype, "error_max_turns");
+    }
+
+    #[test]
+    fn a_good_reply_from_a_run_that_exited_non_zero_is_a_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let out = run_with(
+            &fake_claude(dir.path(), OBJECT, 3),
+            work.path(),
+            Duration::from_secs(10),
+        );
+        assert_eq!((out.ok(), out.exit_ok, out.is_error), (false, false, false));
+    }
+
+    #[test]
+    fn a_reply_outside_the_protocol_is_a_failure() {
+        for (reply, ok) in [
+            ("filed: a-b", true),
+            ("Two lessons.\nfiled: a\nsuperseded: old -> new", true),
+            ("nothing to file", true),
+            ("memory unavailable", false),
+            ("filed: a\nmemory unavailable", false),
+            ("I could not find the memory tools, sorry.", false),
+            ("", false),
+        ] {
+            let r = EngineResult {
+                exit_ok: true,
+                is_error: false,
+                subtype: "success".into(),
+                num_turns: 1,
+                total_cost_usd: 0.0,
+                duration_ms: 1,
+                result: reply.into(),
+            };
+            assert_eq!(r.ok(), ok, "{reply:?}");
+        }
+    }
+
+    #[test]
+    fn garbage_output_and_a_hung_run_are_failures_not_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let out = run_with(
+            &fake_claude(dir.path(), "Segmentation fault", 0),
+            work.path(),
+            Duration::from_secs(10),
+        );
+        assert_eq!((out.ok(), out.subtype.as_str()), (false, "no_result"));
+
+        let slow = script(dir.path(), "exec sleep 30");
+        let started = Instant::now();
+        let out = run_with(&slow, work.path(), Duration::from_millis(300));
+        assert_eq!((out.ok(), out.subtype.as_str()), (false, "timeout"));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_claude_that_cannot_be_started_is_an_error_naming_the_path() {
+        let work = tempfile::tempdir().unwrap();
+        let err = run(&EngineRun {
+            claude_path: Path::new("/nonexistent/claude"),
+            model: "sonnet",
+            max_turns: 30,
+            server_url: "https://h.example",
+            key: "hk_test",
+            work_dir: work.path(),
+            prompt: "PROMPT",
+            timeout: Duration::from_secs(1),
+            stderr_log: &work.path().join("stderr.log"),
+        })
+        .unwrap_err();
+        assert_eq!(err.to_string(), "could not start /nonexistent/claude");
+    }
+}
