@@ -1,5 +1,6 @@
 use crate::{
     client::Client,
+    daemon::queue::{self, QueueItem},
     settings::{self, Home},
 };
 use serde_json::{Value, json};
@@ -76,6 +77,41 @@ pub async fn session_start(
     Some(context_line(&note))
 }
 
+/// The whole SessionEnd budget is 1.5 s shared with other hooks; stdin gets most of ours.
+pub const END_BUDGET: Duration = Duration::from_millis(800);
+
+/// Queues the session for the fast lane. Never errors and never prints: a hook must not break a session.
+pub fn end(home: &Home, stdin: &str, engine: bool, now: chrono::DateTime<chrono::Utc>) {
+    if engine {
+        return;
+    }
+    let input: Value = serde_json::from_str(stdin).unwrap_or(Value::Null);
+    let field = |k: &str| input.get(k).and_then(Value::as_str);
+    let (Some(id), Some(transcript), Some(cwd)) =
+        (field("session_id"), field("transcript_path"), field("cwd"))
+    else {
+        return;
+    };
+    if !queue::valid_session_id(id) {
+        return;
+    }
+    let Ok(Some(project)) = settings::find_project(Path::new(cwd)) else {
+        return;
+    };
+    let _ = queue::write(
+        &home.queue_dir(),
+        &QueueItem {
+            session_id: id.to_string(),
+            transcript_path: transcript.into(),
+            cwd: cwd.into(),
+            project,
+            enqueued_at: now,
+            attempts: 0,
+            not_before: None,
+        },
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,6 +132,73 @@ mod tests {
     fn stdin_for(cwd: &std::path::Path) -> String {
         serde_json::json!({"hook_event_name": "SessionStart", "source": "startup", "cwd": cwd})
             .to_string()
+    }
+
+    fn end_stdin(id: &str, cwd: &Path) -> String {
+        serde_json::json!({"hook_event_name": "Stop", "session_id": id,
+            "transcript_path": format!("/tmp/{id}.jsonl"), "cwd": cwd})
+        .to_string()
+    }
+
+    fn now() -> chrono::DateTime<chrono::Utc> {
+        "2026-12-02T10:00:00Z".parse().unwrap()
+    }
+
+    #[test]
+    fn end_writes_one_queue_item_with_the_project() {
+        let repo = repo_with_project();
+        let tmp = tempfile::tempdir().unwrap();
+        let home = Home {
+            root: tmp.path().to_path_buf(),
+        };
+        end(
+            &home,
+            &end_stdin("11111111-aaaa", repo.path()),
+            false,
+            now(),
+        );
+        end(
+            &home,
+            &end_stdin("11111111-aaaa", repo.path()),
+            false,
+            now(),
+        );
+        let items = queue::read_all(&home.queue_dir());
+        assert_eq!(items.len(), 1, "a second turn overwrites");
+        assert_eq!(items[0].project, "fight-stack");
+        assert_eq!(items[0].enqueued_at, now());
+    }
+
+    #[test]
+    fn end_does_nothing_for_engine_runs_unknown_repos_and_junk() {
+        let repo = repo_with_project();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let home = Home {
+            root: tmp.path().to_path_buf(),
+        };
+        end(&home, &end_stdin("11111111-aaaa", repo.path()), true, now());
+        end(
+            &home,
+            &end_stdin("22222222-bbbb", elsewhere.path()),
+            false,
+            now(),
+        );
+        end(&home, "not json", false, now());
+        end(&home, r#"{"session_id": "33333333-cccc"}"#, false, now());
+        assert!(queue::read_all(&home.queue_dir()).is_empty());
+        assert!(!home.queue_dir().exists(), "nothing is created for a no-op");
+    }
+
+    #[test]
+    fn a_session_id_that_is_not_a_plain_id_is_ignored() {
+        let repo = repo_with_project();
+        let tmp = tempfile::tempdir().unwrap();
+        let home = Home {
+            root: tmp.path().to_path_buf(),
+        };
+        end(&home, &end_stdin("../escape", repo.path()), false, now());
+        assert!(!tmp.path().join(".harness").exists());
     }
 
     #[tokio::test]

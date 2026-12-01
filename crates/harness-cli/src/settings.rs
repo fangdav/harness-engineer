@@ -21,6 +21,12 @@ impl Home {
     pub fn credentials_file(&self) -> PathBuf {
         self.config_dir().join("credentials")
     }
+    fn harness_dir(&self) -> PathBuf {
+        self.root.join(".harness")
+    }
+    pub fn queue_dir(&self) -> PathBuf {
+        self.harness_dir().join("queue")
+    }
     pub fn claude_settings(&self) -> PathBuf {
         self.root.join(".claude/settings.json")
     }

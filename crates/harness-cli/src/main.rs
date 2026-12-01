@@ -1,5 +1,6 @@
 mod client;
 mod commands;
+mod daemon;
 mod process;
 mod settings;
 
@@ -63,6 +64,7 @@ enum Cmd {
 #[derive(Subcommand)]
 enum HookEvent {
     SessionStart,
+    End,
 }
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
@@ -87,17 +89,23 @@ fn print_checks(checks: &[Check]) -> bool {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    if let Cmd::Hook {
-        event: HookEvent::SessionStart,
-    } = cli.cmd
-    {
-        // The process cwd may have been deleted; that must not fail the hook.
-        let cwd = std::env::current_dir().ok();
+    if let Cmd::Hook { event } = &cli.cmd {
         let engine = std::env::var("HARNESS_ENGINE").is_ok_and(|v| v == "1");
-        if let Ok(home) = Home::from_env()
-            && let Some(line) = commands::hook::run(&home, engine, cwd.as_deref()).await
-        {
-            println!("{line}");
+        if let Ok(home) = Home::from_env() {
+            match event {
+                HookEvent::SessionStart => {
+                    // The process cwd may have been deleted; that must not fail the hook.
+                    let cwd = std::env::current_dir().ok();
+                    if let Some(line) = commands::hook::run(&home, engine, cwd.as_deref()).await {
+                        println!("{line}");
+                    }
+                }
+                HookEvent::End => {
+                    let stdin =
+                        commands::hook::read_within(std::io::stdin(), commands::hook::END_BUDGET);
+                    commands::hook::end(&home, &stdin, engine, chrono::Utc::now());
+                }
+            }
         }
         std::process::exit(0); // a hook must never fail the session
     }
