@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select l.to_name as name,\n                  (select m2.description from harness.memories m2\n                   where m2.name = l.to_name and m2.superseded_by is null\n                     and harness.is_visible(m2.project_id, m2.visibility, m2.author_id, m2.archived_at, $2, $3)\n                   order by (m2.project_id = $4) desc limit 1) as \"description?\"\n           from harness.memory_links l where l.from_memory_id = $1 order by l.to_name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_links",
+            "name": "to_name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "description?",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "UuidArray",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "fb7cac7586fff7888c64606817ac25b8a81c8791cbf14097c8d061ebd6aafc5e"
+}

@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select m.id from harness.memories m where m.name = $1 and m.superseded_by is null\n             and harness.is_visible(m.project_id, m.visibility, m.author_id, m.archived_at, $2, $3)\n           order by (m.visibility = 'project') desc limit 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "memories",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7a333ba883282a36033ea7654282e2f51d2f791cc06daed620e9e01e173c71e5"
+}

@@ -1,0 +1,215 @@
+use super::{Actor, DomainError, Scope};
+use crate::adapters::db::{
+    access::{self, AccessKind},
+    memories as db,
+};
+use crate::adapters::embed::Kind;
+use crate::state::AppState;
+use chrono::{DateTime, Utc};
+use harness_core::{links::extract_links, secrets, types::*};
+use serde::Serialize;
+use std::time::Duration;
+use uuid::Uuid;
+
+pub struct WriteInput {
+    pub name: String,
+    pub description: String,
+    pub memory_type: MemoryType,
+    pub body: String,
+    pub visibility: Visibility,
+    pub supersedes: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct WriteOutput {
+    pub name: String,
+    pub revision: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LinkRef {
+    pub name: String,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MemoryView {
+    pub name: String,
+    pub project: String,
+    pub description: String,
+    #[serde(rename = "type")]
+    pub memory_type: String,
+    pub visibility: String,
+    pub body: String,
+    pub pinned: bool,
+    pub revision: i32,
+    pub source: String,
+    pub author: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<String>,
+    pub links: Vec<LinkRef>,
+    pub backlinks: Vec<LinkRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+pub fn embedding_text(name: &str, description: &str, body: &str) -> String {
+    format!("{name}\n{description}\n{body}")
+}
+
+fn reject_secrets(field: &str, text: &str) -> Result<(), DomainError> {
+    let found = secrets::scan(text);
+    if found.is_empty() {
+        Ok(())
+    } else {
+        Err(DomainError::Invalid(secrets::describe(&found, field)))
+    }
+}
+
+pub(crate) fn check_description(description: &str) -> Result<(), DomainError> {
+    validate_description(description).map_err(DomainError::Invalid)?;
+    reject_secrets("description", description)
+}
+
+pub(crate) fn check_body(body: &str) -> Result<(), DomainError> {
+    validate_body(body).map_err(DomainError::Invalid)?;
+    reject_secrets("body", body)
+}
+
+pub(crate) fn map_unique(e: sqlx::Error) -> DomainError {
+    match e.as_database_error().and_then(|d| d.code()) {
+        Some(code) if code == "23505" => DomainError::NameExists,
+        _ => DomainError::Db(e),
+    }
+}
+
+/// Best effort: a slow or failing embedder never fails the write; the backfill task retries.
+pub async fn embed_and_store(state: &AppState, id: Uuid, text: String) {
+    let texts = [text];
+    let call = state.embedder.embed(&texts, Kind::Document);
+    if let Ok(Ok(mut vectors)) = tokio::time::timeout(Duration::from_secs(3), call).await
+        && let Some(v) = vectors.pop()
+        && let Err(e) = db::store_embedding(&state.db, id, v, state.embedder.model()).await
+    {
+        tracing::warn!(error = %e, "storing embedding failed");
+    }
+}
+
+fn refs(rows: Vec<db::LinkRow>) -> Vec<LinkRef> {
+    rows.into_iter()
+        .map(|r| LinkRef {
+            name: r.name,
+            description: r.description,
+        })
+        .collect()
+}
+
+pub async fn write(
+    state: &AppState,
+    scope: &Scope,
+    actor: &Actor,
+    input: WriteInput,
+) -> Result<WriteOutput, DomainError> {
+    validate_name(&input.name).map_err(DomainError::Invalid)?;
+    check_description(&input.description)?;
+    check_body(&input.body)?;
+    if db::visible_name_exists(&state.db, scope, &input.name).await? {
+        return Err(DomainError::NameExists);
+    }
+    let mut tx = state.db.begin().await?;
+    let id = db::insert(
+        &mut tx,
+        &db::NewMemory {
+            project_id: scope.project_id,
+            visibility: input.visibility,
+            author_id: actor.user_id,
+            name: &input.name,
+            description: &input.description,
+            memory_type: input.memory_type,
+            body: &input.body,
+            source: actor.source,
+            created_at: None,
+        },
+    )
+    .await
+    .map_err(map_unique)?;
+    if let Some(old) = &input.supersedes {
+        let old_id = db::find_visible_id(&mut *tx, scope, old)
+            .await?
+            .ok_or_else(|| DomainError::SupersedeTargetMissing(old.clone()))?;
+        db::mark_superseded(&mut tx, old_id, id).await?;
+    }
+    db::replace_links(&mut tx, id, &extract_links(&input.body)).await?;
+    tx.commit().await?;
+    embed_and_store(
+        state,
+        id,
+        embedding_text(&input.name, &input.description, &input.body),
+    )
+    .await;
+    access::log_access(
+        &state.db,
+        actor.user_id,
+        Some(scope.project_id),
+        AccessKind::Write,
+        None,
+        &[id],
+        actor.source,
+    )
+    .await?;
+    Ok(WriteOutput {
+        name: input.name,
+        revision: 1,
+    })
+}
+
+pub async fn get(
+    state: &AppState,
+    scope: &Scope,
+    actor: &Actor,
+    name: &str,
+) -> Result<MemoryView, DomainError> {
+    let mut rows = db::find_by_name(&state.db, scope, name).await?;
+    if rows.is_empty() {
+        return Err(if db::archived_exists(&state.db, scope, name).await? {
+            DomainError::Archived
+        } else {
+            DomainError::NotFound(name.to_string(), scope.project_slug.clone())
+        });
+    }
+    let note = (rows.len() == 2 && rows[1].visibility == "private")
+        .then(|| format!("you also have a private memory named {name}"));
+    let m = rows.remove(0);
+    let links = refs(db::links_of(&state.db, scope, m.id).await?);
+    let backlinks = refs(db::backlinks_of(&state.db, scope, &m.name).await?);
+    access::log_access(
+        &state.db,
+        actor.user_id,
+        Some(scope.project_id),
+        AccessKind::Get,
+        None,
+        &[m.id],
+        actor.source,
+    )
+    .await?;
+    Ok(MemoryView {
+        name: m.name,
+        project: m.project_slug,
+        description: m.description,
+        memory_type: m.memory_type,
+        visibility: m.visibility,
+        body: m.body,
+        pinned: m.pinned,
+        revision: m.revision,
+        source: m.source,
+        author: m.author,
+        created_at: m.created_at,
+        updated_at: m.updated_at,
+        superseded_by: m.superseded_by,
+        links,
+        backlinks,
+        note,
+    })
+}

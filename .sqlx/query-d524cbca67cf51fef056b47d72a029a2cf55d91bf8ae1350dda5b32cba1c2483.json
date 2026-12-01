@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from harness.memory_links where from_memory_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d524cbca67cf51fef056b47d72a029a2cf55d91bf8ae1350dda5b32cba1c2483"
+}

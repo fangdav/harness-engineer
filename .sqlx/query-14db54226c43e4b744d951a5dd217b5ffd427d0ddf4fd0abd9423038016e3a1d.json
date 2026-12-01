@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select distinct m.name, m.description as \"description?\"\n           from harness.memory_links l join harness.memories m on m.id = l.from_memory_id\n           where l.to_name = $1 and m.superseded_by is null\n             and harness.is_visible(m.project_id, m.visibility, m.author_id, m.archived_at, $2, $3)\n           order by m.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memories",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "description?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memories",
+            "name": "description"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "14db54226c43e4b744d951a5dd217b5ffd427d0ddf4fd0abd9423038016e3a1d"
+}

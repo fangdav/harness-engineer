@@ -1,0 +1,233 @@
+use crate::domain::Scope;
+use chrono::{DateTime, Utc};
+use harness_core::types::{MemoryType, Source, Visibility};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+#[derive(Debug)]
+pub struct MemoryRow {
+    pub id: Uuid,
+    pub project_id: Uuid,
+    pub project_slug: String,
+    pub visibility: String,
+    pub author: String,
+    pub name: String,
+    pub description: String,
+    pub memory_type: String,
+    pub body: String,
+    pub pinned: bool,
+    pub source: String,
+    pub revision: i32,
+    pub superseded_by: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug)]
+pub struct LinkRow {
+    pub name: String,
+    pub description: Option<String>,
+}
+
+pub struct NewMemory<'a> {
+    pub project_id: Uuid,
+    pub visibility: Visibility,
+    pub author_id: Uuid,
+    pub name: &'a str,
+    pub description: &'a str,
+    pub memory_type: MemoryType,
+    pub body: &'a str,
+    pub source: Source,
+    pub created_at: Option<DateTime<Utc>>,
+}
+
+/// Is `name` already used by a memory the caller can see in the WRITE project?
+pub async fn visible_name_exists(
+    db: impl sqlx::PgExecutor<'_>,
+    scope: &Scope,
+    name: &str,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar!(
+        r#"select exists(select 1 from harness.memories m where m.name = $1
+             and harness.is_visible(m.project_id, m.visibility, m.author_id, m.archived_at, $2, $3)) as "exists!""#,
+        name,
+        scope.user_id,
+        &[scope.project_id][..]
+    )
+    .fetch_one(db)
+    .await
+}
+
+/// The live (not superseded) memory named `name` in the write project, project-visible first.
+pub async fn find_visible_id(
+    db: impl sqlx::PgExecutor<'_>,
+    scope: &Scope,
+    name: &str,
+) -> sqlx::Result<Option<Uuid>> {
+    sqlx::query_scalar!(
+        r#"select m.id from harness.memories m where m.name = $1 and m.superseded_by is null
+             and harness.is_visible(m.project_id, m.visibility, m.author_id, m.archived_at, $2, $3)
+           order by (m.visibility = 'project') desc limit 1"#,
+        name,
+        scope.user_id,
+        &[scope.project_id][..]
+    )
+    .fetch_optional(db)
+    .await
+}
+
+pub async fn insert(conn: &mut PgConnection, m: &NewMemory<'_>) -> sqlx::Result<Uuid> {
+    sqlx::query_scalar!(
+        r#"insert into harness.memories (project_id, visibility, author_id, name, description, type, body, source, created_at, updated_at)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, coalesce($9, now()), coalesce($9, now())) returning id"#,
+        m.project_id,
+        m.visibility.as_str(),
+        m.author_id,
+        m.name,
+        m.description,
+        m.memory_type.as_str(),
+        m.body,
+        m.source.as_str(),
+        m.created_at
+    )
+    .fetch_one(conn)
+    .await
+}
+
+pub async fn mark_superseded(
+    conn: &mut PgConnection,
+    old_id: Uuid,
+    new_id: Uuid,
+) -> sqlx::Result<()> {
+    sqlx::query!(
+        "update harness.memories set superseded_by = $2, superseded_at = now(), updated_at = now() where id = $1",
+        old_id,
+        new_id
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+pub async fn replace_links(
+    conn: &mut PgConnection,
+    id: Uuid,
+    links: &[String],
+) -> sqlx::Result<()> {
+    sqlx::query!(
+        "delete from harness.memory_links where from_memory_id = $1",
+        id
+    )
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query!(
+        "insert into harness.memory_links (from_memory_id, to_name) select $1, unnest($2::text[])",
+        id,
+        links
+    )
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+pub async fn store_embedding(
+    db: impl sqlx::PgExecutor<'_>,
+    id: Uuid,
+    vector: Vec<f32>,
+    model: &str,
+) -> sqlx::Result<()> {
+    // Runtime query: sqlx macros can't type-check pgvector's `vector` parameter.
+    sqlx::query("update harness.memories set embedding = $1, embedding_model = $2 where id = $3")
+        .bind(pgvector::Vector::from(vector))
+        .bind(model)
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Up to two visible, non-archived memories with this name (superseded included), best match first.
+pub async fn find_by_name(
+    db: impl sqlx::PgExecutor<'_>,
+    scope: &Scope,
+    name: &str,
+) -> sqlx::Result<Vec<MemoryRow>> {
+    sqlx::query_as!(
+        MemoryRow,
+        r#"select m.id, m.project_id, p.slug as project_slug, m.visibility, u.handle as author, m.name, m.description,
+                  m.type as memory_type, m.body, m.pinned, m.source, m.revision, s.name as "superseded_by?",
+                  m.created_at, m.updated_at
+           from harness.memories m
+           join harness.projects p on p.id = m.project_id
+           join harness.users u on u.id = m.author_id
+           left join harness.memories s on s.id = m.superseded_by
+           where m.name = $1 and harness.is_visible(m.project_id, m.visibility, m.author_id, m.archived_at, $2, $3)
+           order by (m.project_id = $4) desc, (m.visibility = 'project') desc
+           limit 2"#,
+        name,
+        scope.user_id,
+        &scope.read_ids()[..],
+        scope.project_id
+    )
+    .fetch_all(db)
+    .await
+}
+
+/// Same visibility rule, ignoring archival, then require archived: "it exists but is archived".
+pub async fn archived_exists(
+    db: impl sqlx::PgExecutor<'_>,
+    scope: &Scope,
+    name: &str,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar!(
+        r#"select exists(select 1 from harness.memories m where m.name = $1 and m.archived_at is not null
+             and harness.is_visible(m.project_id, m.visibility, m.author_id, null, $2, $3)) as "exists!""#,
+        name,
+        scope.user_id,
+        &scope.read_ids()[..]
+    )
+    .fetch_one(db)
+    .await
+}
+
+pub async fn links_of(
+    db: impl sqlx::PgExecutor<'_>,
+    scope: &Scope,
+    id: Uuid,
+) -> sqlx::Result<Vec<LinkRow>> {
+    sqlx::query_as!(
+        LinkRow,
+        r#"select l.to_name as name,
+                  (select m2.description from harness.memories m2
+                   where m2.name = l.to_name and m2.superseded_by is null
+                     and harness.is_visible(m2.project_id, m2.visibility, m2.author_id, m2.archived_at, $2, $3)
+                   order by (m2.project_id = $4) desc limit 1) as "description?"
+           from harness.memory_links l where l.from_memory_id = $1 order by l.to_name"#,
+        id,
+        scope.user_id,
+        &scope.read_ids()[..],
+        scope.project_id
+    )
+    .fetch_all(db)
+    .await
+}
+
+pub async fn backlinks_of(
+    db: impl sqlx::PgExecutor<'_>,
+    scope: &Scope,
+    name: &str,
+) -> sqlx::Result<Vec<LinkRow>> {
+    sqlx::query_as!(
+        LinkRow,
+        r#"select distinct m.name, m.description as "description?"
+           from harness.memory_links l join harness.memories m on m.id = l.from_memory_id
+           where l.to_name = $1 and m.superseded_by is null
+             and harness.is_visible(m.project_id, m.visibility, m.author_id, m.archived_at, $2, $3)
+           order by m.name"#,
+        name,
+        scope.user_id,
+        &scope.read_ids()[..]
+    )
+    .fetch_all(db)
+    .await
+}

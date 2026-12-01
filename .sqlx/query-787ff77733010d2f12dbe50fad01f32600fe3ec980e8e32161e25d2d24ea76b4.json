@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select exists(select 1 from harness.memories m where m.name = $1\n             and harness.is_visible(m.project_id, m.visibility, m.author_id, m.archived_at, $2, $3)) as \"exists!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exists!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "787ff77733010d2f12dbe50fad01f32600fe3ec980e8e32161e25d2d24ea76b4"
+}

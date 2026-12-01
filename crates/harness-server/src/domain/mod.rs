@@ -1,3 +1,5 @@
+pub mod memories;
+
 use harness_core::types::{Source, TEAM_PROJECT};
 use sqlx::PgPool;
 use uuid::Uuid;
