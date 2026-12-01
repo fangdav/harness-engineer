@@ -4,3 +4,4 @@ pub mod links;
 pub mod rrf;
 pub mod secrets;
 pub mod types;
+pub mod wakeup;
