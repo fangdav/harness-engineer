@@ -1,0 +1,19 @@
+{
+  "proposals": [
+    {
+      "repo": "acme/shop",
+      "number": 14,
+      "title": "Add the db feature rule",
+      "kind": "agents-rule-add",
+      "sessions": 2,
+      "url": "https://github.com/acme/shop/pull/14"
+    }
+  ],
+  "problems": [
+    {
+      "repo": "acme/docs",
+      "detail": "gh pr list: gh failed: gh: boom"
+    }
+  ],
+  "note": null
+}

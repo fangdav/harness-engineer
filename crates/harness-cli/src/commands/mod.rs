@@ -4,6 +4,7 @@ pub mod engine_run;
 pub mod hook;
 pub mod import;
 pub mod init;
+pub mod proposals;
 pub mod search;
 pub mod setup;
 pub mod slow;

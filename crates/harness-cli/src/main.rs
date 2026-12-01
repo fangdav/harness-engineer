@@ -78,6 +78,12 @@ enum Cmd {
     Pause,
     /// Start engine runs again
     Resume,
+    /// List the open pull requests harness made on the repos under `[slow_lane] repos`
+    Proposals {
+        /// Print JSON instead of text (the menu-bar app reads this)
+        #[arg(long)]
+        json: bool,
+    },
     /// Run the slow lane now: turn friction that came back in several sessions into pull requests
     /// on each repo's agent instructions
     Nightly {
@@ -320,6 +326,16 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Resume => {
             commands::status::resume(&home)?;
             println!("resumed: queued sessions are processed from the next pass on.");
+        }
+        Cmd::Proposals { json } => {
+            let mut run =
+                |cmd: &str, args: &[String]| process::run(cmd, args, process::NETWORK_TIMEOUT);
+            let found = commands::proposals::gather(&home, &mut run);
+            if json {
+                println!("{}", serde_json::to_string(&found)?);
+            } else {
+                print!("{}", commands::proposals::render(&found));
+            }
         }
         Cmd::EngineRun {
             project,

@@ -4,7 +4,7 @@ use crate::process::Runner;
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use harness_core::change::{self, ChangeKind, PastPr, PrState};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub const LABEL: &str = "harness";
@@ -38,6 +38,8 @@ struct ListedPr {
     labels: Vec<Named>,
     body: String,
     comments: Vec<Comment>,
+    #[serde(default)]
+    url: String,
 }
 
 #[derive(Deserialize)]
@@ -62,26 +64,7 @@ fn cut(text: &str, chars: usize) -> String {
 /// The repo's last 100 `harness` pull requests in any state. Titles and comments are text anyone
 /// who can comment wrote: they are cut short here and only ever handed to the engine as data.
 pub fn list_prs(run: &mut Runner, repo: &str) -> anyhow::Result<Vec<PastPr>> {
-    let out = gh(
-        run,
-        &[
-            "pr",
-            "list",
-            "--repo",
-            repo,
-            "--label",
-            LABEL,
-            "--state",
-            "all",
-            "--limit",
-            "100",
-            "--json",
-            LIST_FIELDS,
-        ],
-    )?;
-    let listed: Vec<ListedPr> =
-        serde_json::from_str(&out).context("gh pr list printed JSON in an unexpected shape")?;
-    Ok(listed
+    Ok(listed(run, repo, "all")?
         .into_iter()
         .map(|pr| PastPr {
             number: pr.number,
@@ -97,6 +80,60 @@ pub fn list_prs(run: &mut Runner, repo: &str) -> anyhow::Result<Vec<PastPr>> {
             merge_commit: pr.merge_commit.map(|c| c.oid),
             labels: pr.labels.into_iter().map(|l| l.name).collect(),
             trailer: change::parse_trailer(&pr.body),
+        })
+        .collect())
+}
+
+fn listed(run: &mut Runner, repo: &str, state: &str) -> anyhow::Result<Vec<ListedPr>> {
+    let out = gh(
+        run,
+        &[
+            "pr",
+            "list",
+            "--repo",
+            repo,
+            "--label",
+            LABEL,
+            "--state",
+            state,
+            "--limit",
+            "100",
+            "--json",
+            LIST_FIELDS,
+        ],
+    )?;
+    serde_json::from_str(&out).context("gh pr list printed JSON in an unexpected shape")
+}
+
+/// One open harness pull request, as `harness proposals` lists it (04 spec §4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Proposal {
+    pub repo: String,
+    pub number: u64,
+    pub title: String,
+    /// The change kind its `harness:<kind>` label names, or `unlabelled`.
+    pub kind: String,
+    /// How many sessions its trailer cites. 0 for a staleness removal, or with no trailer.
+    pub sessions: usize,
+    pub url: String,
+}
+
+/// The repo's open `harness` pull requests, newest first. A title is text anyone who can push
+/// wrote: it is cut short here and only ever shown as plain text.
+pub fn open_prs(run: &mut Runner, repo: &str) -> anyhow::Result<Vec<Proposal>> {
+    Ok(listed(run, repo, "open")?
+        .into_iter()
+        .map(|pr| Proposal {
+            repo: repo.to_string(),
+            number: pr.number,
+            title: cut(&pr.title, TITLE_CHARS),
+            kind: ChangeKind::ALL
+                .into_iter()
+                .find(|kind| pr.labels.iter().any(|l| l.name == kind_label(*kind)))
+                .map_or("unlabelled", |kind| kind.as_str())
+                .to_string(),
+            sessions: change::parse_trailer(&pr.body).map_or(0, |t| t.sessions.len()),
+            url: pr.url,
         })
         .collect())
 }
@@ -336,6 +373,44 @@ mod tests {
                 "number,title,state,headRefName,mergedAt,closedAt,mergeCommit,labels,body,comments,url"
             ]]
         );
+    }
+
+    #[test]
+    fn open_prs_asks_for_open_ones_and_reads_kind_evidence_and_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let listed = serde_json::json!([
+            {"number": 14, "title": "Add the db feature rule", "state": "OPEN", "headRefName": "harness/22c7e144",
+             "mergedAt": null, "mergeCommit": null,
+             "labels": [{"name": "harness:auto-merged"}, {"name": "harness"}, {"name": "harness:agents-rule-add"}],
+             "body": "## Why (evidence)\n\n<!-- harness {\"v\":1,\"kind\":\"agents-rule-add\",\"fingerprints\":[\"bash:cargo test:x\"],\"sessions\":[\"3f9a1c2e\",\"b71d0a44\"]} -->\n",
+             "comments": [], "url": "https://github.com/acme/shop/pull/14"},
+            {"number": 15, "title": "t".repeat(900), "state": "OPEN", "headRefName": "harness/0a1b2c3d",
+             "mergedAt": null, "mergeCommit": null, "labels": [{"name": "harness"}],
+             "body": "I rewrote this description by hand.", "comments": [],
+             "url": "https://github.com/acme/shop/pull/15"}
+        ])
+        .to_string();
+        let mut run = fake_gh(dir.path(), &listed, 0);
+        let open = open_prs(&mut run, "acme/shop").unwrap();
+        assert_eq!(
+            open[0],
+            Proposal {
+                repo: "acme/shop".into(),
+                number: 14,
+                title: "Add the db feature rule".into(),
+                kind: "agents-rule-add".into(),
+                sessions: 2,
+                url: "https://github.com/acme/shop/pull/14".into(),
+            }
+        );
+        assert_eq!(
+            (open[1].kind.as_str(), open[1].sessions, open[1].title.len()),
+            ("unlabelled", 0, 200),
+            "a pull request a person relabelled and rewrote still lists"
+        );
+        assert_eq!(calls(dir.path())[0][6..8], ["--state", "open"]);
+        let err = open_prs(&mut fake_gh(dir.path(), "", 1), "acme/shop").unwrap_err();
+        assert_eq!(err.to_string(), "gh failed: gh: boom");
     }
 
     #[test]
