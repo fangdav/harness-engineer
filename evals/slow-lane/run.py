@@ -14,7 +14,9 @@ through the product's own `harness slow-run`, and asks the product's own `harnes
 what the change is. So the skill text, the flags and the staging of `.claude` are the ones compiled
 into the binary, and passed.json records the hashes of that text (`harness slow-skills`), never of
 the files on disk. Runs are kept in evals/slow-lane/local/<model>/ (git-ignored), so a second
-`run` carries on where the first stopped. `--model` is for cheap plumbing checks: only runs on the
+`run` carries on where the first stopped. Each run record holds the hashes of the flags and the skill
+it ran with. A record with other hashes, or with none, is not counted by `report` or `record` and is
+run again by `run`: a pass can only be recorded from runs of the text it names. `--model` is for cheap plumbing checks: only runs on the
 flags file's own model can be recorded in passed.json.
 
 HARNESS_EVAL_CLAUDE swaps the `claude` binary; HARNESS_EVAL_HARNESS swaps the `harness` binary.
@@ -227,6 +229,16 @@ def sha256(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def run_hashes(text, skill):
+    """What a run record keeps of `text` (what `built` returns): the flags and the one skill it ran."""
+    return {"flags": sha256(text["flags"]), "skill": sha256(text["skills"][skill])}
+
+
+def is_current(run, hashes):
+    """True when `run` is a record of a run made with exactly these hashes."""
+    return run is not None and run.get("hashes") == hashes
+
+
 def passed_json(flags_text, skill_texts, summaries, result):
     """The gate file the binary compiles in: each suite's holdout score, tied to the exact skill
     and flags text that was run."""
@@ -299,6 +311,12 @@ def engine_args(skill, work, model):
     return [harness(), "slow-run", "--skill", skill, "--work", work, *swap, *(["--model", model] if model else [])]
 
 
+def current_run(model, split, suites, text, key):
+    """The saved record of run `key`, or None when there is none for the skill and flags in `text`."""
+    run = read_json(run_path(model, split, *key))
+    return run if is_current(run, run_hashes(text, suites[key[0]]["skill"])) else None
+
+
 def run_path(model, split, suite, case, rep):
     return os.path.join(LOCAL, model, "runs", split, suite, case, f"{rep}.json")
 
@@ -357,7 +375,8 @@ def selection(args):
 
 def cmd_run(args):
     cases, suites, todo, model = selection(args)
-    pending = [r for r in todo if not os.path.exists(run_path(model, args.split, *r))]
+    text = built()
+    pending = [r for r in todo if current_run(model, args.split, suites, text, r) is None]
     if args.dry_run:
         for suite, case, rep in todo:
             print(f"{suite} {case} r{rep} {'pending' if (suite, case, rep) in pending else 'done'}  skill {suites[suite]['skill']}")
@@ -386,18 +405,23 @@ def cmd_run(args):
             record["failed"] = True
             print(f"{name}: attempt {attempt} did not finish: {problem}", file=sys.stderr)
         if not retry or attempt >= MAX_ATTEMPTS:
+            record["hashes"] = run_hashes(text, suites[suite]["skill"])
             write_json(run_path(model, args.split, suite, case, rep), record)
+            # A verdict on the record this one replaces is about other lines.
+            if os.path.exists(judge_path(model, args.split, suite, case, rep)):
+                os.remove(judge_path(model, args.split, suite, case, rep))
             print(f"{name}: saved; {before_judge(by_id[(suite, case)]['expect'], record) or 'ready for the judge or passed'}")
-    left = [r for r in todo if not os.path.exists(run_path(model, args.split, *r))]
+    left = [r for r in todo if current_run(model, args.split, suites, text, r) is None]
     print(f"{args.split} on {model}: complete" if not left else f"{args.split} on {model}: {len(left)} runs left")
 
 
 def cmd_judge(args):
-    cases, _, todo, model = selection(args)
+    cases, suites, todo, model = selection(args)
+    text = built()
     expects = {(c["suite"], c["id"]): c["expect"] for c in cases}
     rubric = read_text(os.path.join(HERE, "judge_prompt.md"))
     for suite, case, rep in todo:
-        run = read_json(run_path(model, args.split, suite, case, rep))
+        run = current_run(model, args.split, suites, text, (suite, case, rep))
         expect = expects[(suite, case)]
         out = judge_path(model, args.split, suite, case, rep)
         if run is None or os.path.exists(out) or not needs_judge(expect, run):
@@ -419,9 +443,10 @@ def cmd_judge(args):
         print(f"{suite}/{case}/{rep}: {verdict}")
 
 
-def summaries(cases, suites, todo, model, split):
-    """{suite: (summary, graded rows)} from the runs and verdicts on disk."""
-    runs = {key: read_json(run_path(model, split, *key)) for key in todo}
+def summaries(cases, suites, todo, model, split, text):
+    """{suite: (summary, graded rows)} from the runs and verdicts on disk that were made with the
+    skill and flags in `text`. Any other run counts as not made yet."""
+    runs = {key: current_run(model, split, suites, text, key) for key in todo}
     runs = {key: run for key, run in runs.items() if run is not None}
     verdicts = {key: (read_json(judge_path(model, split, *key)) or {}).get("verdict") for key in runs}
     return {suite: (suite_summary(suite, split, suites[suite], cases, runs, verdicts),
@@ -429,13 +454,12 @@ def summaries(cases, suites, todo, model, split):
             for suite in sorted({s for s, _, _ in todo})}
 
 
-def result_file(split, model, by_suite):
+def result_file(split, model, by_suite, text):
     """What is committed under evals/results/: numbers, hashes and versions. No model text."""
     try:
         version = sh([claude(), "--version"]).strip().splitlines()[0][:40]
     except (RuntimeError, OSError, IndexError):
         version = "unknown"
-    text = built()
     return {"date": today(), "split": split, "model": model, "claude_version": version,
             "flags_sha256": sha256(text["flags"]),
             "skills": {name: sha256(skill) for name, skill in text["skills"].items()},
@@ -444,7 +468,8 @@ def result_file(split, model, by_suite):
 
 def cmd_report(args):
     cases, suites, todo, model = selection(args)
-    found = summaries(cases, suites, todo, model, args.split)
+    text = built()
+    found = summaries(cases, suites, todo, model, args.split, text)
     for suite, (s, rows) in found.items():
         for key, _, _, passed, why in rows:
             if not passed:
@@ -459,20 +484,21 @@ def cmd_report(args):
     flags_model = model_of(read_flags())
     name = f"{today()}-slow-lane-{args.split}" + ("" if model == flags_model else f"-{model}")
     out = os.path.join(args.out_dir or os.path.join(ROOT, "evals", "results"), name + ".json")
-    write_json(out, result_file(args.split, model, {suite: s for suite, (s, _) in found.items()}))
+    write_json(out, result_file(args.split, model, {suite: s for suite, (s, _) in found.items()}, text))
     print(f"wrote {out}")
 
 
 def cmd_record(_args):
     cases, suites = load_cases(), load_suites()
-    model = model_of(read_flags())
-    found = {suite: s for suite, (s, _) in summaries(cases, suites, matrix(cases, "holdout"), model, "holdout").items()}
+    text = built()
+    model = model_of(json.loads(text["flags"]))
+    todo = matrix(cases, "holdout")
+    found = {suite: s for suite, (s, _) in summaries(cases, suites, todo, model, "holdout", text).items()}
     unfinished = [suite for suite, s in found.items() if not s["complete"]]
     if unfinished or sorted(found) != sorted(suites):
         sys.exit(f"the holdout run on {model} is not complete ({', '.join(unfinished) or 'no runs'}): nothing recorded")
     result = os.path.join("evals", "results", f"{today()}-slow-lane-holdout.json")
-    write_json(os.path.join(ROOT, result), result_file("holdout", model, found))
-    text = built()
+    write_json(os.path.join(ROOT, result), result_file("holdout", model, found, text))
     write_json(PASSED, passed_json(text["flags"], text["skills"], found, result))
     for suite, s in found.items():
         print(f"{suite}: {s['passed']}/{s['runs']}, needs {s['needed']}: {'PASS' if s['pass'] else 'FAIL, its kinds stay off'}")

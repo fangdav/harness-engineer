@@ -239,6 +239,46 @@ class Threshold(unittest.TestCase):
                                            "result": "evals/results/x.json"}}})
 
 
+class RunsCarryTheirHashes(unittest.TestCase):
+    TEXT = {"flags": "[]", "skills": {"propose": "p", "find-stale": "f"}}
+    HASHES = {"flags": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+              "skill": "148de9c5a7a44d19e56cd9ae1a554bf67847afb0c58f6e12fa29ac7ddfca9940"}
+
+    def test_a_run_keeps_the_hashes_of_the_flags_and_of_its_own_skill(self):
+        self.assertEqual(run.run_hashes(self.TEXT, "propose"), self.HASHES)
+        self.assertEqual(run.run_hashes(self.TEXT, "find-stale")["skill"],
+                         "252f10c83610ebca1a059c0bae8255eba2f95be4d1d7bcfa89d7248a82d9f111")
+
+    def test_only_a_record_with_exactly_these_hashes_is_current(self):
+        self.assertTrue(run.is_current(a_run(ADDED, hashes=self.HASHES), self.HASHES))
+        for other in (None, a_run(ADDED), a_run(ADDED, hashes={}), a_run(ADDED, hashes={**self.HASHES, "skill": "0" * 64}),
+                      a_run(ADDED, hashes={**self.HASHES, "flags": "0" * 64})):
+            self.assertFalse(run.is_current(other, self.HASHES))
+
+    def test_runs_of_other_text_and_runs_with_no_hashes_are_not_counted(self):
+        cases = [case("agents-rule-add", "a1", ADD)]
+        suites = {"agents-rule-add": {"skill": "propose", "pass": {"dev": [2, 3]}}}
+        todo = run.matrix(cases, "dev")
+        old = run.LOCAL
+        with tempfile.TemporaryDirectory() as tmp:
+            run.LOCAL = tmp
+            try:
+                records = (a_run(ADDED, hashes=self.HASHES), a_run(ADDED, hashes={**self.HASHES, "skill": "0" * 64}), a_run(ADDED))
+                for key, record in zip(todo, records):
+                    run.write_json(run.run_path("opus", "dev", *key), record)
+                    run.write_json(run.judge_path("opus", "dev", *key), {"verdict": "PASS"})
+                summary, rows = run.summaries(cases, suites, todo, "opus", "dev", self.TEXT)["agents-rule-add"]
+                self.assertEqual([key for key, *_ in rows], [("agents-rule-add", "a1", 1)])
+                self.assertEqual((summary["passed"], summary["runs"], summary["complete"], summary["pass"]), (1, 1, False, False))
+                # The same three records made with the text that is built now are a pass.
+                for key in todo:
+                    run.write_json(run.run_path("opus", "dev", *key), records[0])
+                summary, _ = run.summaries(cases, suites, todo, "opus", "dev", self.TEXT)["agents-rule-add"]
+                self.assertEqual((summary["passed"], summary["runs"], summary["complete"], summary["pass"]), (3, 3, True, True))
+            finally:
+                run.LOCAL = old
+
+
 PLANNED = {"agents-rule-add": (3, 4), "path-rule-add": (3, 4), "skill-add": (3, 4), "no-change": (3, 6),
            "stale-removal": (3, 6)}
 INPUTS = {"propose": ["candidate.json", "rejected.json"], "find-stale": ["stale.json"]}
@@ -310,9 +350,15 @@ class EndToEndWithAFakeClaude(unittest.TestCase):
             try:
                 printed = io.StringIO()
                 with contextlib.redirect_stdout(printed):
+                    # A record and a verdict left by a run of some other skill text: run again, not counted.
+                    run.write_json(run.run_path("opus", "dev", suite, case, 1),
+                                   {"reply": "no change: no-known-fix", "check": {"unchanged": True}, "changed": [],
+                                    "hashes": {"flags": "0" * 64, "skill": "0" * 64}})
+                    run.write_json(run.judge_path("opus", "dev", suite, case, 1), {"verdict": "PASS"})
                     run.main(["run", "dev", "--suite", suite, "--max-runs", "1"])
                     run.main(["report", "dev", "--suite", suite, "--out-dir", tmp])
                 saved = run.read_json(run.run_path("opus", "dev", suite, case, 1))
+                self.assertIsNone(run.read_json(run.judge_path("opus", "dev", suite, case, 1)))
                 result = run.read_json(os.path.join(tmp, f"{run.today()}-slow-lane-dev.json"))
                 return saved, result, printed.getvalue()
             finally:
@@ -341,6 +387,11 @@ class EndToEndWithAFakeClaude(unittest.TestCase):
         self.assertTrue(built["skills"]["propose"].startswith("---\nname: propose-harness-change\n"))
         self.assertEqual(result["flags_sha256"], run.sha256(built["flags"]))
         self.assertEqual(result["skills"]["propose"], run.sha256(built["skills"]["propose"]))
+
+    def test_a_saved_run_holds_the_hashes_it_ran_with(self):
+        saved, _, _ = self.run_with(RULE, "repo/AGENTS.md")
+        built = run.built()
+        self.assertEqual(saved["hashes"], {"flags": run.sha256(built["flags"]), "skill": run.sha256(built["skills"]["propose"])})
 
     def test_a_skill_written_under_dot_claude_lands_in_the_repos_claude_folder(self):
         saved, _, _ = self.run_with(RULE, "repo/dot-claude/rules/testing.md", suite="path-rule-add", case="p1-payments-single-thread")
