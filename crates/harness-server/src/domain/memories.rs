@@ -70,13 +70,29 @@ fn reject_secrets(field: &str, text: &str) -> Result<(), DomainError> {
     }
 }
 
+/// Postgres text cannot hold NUL; without this check it would surface as an internal error.
+fn reject_nul(field: &str, text: &str) -> Result<(), DomainError> {
+    if text.contains('\0') {
+        Err(DomainError::Invalid(format!("{field} contains a NUL byte")))
+    } else {
+        Ok(())
+    }
+}
+
+pub(crate) fn check_name(name: &str) -> Result<(), DomainError> {
+    validate_name(name).map_err(DomainError::Invalid)?;
+    reject_secrets("name", name)
+}
+
 pub(crate) fn check_description(description: &str) -> Result<(), DomainError> {
     validate_description(description).map_err(DomainError::Invalid)?;
+    reject_nul("description", description)?;
     reject_secrets("description", description)
 }
 
 pub(crate) fn check_body(body: &str) -> Result<(), DomainError> {
     validate_body(body).map_err(DomainError::Invalid)?;
+    reject_nul("body", body)?;
     reject_secrets("body", body)
 }
 
@@ -162,7 +178,7 @@ pub async fn write(
     actor: &Actor,
     input: WriteInput,
 ) -> Result<WriteOutput, DomainError> {
-    validate_name(&input.name).map_err(DomainError::Invalid)?;
+    check_name(&input.name)?;
     check_description(&input.description)?;
     check_body(&input.body)?;
     if input.supersedes.as_deref() == Some(input.name.as_str()) {
@@ -343,6 +359,7 @@ pub async fn archive(
             "reason is too long: keep it under {MAX_REASON_CHARS} characters"
         )));
     }
+    reject_nul("reason", reason)?;
     reject_secrets("reason", reason)?;
     let id = db::find_editable_id(&state.db, scope, name)
         .await?
@@ -356,14 +373,15 @@ pub async fn archive(
     Ok(())
 }
 
+/// `type` and `created_at` stay strings so one bad item is rejected on its own, not with the whole batch.
 #[derive(Debug, serde::Deserialize)]
 pub struct ImportItem {
     pub name: String,
     pub description: String,
     #[serde(rename = "type")]
-    pub memory_type: MemoryType,
+    pub memory_type: String,
     pub body: String,
-    pub created_at: Option<DateTime<Utc>>,
+    pub created_at: Option<String>,
 }
 
 pub enum ImportOutcome {
@@ -372,20 +390,51 @@ pub enum ImportOutcome {
     Rejected(String),
 }
 
+fn parse_created_at(raw: &str, now: DateTime<Utc>) -> Result<DateTime<Utc>, DomainError> {
+    let at = DateTime::parse_from_rfc3339(raw).map_err(|_| {
+        DomainError::Invalid(
+            "invalid created_at: use an RFC 3339 timestamp such as 2026-07-01T00:00:00Z".into(),
+        )
+    })?;
+    Ok(at.with_timezone(&Utc).min(now))
+}
+
+/// Judges one item on its own: validation and database failures become a `Rejected` outcome
+/// (database errors as "internal error", logged by kind) instead of failing the batch.
 /// Imports skip synchronous embedding; the backfill task embeds them within one interval.
 pub async fn import_one(
     state: &AppState,
     scope: &Scope,
     actor: &Actor,
     item: &ImportItem,
-) -> Result<ImportOutcome, DomainError> {
-    let checked = validate_name(&item.name)
-        .map_err(DomainError::Invalid)
-        .and_then(|_| check_description(&item.description))
-        .and_then(|_| check_body(&item.body));
-    if let Err(e) = checked {
-        return Ok(ImportOutcome::Rejected(e.to_string()));
+) -> ImportOutcome {
+    match try_import(state, scope, actor, item).await {
+        Ok(outcome) => outcome,
+        Err(DomainError::Db(e)) => {
+            tracing::warn!(kind = db_error_kind(&e), "import of one memory failed");
+            ImportOutcome::Rejected("internal error".into())
+        }
+        Err(e) => ImportOutcome::Rejected(e.to_string()),
     }
+}
+
+async fn try_import(
+    state: &AppState,
+    scope: &Scope,
+    actor: &Actor,
+    item: &ImportItem,
+) -> Result<ImportOutcome, DomainError> {
+    check_name(&item.name)?;
+    check_description(&item.description)?;
+    check_body(&item.body)?;
+    let memory_type: MemoryType = item.memory_type.parse().map_err(|_| {
+        DomainError::Invalid("invalid type: use user, feedback, project or reference".into())
+    })?;
+    let created_at = item
+        .created_at
+        .as_deref()
+        .map(|raw| parse_created_at(raw, Utc::now()))
+        .transpose()?;
     if db::visible_name_exists(&state.db, scope, &item.name).await? {
         return Ok(ImportOutcome::Skipped);
     }
@@ -398,10 +447,10 @@ pub async fn import_one(
             author_id: actor.user_id,
             name: &item.name,
             description: &item.description,
-            memory_type: item.memory_type,
+            memory_type,
             body: &item.body,
             source: Source::Import,
-            created_at: item.created_at,
+            created_at,
         },
     )
     .await

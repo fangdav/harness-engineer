@@ -29,7 +29,8 @@ async fn main() -> anyhow::Result<()> {
         .json()
         .with_writer(std::io::stderr)
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "info,rmcp=error".into()),
         )
         .init();
     let cli = Cli::parse();
@@ -48,12 +49,8 @@ async fn main() -> anyhow::Result<()> {
 
 async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     use harness_server::{adapters::embed::Embedder, backfill, http, state::AppState};
-    let allowed_hosts: Vec<String> = std::env::var("HARNESS_ALLOWED_HOSTS")
-        .unwrap_or_else(|_| "localhost,127.0.0.1".into())
-        .split(',')
-        .map(|h| h.trim().to_string())
-        .filter(|h| !h.is_empty())
-        .collect();
+    let allowed_hosts =
+        http::parse_allowed_hosts(std::env::var("HARNESS_ALLOWED_HOSTS").ok().as_deref())?;
     let state = AppState {
         db,
         embedder: Embedder::from_env(),
@@ -62,6 +59,30 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     let port = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?;
     tracing::info!(port = %port, "harness-server listening");
-    axum::serve(listener, http::router(state, allowed_hosts)).await?;
+    axum::serve(listener, http::router(state, allowed_hosts))
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
     Ok(())
+}
+
+/// Docker stops a container with SIGTERM; ctrl-c covers local runs.
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let sigterm = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut s) => {
+                s.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let sigterm = std::future::pending::<()>();
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = sigterm => {}
+    }
 }

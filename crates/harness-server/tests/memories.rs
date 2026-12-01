@@ -242,3 +242,49 @@ async fn project_memory_wins_over_same_named_private_one(db: PgPool) {
         Some("you also have a private memory named shared-name")
     );
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn nul_bytes_and_secret_shaped_names_are_rejected_on_write_and_update(db: PgPool) {
+    let s = common::seed(db).await;
+    let a = s.scope(&s.alice, "fight-stack").await;
+    fn invalid<T>(r: Result<T, DomainError>) -> String {
+        match r {
+            Err(DomainError::Invalid(m)) => m,
+            other => panic!("expected Invalid, got {:?}", other.err()),
+        }
+    }
+    assert_eq!(
+        invalid(memories::write(&s.state, &a, &s.alice, input("m", "a\u{0}b")).await),
+        "body contains a NUL byte"
+    );
+    let mut w = input("m", "b");
+    w.description = "a\u{0}b".into();
+    assert_eq!(
+        invalid(memories::write(&s.state, &a, &s.alice, w).await),
+        "description contains a NUL byte"
+    );
+    let key_name = format!("hk_{}", "b".repeat(64));
+    assert_eq!(
+        invalid(memories::write(&s.state, &a, &s.alice, input(&key_name, "b")).await),
+        "looks like a harness API key on line 1 of name: redact and retry"
+    );
+    memories::write(&s.state, &a, &s.alice, input("m", "b"))
+        .await
+        .unwrap();
+    let update = |description: Option<&str>, body: Option<&str>| memories::UpdateInput {
+        name: "m".into(),
+        base_revision: 1,
+        description: description.map(Into::into),
+        body: body.map(Into::into),
+        memory_type: None,
+        pinned: None,
+    };
+    assert_eq!(
+        invalid(memories::update(&s.state, &a, &s.alice, update(None, Some("a\u{0}b"))).await),
+        "body contains a NUL byte"
+    );
+    assert_eq!(
+        invalid(memories::update(&s.state, &a, &s.alice, update(Some("a\u{0}b"), None)).await),
+        "description contains a NUL byte"
+    );
+}

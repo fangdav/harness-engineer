@@ -70,15 +70,20 @@ pub struct UpdateArgs {
     /// Project slug from the session-start note. Required.
     #[serde(default)]
     pub project: Option<String>,
+    /// Name of the memory to edit.
     pub name: String,
     /// The `revision` you last read via memory_get; rejected if someone edited since.
     pub base_revision: i32,
+    /// Replacement one-line description; omit to keep it.
     #[serde(default)]
     pub description: Option<String>,
+    /// Replacement body in markdown; omit to keep it.
     #[serde(default)]
     pub body: Option<String>,
+    /// New type (user, feedback, project or reference); omit to keep it.
     #[serde(rename = "type", default)]
     pub memory_type: Option<MemoryType>,
+    /// true pins the memory to the wake-up block; false unpins it; omit to keep it.
     #[serde(default)]
     pub pinned: Option<bool>,
 }
@@ -88,6 +93,7 @@ pub struct ArchiveArgs {
     /// Project slug from the session-start note. Required.
     #[serde(default)]
     pub project: Option<String>,
+    /// Name of the memory to archive.
     pub name: String,
     /// Why it is being archived.
     pub reason: String,
@@ -120,7 +126,9 @@ fn actor(parts: &http::request::Parts) -> Result<Actor, McpError> {
 fn respond<T: Serialize>(result: Result<T, DomainError>) -> Result<CallToolResult, McpError> {
     Ok(match result {
         Ok(v) => CallToolResult::success(vec![ContentBlock::text(
-            serde_json::to_string_pretty(&v).expect("serializable"),
+            serde_json::to_string_pretty(&v).expect(
+                "tool outputs derive Serialize over plain structs, so serialization cannot fail",
+            ),
         )]),
         Err(DomainError::Db(e)) => {
             tracing::error!(

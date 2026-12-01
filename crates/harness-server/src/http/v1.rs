@@ -48,7 +48,7 @@ async fn me(
 
 #[derive(Deserialize)]
 struct ProjectQuery {
-    project: String,
+    project: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -61,7 +61,7 @@ async fn wakeup_handler(
     Extension(actor): Extension<Actor>,
     Query(q): Query<ProjectQuery>,
 ) -> Result<Json<WakeupOut>, ApiError> {
-    let scope = scope_for(&state.db, actor.user_id, &q.project).await?;
+    let scope = scope_for(&state.db, actor.user_id, q.project.as_deref().unwrap_or("")).await?;
     Ok(Json(WakeupOut {
         text: wakeup::wakeup_text(&state, &scope, &actor).await?,
     }))
@@ -69,7 +69,7 @@ async fn wakeup_handler(
 
 #[derive(Deserialize)]
 struct SearchQuery {
-    project: String,
+    project: Option<String>,
     q: String,
     #[serde(rename = "type")]
     memory_type: Option<MemoryType>,
@@ -81,7 +81,7 @@ async fn search_handler(
     Extension(actor): Extension<Actor>,
     Query(q): Query<SearchQuery>,
 ) -> Result<Json<SearchOutput>, ApiError> {
-    let scope = scope_for(&state.db, actor.user_id, &q.project).await?;
+    let scope = scope_for(&state.db, actor.user_id, q.project.as_deref().unwrap_or("")).await?;
     let params = SearchParams {
         query: q.q,
         memory_type: q.memory_type,
@@ -129,7 +129,7 @@ async fn import(
     let scope = scope_for(&state.db, actor.user_id, &body.project).await?;
     let mut report = ImportReport::default();
     for item in &body.memories {
-        match memories::import_one(&state, &scope, &actor, item).await? {
+        match memories::import_one(&state, &scope, &actor, item).await {
             ImportOutcome::Imported => report.imported.push(item.name.clone()),
             ImportOutcome::Skipped => report.skipped.push(item.name.clone()),
             ImportOutcome::Rejected(reason) => report.rejected.push(Rejected {

@@ -1,5 +1,6 @@
 mod common;
 use harness_server::{admin, http::router};
+use http::{HeaderName, HeaderValue};
 use rmcp::{
     ClientLifecycleMode, ClientServiceExt, RoleClient,
     model::{
@@ -13,6 +14,7 @@ use rmcp::{
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use std::collections::HashMap;
 
 async fn serve(db: PgPool) -> (String, String) {
     let s = common::seed(db).await;
@@ -37,8 +39,19 @@ async fn connect(
     key: &str,
     lifecycle: ClientLifecycleMode,
 ) -> RunningService<RoleClient, ClientConfig> {
+    connect_with_headers(url, key, lifecycle, HashMap::new()).await
+}
+
+async fn connect_with_headers(
+    url: String,
+    key: &str,
+    lifecycle: ClientLifecycleMode,
+    headers: HashMap<HeaderName, HeaderValue>,
+) -> RunningService<RoleClient, ClientConfig> {
     let transport = StreamableHttpClientTransport::from_config(
-        StreamableHttpClientTransportConfig::with_uri(url).auth_header(key),
+        StreamableHttpClientTransportConfig::with_uri(url)
+            .auth_header(key)
+            .custom_headers(headers),
     );
     ClientConfig::new(
         ClientCapabilities::default(),
@@ -260,4 +273,45 @@ async fn foreign_hosts_and_oversized_bodies_are_refused(db: PgPool) {
     assert_eq!(post(big.to_string()).send().await.unwrap().status(), 413);
     let evil = post("{}".into()).header("host", "evil.example");
     assert_eq!(evil.send().await.unwrap().status(), 403);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_engine_source_header_is_recorded_on_mcp_writes(db: PgPool) {
+    let (url, key) = serve(db.clone()).await;
+    let engine = HashMap::from([(
+        HeaderName::from_static("x-harness-source"),
+        HeaderValue::from_static("engine"),
+    )]);
+    let client =
+        connect_with_headers(url.clone(), &key, ClientLifecycleMode::Initialize, engine).await;
+    let w = call(
+        &client,
+        "memory_write",
+        json!({"project": "fight-stack", "name": "from-engine",
+        "description": "d", "type": "project", "body": "b"}),
+    )
+    .await;
+    assert_ne!(w.is_error, Some(true), "{}", text(&w));
+    client.cancel().await.unwrap();
+    let plain = connect(url, &key, ClientLifecycleMode::Initialize).await;
+    call(
+        &plain,
+        "memory_write",
+        json!({"project": "fight-stack", "name": "from-agent",
+        "description": "d", "type": "project", "body": "b"}),
+    )
+    .await;
+    plain.cancel().await.unwrap();
+    let sources: Vec<(String, String)> =
+        sqlx::query_as("select name, source from harness.memories order by name")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    assert_eq!(
+        sources,
+        [
+            ("from-agent".into(), "agent".into()),
+            ("from-engine".into(), "engine".into())
+        ]
+    );
 }

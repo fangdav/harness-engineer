@@ -62,6 +62,24 @@ async fn healthz(State(state): State<AppState>) -> Result<&'static str, StatusCo
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
 }
 
+/// Parses `HARNESS_ALLOWED_HOSTS`; unset means loopback only. A set-but-empty list is an error:
+/// rmcp treats an empty list as "allow every Host", which would silently disable the check.
+pub fn parse_allowed_hosts(raw: Option<&str>) -> anyhow::Result<Vec<String>> {
+    let Some(raw) = raw else {
+        return Ok(vec!["localhost".into(), "127.0.0.1".into(), "::1".into()]);
+    };
+    let hosts: Vec<String> = raw
+        .split(',')
+        .map(|h| h.trim().to_string())
+        .filter(|h| !h.is_empty())
+        .collect();
+    anyhow::ensure!(
+        !hosts.is_empty(),
+        "HARNESS_ALLOWED_HOSTS is set but lists no hosts; list the public hostname or unset it"
+    );
+    Ok(hosts)
+}
+
 pub fn router(state: AppState, allowed_hosts: Vec<String>) -> Router {
     let protected = Router::new()
         .nest("/v1", v1::routes())
