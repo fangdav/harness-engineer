@@ -1,5 +1,6 @@
 //! Pure logic shared by the server and the CLI. No I/O lives here (rule 10).
 
+pub mod agent_config;
 pub mod frontmatter;
 pub mod links;
 pub mod rrf;
