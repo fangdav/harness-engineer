@@ -115,20 +115,20 @@ for i, (a, good, short) in enumerate(rows):
 text(s, 0.7, 6.05, 12, 0.8, [[b("The gap: "), ("one reviewable team memory that Claude Code and Codex both use, where raw transcripts never leave the laptop.", {})]], size=19)
 
 # 4 Design
-s = slide("Design", "Smart laptops, one thin server", "1 min. Each laptop: a session-start hook injects a small wake-up note, and five MCP tools let the agent search, get, write, update, archive. The server is Rust on one small AWS machine with Postgres and pgvector: keyword plus meaning search merged by rank, one visibility rule, revisions on every edit, supersede instead of overwrite. The server makes no model calls and never sees a transcript.")
+s = slide("Design", "A harness that learns from every session", "1 min. Three parts. On each laptop, a small app captures every finished session, and about ten minutes later files what it learned as a memory. The server is Rust on one small AWS machine with Postgres and pgvector: both Claude Code and Codex search and write it through five tools, and every session starts with a short wake-up note. Every night, the app looks for friction repeated across sessions and opens a pull request that changes the agents' own instructions, with the evidence attached. It also removes rules the code has made stale. Raw transcripts never leave the laptop, and the server makes no model calls.")
 panel(s, 0.7, 2.0, 3.6, 3.9, fill=PAPER, line=ACCENT)
 text(s, 0.9, 2.1, 3.2, 0.4, "Each teammate's laptop", size=15, color=ACCENT, bold=True)
 for i, t in enumerate(["Claude Code", "Codex"]):
-    panel(s, 1.0, 2.65 + i * 0.8, 3.0, 0.62)
-    text(s, 1.0, 2.65 + i * 0.8, 3.0, 0.62, t, size=18, bold=True, align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE)
-text(s, 0.95, 4.35, 3.2, 1.5, [[b("harness"), (" CLI", {})], "setup · doctor · init · import", "session-start hook (3 s, never blocks)"], size=14, gap=3)
+    panel(s, 1.0, 2.6 + i * 0.7, 3.0, 0.56)
+    text(s, 1.0, 2.6 + i * 0.7, 3.0, 0.56, t, size=17, bold=True, align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE)
+text(s, 0.95, 4.05, 3.2, 1.8, [[b("harness"), (" app", {})], "Captures each finished session", "Files what it learned, minutes later", "Menu-bar status and proposals"], size=14, gap=3)
 panel(s, 5.3, 2.0, 3.9, 3.9, fill=PAPER, line=GOOD)
 text(s, 5.5, 2.1, 3.5, 0.4, "Thin server (Rust, AWS)", size=15, color=GOOD, bold=True)
-text(s, 5.5, 2.6, 3.6, 3.2, ["5 MCP tools: search, get, write, update, archive", "Keyword + meaning search, merged by rank (RRF)", "Wake-up note, 3,200 characters max", "One visibility rule; revisions; supersede, not overwrite", [b("No model calls. No transcripts."), ("", {})]], size=15, gap=7)
-panel(s, 10.2, 2.0, 2.5, 3.9, fill=PAPER, line=MUTED)
-text(s, 10.35, 2.1, 2.3, 0.4, "Storage", size=15, color=MUTED, bold=True)
-text(s, 10.35, 2.6, 2.3, 3.0, ["Postgres + pgvector (Supabase)", "Voyage embeddings, 1024-d", "Access log of what agents saw"], size=15, gap=9)
-arrow(s, 4.3, 3.2, 5.3, 3.2); text(s, 4.25, 2.75, 1.1, 0.4, "MCP", size=12, color=MUTED, align=PP_ALIGN.CENTER)
+text(s, 5.5, 2.6, 3.6, 3.2, ["5 tools: search, get, write, update, archive", "Keyword + meaning search, merged by rank", "A short wake-up note at every session start", "Postgres + pgvector; every edit keeps a revision", [b("No model calls. No transcripts."), ("", {})]], size=15, gap=7)
+panel(s, 10.2, 2.0, 2.5, 3.9, fill=PAPER, line=WARN)
+text(s, 10.35, 2.1, 2.3, 0.4, "Every night", size=15, color=WARN, bold=True)
+text(s, 10.35, 2.6, 2.3, 3.2, ["Finds friction repeated across sessions", "Opens a pull request to the agents' instructions, with evidence", "Removes rules the code made stale"], size=14, gap=8)
+arrow(s, 4.3, 3.2, 5.3, 3.2); text(s, 4.25, 2.75, 1.1, 0.4, "memories", size=12, color=MUTED, align=PP_ALIGN.CENTER)
 arrow(s, 5.3, 4.5, 4.3, 4.5); text(s, 4.25, 4.55, 1.1, 0.4, "wake-up", size=12, color=MUTED, align=PP_ALIGN.CENTER)
 arrow(s, 9.2, 3.9, 10.2, 3.9)
 text(s, 0.7, 6.15, 12, 0.6, facts["design_footer"], size=15, color=MUTED)
@@ -151,7 +151,7 @@ for i, ex in enumerate(facts["experiments"]):
 text(s, 0.7, 6.25, 12, 0.5, facts["results_footer"], size=14, color=MUTED)
 
 # 6 Demo
-s = slide("Results · demo", "Demo: one agent learns it, the other knows it", "45 s. Play the video or run it live with: bash ~/Downloads/harness-demo.sh. Claude Code saves a fact. A brand-new Codex session is asked in different words, finds it, and names the memory it used.")
+s = slide("Results · demo", "Demo: from one session to a better harness", "45 s. Play the walkthrough, or run the live demo with: bash ~/Downloads/harness-demo.sh. Five steps: one agent learns a fact; a different agent on another laptop already knows it; the menu bar shows what the app is doing; every night it proposes a fix to the agents own instructions, with evidence; and it removes stale rules, and asks to stop when a person undoes one.")
 here = __import__("pathlib").Path(__file__).parent
 s.shapes.add_movie(str(here / facts["video"]), Inches(1.9), Inches(1.75), Inches(9.5), Inches(5.34), poster_frame_image=str(here / facts["poster"]), mime_type="video/mp4")
 text(s, 0.7, 7.08, 12, 0.35, facts["demo_caption"], size=12, color=MUTED, align=PP_ALIGN.CENTER)
@@ -166,17 +166,15 @@ for i, (head, col, items) in enumerate(cols):
     text(s, x + 0.25, 2.7, 3.45, 3.8, items, size=15, gap=11)
 
 # 8 Next
-s = slide("What's next", "All four parts run today. Next: a real team", "15 s. Everything here runs today: the shared memory server, the laptop app, the nightly lane and the menu-bar app. Next I want to put it in front of a real team, and measure it on their ordinary work.")
+s = slide("What's next", "Next: put it in front of a real team", "15 s. The system is complete. Next I want to roll it out to teammates, measure it on their everyday work, and open-source it.")
 steps = facts["next"]
 for i, (n, head, body, state) in enumerate(steps):
     x = 0.7 + i * 3.05
-    done = state.startswith("Live")
-    panel(s, x, 2.3, 2.85, 3.3, fill=PAPER, line=GOOD if done else MUTED)
-    text(s, x + 0.2, 2.4, 2.5, 0.4, n, size=14, color=GOOD if done else MUTED, bold=True)
+    panel(s, x, 2.3, 2.85, 3.3, fill=PAPER, line=ACCENT)
+    text(s, x + 0.2, 2.4, 2.5, 0.4, n, size=14, color=ACCENT, bold=True)
     text(s, x + 0.2, 2.8, 2.5, 0.8, head, size=18, bold=True)
-    text(s, x + 0.2, 3.7, 2.5, 1.3, body, size=14, color=MUTED)
-    text(s, x + 0.2, 5.05, 2.5, 0.4, state, size=13, color=GOOD if done else WARN, bold=True)
-text(s, 0.7, 6.0, 12, 0.6, "Yes, I'm keeping it: next I roll it out to teammates and measure it on their everyday work.", size=17)
+    text(s, x + 0.2, 3.7, 2.5, 1.7, body, size=14, color=MUTED)
+text(s, 0.7, 6.0, 12, 0.6, "Yes, I'm keeping it, and using it daily across my own repos.", size=17)
 
 prs.save(out)
 print("saved", out, "slides:", len(prs.slides))

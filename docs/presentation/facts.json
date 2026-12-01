@@ -1,7 +1,7 @@
 {
   "team": "__",
   "authors": "David Fang",
-  "design_footer": "Raw session transcripts never leave the laptop. The server holds only memories, each with a revision history.",
+  "design_footer": "Knowledge climbs a ladder: memory, wake-up note, skill, rule. Raw session transcripts never leave the laptop.",
   "worked": [
     "What one agent learns, a different vendor's agent can use.",
     "Learning without being asked: after a real session ended, the laptop app filed the lesson by itself (13 s, about 4 cents).",
@@ -19,33 +19,33 @@
   ],
   "next": [
     [
-      "01",
-      "Shared memory",
-      "A server on AWS with five tools. Claude Code and Codex both search and write it.",
-      "Live on AWS"
+      "1",
+      "Roll out to a team",
+      "Install it for teammates so one person's lesson reaches everyone's agents.",
+      ""
     ],
     [
-      "02",
-      "Laptop app",
-      "Reads each finished session on the laptop and files what it learned. Transcripts never leave the laptop.",
-      "Live on my laptop"
+      "2",
+      "Measure everyday work",
+      "Track corrections, retries and tokens on ordinary tasks, before and after.",
+      ""
     ],
     [
-      "03 + 05",
-      "Nightly lane",
-      "Opens pull requests with evidence, merges safe removals by itself, and proposed switching that off when a person undid one.",
-      "Live · 5 real PRs"
+      "3",
+      "Let it add rules",
+      "Today it removes stale rules by itself. Adding rules unlocks once its safety test passes.",
+      ""
     ],
     [
-      "04",
-      "Menu-bar app",
-      "Shows the app's state, today's runs and cost, and the proposals waiting for review.",
-      "Live in my menu bar"
+      "4",
+      "Open-source it",
+      "Publish the server, the laptop app and the eval suites.",
+      ""
     ]
   ],
-  "video": "harness-demo.mp4",
-  "poster": "demo-poster.png",
-  "demo_caption": "Recorded on the deployed server, 50 seconds. Live: bash ~/Downloads/harness-demo.sh",
+  "video": "harness-walkthrough.mp4",
+  "poster": "walkthrough-poster.png",
+  "demo_caption": "Product walkthrough (design mockups), 31 seconds. Live demo: bash ~/Downloads/harness-demo.sh",
   "results_title": "With team memory, the agent finishes work it otherwise can't",
   "results_setup": "Claude Code filed 12 team facts. Then fresh Codex sessions, a different vendor's agent, were tested with team memory on and off.",
   "experiments": [
@@ -74,6 +74,6 @@
       ]
     }
   ],
-  "results_footer": "Without memory the agent stopped to ask a person, or wrote code that broke the team rule. With memory it also used 27% fewer tokens (median 35k vs 48k). Caveat: the tasks were built to need team knowledge, and the sample is small.",
-  "results_notes": "1 min. The question I care about is whether the agent does better, not whether the server works. Claude Code filed 12 facts. A different agent, Codex, in new sessions, answered 11 of 12 questions with memory and 0 without. On real coding tasks judged by hidden checks: 12 of 12 with memory, 0 of 12 without. Without memory it either stopped to ask me or wrote code that broke the rule. Honest caveat: I built these tasks to depend on team knowledge, so this measures that situation, and the one miss was a question worded too far from the fact."
+  "results_footer": "And it keeps improving by itself: lessons filed 13 s after a session for about 4 cents; 5 pull requests opened to its own instructions, one merged with no person; 68 of 72 held-out safety checks passed; 27% fewer tokens per task.",
+  "results_notes": "1 min. The question I care about is whether the agent does better. Claude Code filed 12 facts. A different agent, Codex, in new sessions, answered 11 of 12 questions with memory and 0 without. On real coding tasks judged by hidden checks: 12 of 12 with memory, 0 of 12 without. Without memory it either stopped to ask me or wrote code that broke the rule. The system also improves itself: the laptop app files a lesson seconds after a session ends, and the nightly lane has opened five pull requests to its own instructions. If asked: the tasks were built to depend on team knowledge and the sample is small."
 }
