@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select m.id, m.name, m.description, m.type as memory_type from harness.memories m\n           where not m.pinned and m.superseded_by is null\n             and harness.is_visible(m.project_id, m.visibility, m.author_id, m.archived_at, $1, $2)\n           order by (m.updated_at > now() - interval '14 days') desc,\n                    (select count(*) from harness.memory_links l where l.to_name = m.name) desc,\n                    m.updated_at desc\n           limit 200",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "memories",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memories",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "description",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memories",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "memory_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memories",
+            "name": "type"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "79c44a32c96cc12a1abb102491efc4ecbf8af24e390c840a80f81ca67b6153c5"
+}

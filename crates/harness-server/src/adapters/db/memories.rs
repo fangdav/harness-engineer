@@ -298,6 +298,50 @@ pub async fn archive(conn: &mut PgConnection, id: Uuid, reason: &str) -> sqlx::R
 }
 
 /// Like `find_visible_id` but includes superseded memories, which may still be edited.
+pub struct WakeRow {
+    pub id: Uuid,
+    pub name: String,
+    pub description: String,
+    pub memory_type: String,
+}
+
+pub async fn wakeup_pinned(
+    db: impl sqlx::PgExecutor<'_>,
+    scope: &Scope,
+) -> sqlx::Result<Vec<WakeRow>> {
+    sqlx::query_as!(
+        WakeRow,
+        r#"select m.id, m.name, m.description, m.type as memory_type from harness.memories m
+           where m.pinned and m.superseded_by is null
+             and harness.is_visible(m.project_id, m.visibility, m.author_id, m.archived_at, $1, $2)
+           order by m.updated_at desc limit 50"#,
+        scope.user_id,
+        &scope.read_ids()[..]
+    )
+    .fetch_all(db)
+    .await
+}
+
+pub async fn wakeup_ranked(
+    db: impl sqlx::PgExecutor<'_>,
+    scope: &Scope,
+) -> sqlx::Result<Vec<WakeRow>> {
+    sqlx::query_as!(
+        WakeRow,
+        r#"select m.id, m.name, m.description, m.type as memory_type from harness.memories m
+           where not m.pinned and m.superseded_by is null
+             and harness.is_visible(m.project_id, m.visibility, m.author_id, m.archived_at, $1, $2)
+           order by (m.updated_at > now() - interval '14 days') desc,
+                    (select count(*) from harness.memory_links l where l.to_name = m.name) desc,
+                    m.updated_at desc
+           limit 200"#,
+        scope.user_id,
+        &scope.read_ids()[..]
+    )
+    .fetch_all(db)
+    .await
+}
+
 pub async fn find_editable_id(
     db: impl sqlx::PgExecutor<'_>,
     scope: &Scope,
