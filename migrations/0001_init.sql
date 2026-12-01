@@ -98,7 +98,9 @@ create index access_log_project_at on harness.access_log (project_id, at);
 create function harness.is_visible(
   p_project uuid, p_visibility text, p_author uuid, p_archived timestamptz, p_user uuid, p_projects uuid[]
 ) returns boolean language sql immutable parallel safe as $$
-  select p_project = any(p_projects) and (p_visibility = 'project' or p_author = p_user) and p_archived is null
+  select coalesce(
+    p_user is not null and p_project = any(p_projects) and (p_visibility = 'project' or p_author = p_user) and p_archived is null,
+    false)
 $$;
 
 insert into harness.projects (slug, name) values ('_team', 'Team-wide');

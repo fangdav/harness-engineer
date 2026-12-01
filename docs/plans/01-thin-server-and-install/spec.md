@@ -44,6 +44,8 @@ migrations/                # sqlx migrations
 
 All tables live in schema `harness`. **RLS is enabled with no policies** (only the server's own role connects), and the `pgvector` extension is on.
 
+`users.handle` must match `^[a-z0-9][a-z0-9_-]{0,63}$` and `projects.slug` must match `^[a-z0-9_][a-z0-9_-]{0,63}$` (a leading `_` is allowed only for slugs, for `_team`).
+
 ```sql
 users           (id uuid pk, handle text unique not null, created_at timestamptz not null default now())
 api_keys        (id uuid pk, user_id uuid not null → users, key_hash bytea unique not null,
@@ -195,7 +197,7 @@ Request body limit: 256 KB, or 8 MB for `/v1/import`.
 
 ## 11. Auth and admin
 
-- **Keys** are `hk_` + base62 of 32 random bytes, stored as SHA-256 in `key_hash` and shown once.
+- **Keys** are `hk_` + 64 hex characters (see §18), stored as SHA-256 in `key_hash` and shown once.
 - **Middleware** resolves the user and their memberships, and updates `last_used_at` at most once a minute. A revoked key gets `401 key revoked`; an unknown key gets `401`.
 - **Admin commands** (`harness-server admin …`) connect to the database directly and are never exposed over HTTP:
 
@@ -325,5 +327,6 @@ Writing the plan against the real libraries and the real fight-stack pool change
 | §9 Embedder | An `enum Embedder { Voyage, Fake, Disabled }` instead of a trait object. | No `async-trait` dependency or boxing; tests and local development use `Fake`, and a missing key means `Disabled` (keyword-only search). |
 | §7 snippet | `ts_headline` for every result. With no keyword match it returns the start of the body. | Same effect as "first 160 chars" with one code path. |
 | §11 keys | `hk_` + 64 hex characters from two UUIDv4s (244 random bits from the OS RNG). | Drops the `rand` and `base62` dependencies; still unguessable. |
+| §3 handles and slugs | `users.handle` and `projects.slug` are constrained by regex in the migration (2026-12-02, added during implementation). | Handles and slugs appear in URLs and CLI arguments, so they must stay stable and safe to type or embed. |
 | §13 MCP | `rmcp`'s Streamable HTTP server **only accepts loopback `Host` headers by default**. The public hostname must go into `HARNESS_ALLOWED_HOSTS`. | ✅ `StreamableHttpServerConfig::allowed_hosts` (rmcp v3.5.0, `transport/streamable_http_server/tower.rs:101-110`). Without it, every production MCP call is rejected. |
 | §13 MCP sessions | Uses `LocalSessionManager` (in-memory sessions), so **exactly one server process** runs. | Scaling out would need sticky sessions or stateless mode, which is out of scope for v1. |
