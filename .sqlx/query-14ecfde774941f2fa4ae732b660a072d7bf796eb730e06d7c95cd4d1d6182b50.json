@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select p.slug from harness.projects p join harness.project_members m on m.project_id = p.id where m.user_id = $1 order by p.slug collate \"C\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "slug"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "14ecfde774941f2fa4ae732b660a072d7bf796eb730e06d7c95cd4d1d6182b50"
+}

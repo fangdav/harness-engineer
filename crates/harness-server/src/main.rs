@@ -19,6 +19,8 @@ enum Cmd {
         #[command(subcommand)]
         cmd: AdminCmd,
     },
+    /// Run the HTTP + MCP server
+    Serve,
 }
 
 #[tokio::main]
@@ -36,5 +38,26 @@ async fn main() -> anyhow::Result<()> {
         .await?;
     match cli.cmd {
         Cmd::Admin { cmd } => admin::run(&db, cmd).await,
+        Cmd::Serve => serve(db).await,
     }
+}
+
+async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
+    use harness_server::{adapters::embed::Embedder, backfill, http, state::AppState};
+    let allowed_hosts: Vec<String> = std::env::var("HARNESS_ALLOWED_HOSTS")
+        .unwrap_or_else(|_| "localhost,127.0.0.1".into())
+        .split(',')
+        .map(|h| h.trim().to_string())
+        .filter(|h| !h.is_empty())
+        .collect();
+    let state = AppState {
+        db,
+        embedder: Embedder::from_env(),
+    };
+    tokio::spawn(backfill::run_backfill(state.clone()));
+    let port = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
+    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?;
+    tracing::info!(port = %port, "harness-server listening");
+    axum::serve(listener, http::router(state, allowed_hosts)).await?;
+    Ok(())
 }

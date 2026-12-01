@@ -349,3 +349,66 @@ pub async fn archive(
     log_after_commit(state, scope, actor, AccessKind::Archive, id).await;
     Ok(())
 }
+
+#[derive(Debug, serde::Deserialize)]
+pub struct ImportItem {
+    pub name: String,
+    pub description: String,
+    #[serde(rename = "type")]
+    pub memory_type: MemoryType,
+    pub body: String,
+    pub created_at: Option<DateTime<Utc>>,
+}
+
+pub enum ImportOutcome {
+    Imported,
+    Skipped,
+    Rejected(String),
+}
+
+/// Imports skip synchronous embedding; the backfill task embeds them within one interval.
+pub async fn import_one(
+    state: &AppState,
+    scope: &Scope,
+    actor: &Actor,
+    item: &ImportItem,
+) -> Result<ImportOutcome, DomainError> {
+    let checked = validate_name(&item.name)
+        .map_err(DomainError::Invalid)
+        .and_then(|_| check_description(&item.description))
+        .and_then(|_| check_body(&item.body));
+    if let Err(e) = checked {
+        return Ok(ImportOutcome::Rejected(e.to_string()));
+    }
+    if db::visible_name_exists(&state.db, scope, &item.name).await? {
+        return Ok(ImportOutcome::Skipped);
+    }
+    let mut tx = state.db.begin().await?;
+    let id = match db::insert(
+        &mut tx,
+        &db::NewMemory {
+            project_id: scope.project_id,
+            visibility: Visibility::Project,
+            author_id: actor.user_id,
+            name: &item.name,
+            description: &item.description,
+            memory_type: item.memory_type,
+            body: &item.body,
+            source: Source::Import,
+            created_at: item.created_at,
+        },
+    )
+    .await
+    {
+        Ok(id) => id,
+        Err(e) => {
+            return match map_unique(e) {
+                DomainError::NameExists => Ok(ImportOutcome::Skipped),
+                other => Err(other),
+            };
+        }
+    };
+    db::replace_links(&mut tx, id, &extract_links(&item.body)).await?;
+    tx.commit().await?;
+    Ok(ImportOutcome::Imported)
+}
