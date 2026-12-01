@@ -105,7 +105,16 @@ async fn errors_map_to_status_codes(db: PgPool) {
         send(&app, get("/v1/search?project=other&q=x", &key))
             .await
             .0,
-        StatusCode::FORBIDDEN
+        send(&app, get("/v1/search?project=no-such&q=x", &key))
+            .await
+            .0,
+        "a project of others and a missing one answer alike"
+    );
+    assert_eq!(
+        send(&app, get("/v1/search?project=other&q=x", &key))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
     );
     assert_eq!(
         send(&app, get("/v1/search?project=fight-stack&q=%20", &key))
@@ -183,8 +192,14 @@ async fn import_judges_each_item_on_its_own(db: PgPool) {
                 "bad-date",
                 "invalid created_at: use an RFC 3339 timestamp such as 2026-07-01T00:00:00Z"
             ),
-            ("nul-body", "body contains a NUL byte"),
-            ("nul-description", "description contains a NUL byte"),
+            (
+                "nul-body",
+                "body contains a control or invisible character (U+0000): remove it"
+            ),
+            (
+                "nul-description",
+                "description contains a control or invisible character (U+0000): remove it"
+            ),
             (
                 "secret-description",
                 "looks like a AWS access key id on line 1 of description: redact and retry"

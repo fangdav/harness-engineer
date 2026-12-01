@@ -255,13 +255,13 @@ async fn nul_bytes_and_secret_shaped_names_are_rejected_on_write_and_update(db: 
     }
     assert_eq!(
         invalid(memories::write(&s.state, &a, &s.alice, input("m", "a\u{0}b")).await),
-        "body contains a NUL byte"
+        "body contains a control or invisible character (U+0000): remove it"
     );
     let mut w = input("m", "b");
     w.description = "a\u{0}b".into();
     assert_eq!(
         invalid(memories::write(&s.state, &a, &s.alice, w).await),
-        "description contains a NUL byte"
+        "description contains a control or invisible character (U+0000): remove it"
     );
     let key_name = format!("hk_{}", "b".repeat(64));
     assert_eq!(
@@ -281,10 +281,10 @@ async fn nul_bytes_and_secret_shaped_names_are_rejected_on_write_and_update(db: 
     };
     assert_eq!(
         invalid(memories::update(&s.state, &a, &s.alice, update(None, Some("a\u{0}b"))).await),
-        "body contains a NUL byte"
+        "body contains a control or invisible character (U+0000): remove it"
     );
     assert_eq!(
         invalid(memories::update(&s.state, &a, &s.alice, update(Some("a\u{0}b"), None)).await),
-        "description contains a NUL byte"
+        "description contains a control or invisible character (U+0000): remove it"
     );
 }

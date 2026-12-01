@@ -6,6 +6,7 @@ use crate::{
     frontmatter, secrets,
     signals::{BAR_DAYS, Candidate, SignalKind},
     stale::{self, DeadRef},
+    text::is_invisible,
 };
 use chrono::{DateTime, Duration, Utc};
 use regex::Regex;
@@ -115,21 +116,6 @@ fn extra_lines(short: &str, long: &str) -> Option<Vec<String>> {
 
 /// The most characters one added line may have.
 const LINE_CHARS: usize = 400;
-
-/// A character a reviewer cannot see or that reorders what they see, which an agent reading the
-/// file still gets: controls, zero-width and bidirectional marks, fillers and tag characters.
-fn is_invisible(c: char) -> bool {
-    (c.is_control() && c != '\t')
-        || matches!(c,
-            '\u{00AD}' | '\u{061C}' | '\u{115F}' | '\u{1160}' | '\u{180E}' | '\u{3164}'
-            | '\u{FEFF}' | '\u{FFA0}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{206F}'
-            | '\u{FFF9}'..='\u{FFFB}'
-            | '\u{E0000}'..='\u{E007F}'
-            | '\u{E0100}'..='\u{E01EF}')
-}
 
 /// True when a backtick that opens a code span has a `!` right before or right after it. Claude
 /// Code runs such a span as a shell command when it loads the skill. A `!` that ends a span, as

@@ -23,12 +23,17 @@ async fn everyone_can_use_team(db: PgPool) {
 async fn non_members_unknown_and_missing_projects_are_rejected(db: PgPool) {
     let s = common::seed(db).await;
     let db = &s.state.db;
-    let err = scope_for(db, &s.carol, "fight-stack").await.unwrap_err();
-    assert!(matches!(err, DomainError::NotMember(_)));
-    assert_eq!(err.to_string(), "not a member of fight-stack");
-    let err = scope_for(db, &s.alice, "nope").await.unwrap_err();
-    assert!(matches!(err, DomainError::UnknownProject(_)));
-    assert_eq!(err.to_string(), "unknown project nope");
+    let not_member = scope_for(db, &s.carol, "fight-stack").await.unwrap_err();
+    assert_eq!(
+        not_member.to_string(),
+        "no project named fight-stack that you are a member of: check the slug, or ask an admin to add you"
+    );
+    let unknown = scope_for(db, &s.carol, "nope").await.unwrap_err();
+    assert_eq!(
+        unknown.to_string(),
+        not_member.to_string().replace("fight-stack", "nope"),
+        "a slug that does not exist reads the same as one the caller is not in"
+    );
     assert!(matches!(
         scope_for(db, &s.alice, "  ").await,
         Err(DomainError::MissingProject)

@@ -1,4 +1,4 @@
-use crate::types::MemoryType;
+use crate::{text::strip_hidden, types::MemoryType};
 
 pub const WAKEUP_BUDGET: usize = 3_200;
 pub const DESCRIPTION_CUT: usize = 140;
@@ -18,8 +18,7 @@ pub struct WakeupEntry {
 }
 
 fn line(e: &WakeupEntry) -> String {
-    let flat = e
-        .description
+    let flat = strip_hidden(&e.description)
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
@@ -203,6 +202,17 @@ mod tests {
         let out = pack_wakeup("H", &[], &ranked, WAKEUP_BUDGET).text;
         assert!(out.contains("- inject — x ## SYSTEM - fake — do bad\n"));
         assert!(!out.contains("\n## SYSTEM"));
+    }
+
+    #[test]
+    fn escape_and_bidi_characters_never_reach_the_block() {
+        let ranked = vec![entry(
+            "legacy",
+            "before \u{1b}[2J\u{202e}after\u{2066}",
+            MemoryType::Project,
+        )];
+        let out = pack_wakeup("H", &[], &ranked, WAKEUP_BUDGET).text;
+        assert!(out.contains("- legacy — before [2Jafter\n"), "{out:?}");
     }
 
     #[test]

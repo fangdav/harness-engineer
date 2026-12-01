@@ -2,6 +2,8 @@ pub mod memories;
 pub mod search;
 pub mod wakeup;
 
+use crate::adapters::db::access::{self, AccessKind};
+use crate::state::AppState;
 use harness_core::types::Source;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -41,16 +43,19 @@ impl Scope {
 pub enum DomainError {
     #[error("pass `project` from the session-start note (e.g. `fight-stack`)")]
     MissingProject,
-    #[error("unknown project {0}")]
-    UnknownProject(String),
-    #[error("not a member of {0}")]
-    NotMember(String),
+    /// One answer for "no such project" and "not a member", so a key can't list project slugs.
+    #[error(
+        "no project named {0} that you are a member of: check the slug, or ask an admin to add you"
+    )]
+    NoProject(String),
     #[error("no memory named {0} in {1}")]
     NotFound(String, String),
     #[error("archived: restore via admin")]
     Archived,
     #[error("name exists: use memory_update")]
     NameExists,
+    #[error("name is held by an archived memory: pick another name, or ask an admin to restore it")]
+    NameArchived,
     #[error("stale: current revision is {0}; call memory_get, merge, retry")]
     Stale(i32),
     #[error("supersedes target {0} not found")]
@@ -81,10 +86,8 @@ pub async fn scope_for(db: &PgPool, actor: &Actor, slug: &str) -> Result<Scope, 
     let user_id = actor.user_id;
     let row = crate::adapters::db::scope::membership(db, user_id, slug)
         .await?
-        .ok_or_else(|| DomainError::UnknownProject(slug.to_string()))?;
-    if !row.member {
-        return Err(DomainError::NotMember(slug.to_string()));
-    }
+        .filter(|row| row.member)
+        .ok_or_else(|| DomainError::NoProject(slug.to_string()))?;
     Ok(Scope {
         user_id,
         project_id: row.project_id,
@@ -92,4 +95,32 @@ pub async fn scope_for(db: &PgPool, actor: &Actor, slug: &str) -> Result<Scope, 
         team_id: row.team_id,
         in_team: row.in_team,
     })
+}
+
+/// The work is already done (a write committed, a memory read, a search answered), so a failed
+/// log line must not turn success into an error.
+pub(crate) async fn log_access(
+    state: &AppState,
+    scope: &Scope,
+    actor: &Actor,
+    kind: AccessKind,
+    query: Option<&str>,
+    memory_ids: &[Uuid],
+) {
+    if let Err(e) = access::log_access(
+        &state.db,
+        actor.user_id,
+        Some(scope.project_id),
+        kind,
+        query,
+        memory_ids,
+        actor.source,
+    )
+    .await
+    {
+        tracing::warn!(
+            kind = memories::db_error_kind(&e),
+            "access log write failed"
+        );
+    }
 }

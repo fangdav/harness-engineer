@@ -215,7 +215,10 @@ async fn exercise_every_tool(url: String, key: &str, lifecycle: ClientLifecycleM
         json!({"project": "other", "query": "relaunch"}),
     )
     .await;
-    assert_eq!(text(&denied), "not a member of other");
+    assert_eq!(
+        text(&denied),
+        "no project named other that you are a member of: check the slug, or ask an admin to add you"
+    );
 
     client.cancel().await.unwrap();
 }

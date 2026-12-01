@@ -1,12 +1,9 @@
 use super::{Actor, DomainError, Scope};
-use crate::adapters::db::{
-    access::{self, AccessKind},
-    memories as db,
-};
+use crate::adapters::db::{access::AccessKind, memories as db};
 use crate::adapters::embed::{EmbedError, Kind};
 use crate::state::AppState;
 use chrono::{DateTime, Utc};
-use harness_core::{links::extract_links, secrets, types::*};
+use harness_core::{links::extract_links, secrets, text::first_hidden, types::*};
 use serde::Serialize;
 use std::time::Duration;
 use uuid::Uuid;
@@ -82,12 +79,15 @@ fn reject_secrets(field: &str, text: &str) -> Result<(), DomainError> {
     }
 }
 
-/// Postgres text cannot hold NUL; without this check it would surface as an internal error.
-fn reject_nul(field: &str, text: &str) -> Result<(), DomainError> {
-    if text.contains('\0') {
-        Err(DomainError::Invalid(format!("{field} contains a NUL byte")))
-    } else {
-        Ok(())
+/// Stored text is shown in terminals and injected into agent sessions, so nothing a reader
+/// cannot see goes in. This also keeps out NUL, which Postgres text cannot hold.
+fn reject_hidden(field: &str, text: &str) -> Result<(), DomainError> {
+    match first_hidden(text) {
+        Some(c) => Err(DomainError::Invalid(format!(
+            "{field} contains a control or invisible character (U+{:04X}): remove it",
+            c as u32
+        ))),
+        None => Ok(()),
     }
 }
 
@@ -98,13 +98,13 @@ pub(crate) fn check_name(name: &str) -> Result<(), DomainError> {
 
 pub(crate) fn check_description(description: &str) -> Result<(), DomainError> {
     validate_description(description).map_err(DomainError::Invalid)?;
-    reject_nul("description", description)?;
+    reject_hidden("description", description)?;
     reject_secrets("description", description)
 }
 
 pub(crate) fn check_body(body: &str) -> Result<(), DomainError> {
     validate_body(body).map_err(DomainError::Invalid)?;
-    reject_nul("body", body)?;
+    reject_hidden("body", body)?;
     reject_secrets("body", body)
 }
 
@@ -152,26 +152,12 @@ pub async fn embed_and_store(state: &AppState, id: Uuid, revision: i32, text: St
     }
 }
 
-/// The work is already done (a write committed, a memory read), so a failed log line must not turn success into an error.
-async fn log_after_commit(
-    state: &AppState,
-    scope: &Scope,
-    actor: &Actor,
-    kind: AccessKind,
-    id: Uuid,
-) {
-    if let Err(e) = access::log_access(
-        &state.db,
-        actor.user_id,
-        Some(scope.project_id),
-        kind,
-        None,
-        &[id],
-        actor.source,
-    )
-    .await
-    {
-        tracing::warn!(kind = db_error_kind(&e), "access log write failed");
+/// Why no live memory answers to `name`: it is archived, or it was never there.
+async fn missing(state: &AppState, scope: &Scope, name: &str) -> DomainError {
+    match db::archived_exists(&state.db, scope, name).await {
+        Ok(true) => DomainError::Archived,
+        Ok(false) => DomainError::NotFound(name.to_string(), scope.project_slug.clone()),
+        Err(e) => DomainError::Db(e),
     }
 }
 
@@ -206,6 +192,9 @@ pub async fn write(
     }
     if db::visible_name_exists(&state.db, scope, &input.name).await? {
         return Err(DomainError::NameExists);
+    }
+    if db::archived_exists(&state.db, scope, &input.name).await? {
+        return Err(DomainError::NameArchived);
     }
     let mut tx = state.db.begin().await?;
     let target = match &input.supersedes {
@@ -260,7 +249,7 @@ pub async fn write(
         embedding_text(&input.name, &input.description, &input.body),
     )
     .await;
-    log_after_commit(state, scope, actor, AccessKind::Write, id).await;
+    super::log_access(state, scope, actor, AccessKind::Write, None, &[id]).await;
     Ok(WriteOutput {
         name: input.name,
         revision: 1,
@@ -275,11 +264,7 @@ pub async fn get(
 ) -> Result<MemoryView, DomainError> {
     let mut rows = db::find_by_name(&state.db, scope, name).await?;
     if rows.is_empty() {
-        return Err(if db::archived_exists(&state.db, scope, name).await? {
-            DomainError::Archived
-        } else {
-            DomainError::NotFound(name.to_string(), scope.project_slug.clone())
-        });
+        return Err(missing(state, scope, name).await);
     }
     let mut notes = Vec::new();
     if let Some(by) = &rows[0].superseded_by {
@@ -292,7 +277,7 @@ pub async fn get(
     let m = rows.remove(0);
     let links = refs(db::links_of(&state.db, scope, m.id).await?);
     let backlinks = refs(db::backlinks_of(&state.db, scope, &m.name).await?);
-    log_after_commit(state, scope, actor, AccessKind::Get, m.id).await;
+    super::log_access(state, scope, actor, AccessKind::Get, None, &[m.id]).await;
     Ok(MemoryView {
         name: m.name,
         project: m.project_slug,
@@ -335,9 +320,9 @@ pub async fn update(
     if let Some(b) = &input.body {
         check_body(b)?;
     }
-    let id = db::find_editable_id(&state.db, scope, &input.name)
-        .await?
-        .ok_or_else(|| DomainError::NotFound(input.name.clone(), scope.project_slug.clone()))?;
+    let Some(id) = db::find_editable_id(&state.db, scope, &input.name).await? else {
+        return Err(missing(state, scope, &input.name).await);
+    };
     let mut tx = state.db.begin().await?;
     // The row lock makes concurrent updates serialize: the loser sees the bumped revision.
     let current = db::lock_revision(&mut tx, id)
@@ -369,7 +354,7 @@ pub async fn update(
         )
         .await;
     }
-    log_after_commit(state, scope, actor, AccessKind::Update, id).await;
+    super::log_access(state, scope, actor, AccessKind::Update, None, &[id]).await;
     Ok(revision)
 }
 
@@ -386,17 +371,17 @@ pub async fn archive(
             "reason is too long: keep it under {MAX_REASON_CHARS} characters"
         )));
     }
-    reject_nul("reason", reason)?;
+    reject_hidden("reason", reason)?;
     reject_secrets("reason", reason)?;
-    let id = db::find_editable_id(&state.db, scope, name)
-        .await?
-        .ok_or_else(|| DomainError::NotFound(name.to_string(), scope.project_slug.clone()))?;
+    let Some(id) = db::find_editable_id(&state.db, scope, name).await? else {
+        return Err(missing(state, scope, name).await);
+    };
     let mut tx = state.db.begin().await?;
     if !db::archive(&mut tx, id, reason).await? {
         return Err(DomainError::Archived);
     }
     tx.commit().await?;
-    log_after_commit(state, scope, actor, AccessKind::Archive, id).await;
+    super::log_access(state, scope, actor, AccessKind::Archive, None, &[id]).await;
     Ok(())
 }
 
@@ -464,6 +449,9 @@ async fn try_import(
         .transpose()?;
     if db::visible_name_exists(&state.db, scope, &item.name).await? {
         return Ok(ImportOutcome::Skipped);
+    }
+    if db::archived_exists(&state.db, scope, &item.name).await? {
+        return Err(DomainError::NameArchived);
     }
     let mut tx = state.db.begin().await?;
     let id = match db::insert(

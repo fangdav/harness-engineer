@@ -192,7 +192,7 @@ async fn odd_queries_do_not_error(db: PgPool) {
         "the a an",
         "héllo wörld 日本語 🚀",
         "\"unbalanced quote",
-        &"relaunch ".repeat(5_000),
+        &"relaunch ".repeat(111),
     ] {
         search::search(&s.state, &a, &s.alice, q(odd))
             .await

@@ -31,10 +31,10 @@ impl IntoResponse for ApiError {
             MissingProject | EmptyQuery | Invalid(_) | SupersedeTargetMissing(_) => {
                 StatusCode::BAD_REQUEST
             }
-            NotMember(_) | EngineRefused(_) => StatusCode::FORBIDDEN,
-            UnknownProject(_) | NotFound(..) => StatusCode::NOT_FOUND,
+            EngineRefused(_) => StatusCode::FORBIDDEN,
+            NoProject(_) | NotFound(..) => StatusCode::NOT_FOUND,
             Archived => StatusCode::GONE,
-            NameExists | Stale(_) => StatusCode::CONFLICT,
+            NameExists | NameArchived | Stale(_) => StatusCode::CONFLICT,
             Db(e) => {
                 tracing::error!(
                     kind = crate::domain::memories::db_error_kind(e),

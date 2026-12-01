@@ -1,14 +1,13 @@
 use super::{Actor, DomainError, Scope, memories::LinkRef};
-use crate::adapters::db::{
-    access::{self, AccessKind},
-    search as db,
-};
+use crate::adapters::db::{access::AccessKind, search as db};
 use crate::adapters::embed::Kind;
 use crate::state::AppState;
 use chrono::{DateTime, Utc};
-use harness_core::{rrf::rrf_merge, types::MemoryType};
+use harness_core::{rrf::rrf_merge, secrets, types::MemoryType};
 use serde::Serialize;
 use std::{collections::HashMap, time::Duration};
+
+const MAX_QUERY_CHARS: usize = 1_000;
 
 pub struct SearchParams {
     pub query: String,
@@ -49,6 +48,16 @@ pub async fn search(
     }
     if query.contains('\0') {
         return Err(DomainError::Invalid("query contains a NUL byte".into()));
+    }
+    if query.chars().count() > MAX_QUERY_CHARS {
+        return Err(DomainError::Invalid(
+            "query is too long: shorten it to 1,000 characters or fewer".into(),
+        ));
+    }
+    // The query is logged and sent to the embedder, so a pasted credential stops here.
+    let found = secrets::scan(query);
+    if !found.is_empty() {
+        return Err(DomainError::Invalid(secrets::describe(&found, "query")));
     }
     let limit = params.limit.unwrap_or(10).clamp(1, 25) as usize;
     let type_filter = params.memory_type.map(|t| t.as_str());
@@ -120,16 +129,7 @@ pub async fn search(
         })
         .collect();
 
-    access::log_access(
-        &state.db,
-        actor.user_id,
-        Some(scope.project_id),
-        AccessKind::Search,
-        Some(query),
-        &ids,
-        actor.source,
-    )
-    .await?;
+    super::log_access(state, scope, actor, AccessKind::Search, Some(query), &ids).await;
     Ok(SearchOutput {
         results,
         related,

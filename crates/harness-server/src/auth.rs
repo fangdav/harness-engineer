@@ -14,6 +14,13 @@ pub fn generate_key() -> String {
     format!("hk_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
 
+/// Anything else cannot be a key, so it is turned away without a database query.
+fn is_key_shaped(token: &str) -> bool {
+    token.strip_prefix("hk_").is_some_and(|hex| {
+        hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
 /// A fast hash is fine: keys are high-entropy, unlike passwords.
 pub fn hash_key(key: &str) -> Vec<u8> {
     Sha256::digest(key.as_bytes()).to_vec()
@@ -40,6 +47,9 @@ pub async fn auth_middleware(
     let Some(token) = token else {
         return (StatusCode::UNAUTHORIZED, "missing bearer token").into_response();
     };
+    if !is_key_shaped(&token) {
+        return (StatusCode::UNAUTHORIZED, "unknown key").into_response();
+    }
     match db::find_key(&state.db, &hash_key(&token)).await {
         Ok(Some(r)) if r.revoked_at.is_some() => {
             (StatusCode::UNAUTHORIZED, "key revoked").into_response()

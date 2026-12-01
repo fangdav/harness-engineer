@@ -1,8 +1,5 @@
 use super::{Actor, DomainError, Scope};
-use crate::adapters::db::{
-    access::{self, AccessKind},
-    memories as db,
-};
+use crate::adapters::db::{access::AccessKind, memories as db};
 use crate::state::AppState;
 use harness_core::wakeup::{WAKEUP_BUDGET, WakeupEntry, pack_wakeup};
 
@@ -46,15 +43,6 @@ pub async fn wakeup_text(
         .map(|&i| pinned[i].id)
         .chain(packed.ranked_kept.iter().map(|&i| ranked[i].id))
         .collect();
-    access::log_access(
-        &state.db,
-        actor.user_id,
-        Some(scope.project_id),
-        AccessKind::Wakeup,
-        None,
-        &ids,
-        actor.source,
-    )
-    .await?;
+    super::log_access(state, scope, actor, AccessKind::Wakeup, None, &ids).await;
     Ok(packed.text)
 }
