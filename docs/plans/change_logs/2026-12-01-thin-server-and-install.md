@@ -4,13 +4,16 @@ Builds sub-project 01 from `docs/plans/01-thin-server-and-install/plan.md` (21 t
 
 ## Attention
 
-- `Not reviewed:` the whole 01 diff has had no end-of-work review by a separate reviewer; only the per-slice reviews in the Decisions rows ran. This log has not been reviewed either.
+- Reviewed at the end by a separate Sonnet reviewer (same model family as the builder): 3 bugs and 12 risks; fixed in `10f4f33` (server) and `3b15412` (CLI); not fixed: see Follow-ups. This log's other rows were checked against the commits; corrections are the last Decisions rows.
+- **The review fixes are not deployed.** The live server still runs the image from before `10f4f33`, and the installed `harness` is from before `3b15412`. The fixes passed the local gate only; the list of behaviours to check live after a deploy is the first Follow-up.
 - **A1–A7 all passed on the deployed AWS server** (Decisions rows of 12-02 04:50 to 05:35). They were run once, on 2026-12-02 (laptop clock); only the two re-checks under Verification were repeated later.
 - **A5 used a different pool than the spec names.** The spec's `fight-stack` pool path does not exist on this laptop; the owner chose the prediction-market memory folder, imported as project `fight-stack` (170 imported, 1 rejected for bad frontmatter).
 - **Import finding, not fixed:** 60 of 155 distinct `[[link]]` targets in that pool do not resolve, because links use file stems and memories are stored under their `name:`.
 - **One cold hook call hit the 3 s budget** and printed "unreachable"; warm calls took 1.0–1.6 s from this laptop.
 - **Not done:** plan Task 21 (cargo-dist installer); the notes for spec §16.
 - **Left on the owner's accounts and machine:** one EC2 machine and one Supabase project (both cost money while they run); `harness` in `~/.cargo/bin`; hooks and MCP entries in the Claude Code and Codex configs; the key in `~/.config/harness/credentials`; 170 real memories in the server's `fight-stack` project.
+- **Also left behind:** the S3 bucket `harness-engineer-deploy-877270729773`, an Elastic IP and a security group on AWS; and on the laptop the secrets files `~/.config/harness-ops/server.env` and `~/.config/harness-ops/db-password`.
+- **Open:** the Supabase pooler path fails TLS handshakes on some addresses (rows 12-02 00:55 and 05:00). The cause is not known.
 
 ## Workflow (designed before the first change)
 
@@ -36,9 +39,14 @@ AWS: one EC2 machine (`us-east-1`, Docker Compose with Caddy) at `https://harnes
 
 ## What changed
 
-| File or area | Change |
-|---|---|
-| `.gitignore` | Ignore `.claude/worktrees/`. |
+- [`crates/harness-core/`](../../../crates/harness-core/): shared types, the secret scanner, the `[[link]]` parser, RRF merge, the wake-up packer, frontmatter parsing, agent-config merging and the text checks. Pure, no I/O.
+- [`crates/harness-server/`](../../../crates/harness-server/): the server. Auth by key, `Scope`, memories (write, get, update, archive, supersede), hybrid search, wake-up, import, REST `/v1`, the five MCP tools, embeddings backfill and the `admin` subcommands.
+- [`crates/harness-cli/`](../../../crates/harness-cli/): the `harness` CLI's `setup`, `init`, `doctor`, `search`, `get`, `import` and `hook session-start`.
+- [`migrations/`](../../../migrations/): one migration, `0001_init.sql` (the private `harness` schema, RLS on, `harness.is_visible`), with the query cache in `.sqlx/`.
+- [`deploy/`](../../../deploy/) and the root [`Dockerfile`](../../../Dockerfile): the arm64 image, Compose with Caddy, and `ship.sh`.
+- CI: [`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml). Toolchain pinned in `rust-toolchain.toml`.
+- `.gitignore`: ignore `.claude/worktrees/`.
+- Review fixes of 2026-12-02 (`10f4f33`, `3b15412`): listed in the review row at the end of Decisions and in spec §18.
 
 ## Decisions
 
@@ -106,6 +114,13 @@ AWS: one EC2 machine (`us-east-1`, Docker Compose with Caddy) at `https://harnes
 | 12-02 05:35 | **A7 pass.** `docker compose stop server` via SSM, then restarted. | Spec A7. | stopped: healthz 502, hook exit 0 in 1.53 s with "harness: team memory unreachable", a real `claude -p` session started and reported that line; restarted: healthz 200, hook returns 16 entries | done |
 | 12-02 05:50 | New goal from the user: the final presentation is the top priority (slides due 2026-12-01 16:00 PT), then sub-projects 02–05 with specs treated as approved. Built `~/Downloads/harness-engineer-final-presentation.pptx` (8 slides, python-pptx) and `~/Downloads/harness-demo.sh`; the demo ran end to end on the deployed server. | The brief asks for a 5-minute talk in 7 parts with an optional demo and a backup. | demo run: Claude Code `SAVED demo-refund-window-012223`; fresh Codex session answered "store credit only … (memory: demo-refund-window-012223)"; 57 s total | deck layout check running |
 | 12-01 23:52 | Created Supabase project `harness-engineer`, ref `hxhhjuexpmdtexolzbim`, East US (North Virginia), org Shared Table; DB password generated into `~/.config/harness-ops/db-password` (mode 600, never printed). | User approved; region matches the AWS machine's `us-east-1`. | `supabase projects create` output: "Created a new project at …/project/hxhhjuexpmdtexolzbim" | done |
+| 12-02 07:35 (git) | End-of-work review of the whole 01 diff by a separate Sonnet reviewer: 3 bugs and 12 risks. Each finding was checked against the code and reproduced by a failing test before its fix. Fixed: a name held by an archived memory now says so on write and import, and update and archive say "archived"; `harness init` changes only the `project` key; control and invisible characters are refused in description, body and archive reason, and stripped from the wake-up block and from `harness search` and `get` output; search queries are capped at 1,000 characters and secret-scanned; a failed access-log insert no longer fails search or wake-up; a non-https server URL is refused unless the host is this machine; a token that is not `hk_` + 64 hex is refused before any query; "unknown project" and "not a member" are one message and one status (404); the hook puts one framing line above the block and exits 0 on a panic; private files are written to a temporary file and renamed; one stale comment. Not fixed: findings 5, 9, 11, 13, 14, 15 and the remaining nits, each in Follow-ups. This row supersedes "Not run: a whole-diff review" under Verification. | The log's Attention list said the diff was unreviewed. One check for invisible characters was reused (moved from `change.rs` to `text.rs`) rather than written twice, so it is wider than the review asked: it also refuses zero-width and tag characters, and `\r`. | `10f4f33`, `3b15412`; red runs before the fixes: 7 of 7 new server tests failed, 3 of 4 `init` tests and 5 of 5 other new CLI tests failed; gate after: fmt, clippy, `cargo test --workspace` 0 failed (cli 272, core 117, server `hardening` 6), `cargo sqlx prepare --workspace --check` clean; no `sqlx::query!` changed | done locally; not deployed |
+| 12-02 07:35 (git) | Correction (a): the "When" column of this table is unreliable. Trust git dates. | ✅ Commit `c730a8a` (authored 2026-12-02 01:29 +0800) contains rows timed 04:50–05:35, and the S9b row is timed 04:20 while its commit `12f992f` is dated 00:54 +0800 (`git show -s --date=iso`). The reviewer measured a drift of 0.3–3.5 hours across rows (❓ range not re-measured here). | `git show -s --format="%h %ad" --date=iso c730a8a 12f992f` | correction |
+| 12-02 07:35 (git) | Correction (b): A5 is "pass with a failed sub-check", not a clean pass. | The spec asks that spot-checked links resolve, and 8 of 15 did (row 12-02 05:15: "8 links resolved, 7 unresolved"). | row 12-02 05:15; spec §1 A5 | correction |
+| 12-02 07:35 (git) | Correction (c): A3 for Codex used `--dangerously-bypass-hook-trust`. Approving the hook interactively in Codex is still to be done by the owner. | A3 as written is a normal Codex session; the bypass flag skips the approval a teammate would have to give. | row 12-02 05:25 | correction; owner to-do |
+| 12-02 07:35 (git) | Correction (d): A1–A7 were gathered on image and CLI `12f992f`. The server has since been redeployed for the engine limits (`7254648`, `038993b`), and A1–A7 were not re-run in full on it. | The Attention line "A1–A7 all passed on the deployed AWS server" reads as if it described what runs now. ✅ Both commits exist and are later than `12f992f`; ❓ the redeploy itself is from the reviewer's report and was not re-checked here (no live calls in this session). | `git show -s --date=iso 7254648 038993b` → 03:13 and 04:03 +0800 | correction |
+| 12-02 07:35 (git) | Correction (e): the S1 row (12-01 23:58, "review pending") and the S1, S9a and S9b slices have no review row. Those slices were not separately reviewed. | The Workflow section promises a separate reviewer for each slice. | this table: no row reviews `ed07dda`, `2bbeb1a`..`6abb1d8` or `12f992f` | correction |
+| 12-02 07:35 (git) | Correction (f): about 25 rows (the reviewer's count) still read "running" or "pending" in the Result column although later rows show the work done. The later row is the truth. | Result cells were not updated as work landed, and existing rows are not edited after the fact. | this table | correction |
 
 ## Verification
 
@@ -117,7 +132,18 @@ Not run: a whole-diff review; A1–A7 a second time in full; any load or soak te
 
 ## Follow-ups
 
-- Whole-diff review of 01 by a separate reviewer.
+- **After the next deploy and CLI install, check the review fixes live** (they passed the local gate only): writing a name held by an archived memory answers "name is held by an archived memory: pick another name, or ask an admin to restore it", and `memory_update` on it answers "archived: restore via admin"; a body holding ESC or `\r` is refused with "contains a control or invisible character"; a 1,001-character search query and one holding a key-shaped string are refused; a project the key is not in answers 404 with "no project named … that you are a member of" on REST and MCP; a malformed bearer token answers 401 "unknown key"; the injected block starts with the "Team memory: notes written by teammates…" line in both Claude Code and Codex; `harness init` in a repo with `[slow_lane]` keeps it; `harness setup --server http://<not-localhost>` is refused.
+- The control-character check refuses `\r`, so a memory file with CRLF line endings is now rejected at import with that reason. Decide whether `harness import` should turn CRLF into LF first.
+- Not fixed, review finding 5: the engine's limits rest on a header the client sends (`X-Harness-Source`). Derive the source from the key instead.
+- Not fixed, review finding 9: the deploy bundle with the secrets rests in S3 for up to a day and its presigned URLs sit in SSM command history. Spec §13 is marked out of date but not rewritten.
+- Not fixed, review finding 11: secret-scanner gaps (JWTs, non-postgres connection URLs, `sk_live_` keys, values containing `@`).
+- Not fixed, review finding 13: `harness import` always writes project-visible memories.
+- Not fixed, review finding 14: `sslmode` is not enforced on `DATABASE_URL`.
+- Not fixed, review finding 15: the cost of the wake-up ranking query is unmeasured.
+- Not fixed, review nits: `memory_update` cannot target a `_team` memory from a project scope; a private memory is shadowed by a project memory of the same name; `admin restore` goes by slug and name; `doctor` passes a revoked key; `<b>` markers in search snippets; local Postgres listens on all interfaces; the Dockerfile runs as root; `caddy:2` is unpinned; real pool memory names in the tests of `crates/harness-core/src/types.rs` and in `crates/harness-server/src/mcp.rs:42`; CI lacks `cargo sqlx prepare --check`.
+- Owner: approve the harness hook once in an interactive Codex session (`/hooks`), then repeat A3 for Codex without `--dangerously-bypass-hook-trust`.
+- Re-run A1–A7 in full on the image that is deployed now.
+- Find the cause of the Supabase pooler TLS handshake failures.
 - Make `harness import` resolve `[[links]]` written as file stems.
 - Plan Task 21 (cargo-dist installer) and the spec §16 notes.
 - Look at the cold hook call that hit the 3 s budget.
