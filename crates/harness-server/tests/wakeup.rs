@@ -123,4 +123,76 @@ async fn wakeup_respects_budget_and_prefers_recent(db: PgPool) {
         !text.contains("note-000"),
         "a 30-day-old note loses to recent ones when space runs out"
     );
+    let shown = text.lines().filter(|l| l.starts_with("- note-")).count();
+    assert!(shown > 0 && shown < 120);
+    let logged: i32 = sqlx::query_scalar(
+        "select cardinality(memory_ids) from harness.access_log where kind = 'wakeup'",
+    )
+    .fetch_one(&s.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        logged as usize, shown,
+        "the log records only what was shown"
+    );
+}
+
+fn with_body(name: &str, body: &str) -> WriteInput {
+    let mut i = input(name, MemoryType::Project);
+    i.body = body.into();
+    i
+}
+
+fn at(text: &str, name: &str) -> usize {
+    text.find(&format!("- {name} ")).unwrap()
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn in_links_from_live_memories_raise_rank(db: PgPool) {
+    let s = common::seed(db).await;
+    let a = s.scope(&s.alice, "fight-stack").await;
+    for (n, b) in [
+        ("popular", "b"),
+        ("plain", "b"),
+        ("linker", "see [[popular]]"),
+        ("gone-linker", "see [[plain]] and [[plain]]"),
+    ] {
+        memories::write(&s.state, &a, &s.alice, with_body(n, b))
+            .await
+            .unwrap();
+    }
+    memories::archive(&s.state, &a, &s.alice, "gone-linker", "x")
+        .await
+        .unwrap();
+    let text = wakeup_text(&s.state, &a, &s.alice).await.unwrap();
+    assert!(
+        at(&text, "popular") < at(&text, "plain"),
+        "one live in-link beats recency; an archived linker counts for nothing"
+    );
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn another_users_private_links_do_not_count(db: PgPool) {
+    let s = common::seed(db).await;
+    let a = s.scope(&s.alice, "fight-stack").await;
+    let b = s.scope(&s.bob, "fight-stack").await;
+    memories::write(&s.state, &a, &s.alice, with_body("boosted", "b"))
+        .await
+        .unwrap();
+    memories::write(&s.state, &a, &s.alice, with_body("plain", "b"))
+        .await
+        .unwrap();
+    let mut private = with_body("bob-notes", "see [[boosted]]");
+    private.visibility = Visibility::Private;
+    memories::write(&s.state, &b, &s.bob, private)
+        .await
+        .unwrap();
+    let alice_sees = wakeup_text(&s.state, &a, &s.alice).await.unwrap();
+    assert!(
+        !alice_sees.contains("bob-notes"),
+        "private memory is never shown"
+    );
+    assert!(at(&alice_sees, "plain") < at(&alice_sees, "boosted"));
+    let bob_sees = wakeup_text(&s.state, &b, &s.bob).await.unwrap();
+    assert!(at(&bob_sees, "boosted") < at(&bob_sees, "plain"));
 }

@@ -362,7 +362,9 @@ pub async fn wakeup_ranked(
            where not m.pinned and m.superseded_by is null
              and harness.is_visible(m.project_id, m.visibility, m.author_id, m.archived_at, $1, $2)
            order by (m.updated_at > now() - interval '14 days') desc,
-                    (select count(*) from harness.memory_links l where l.to_name = m.name) desc,
+                    (select count(*) from harness.memory_links l join harness.memories src on src.id = l.from_memory_id
+                      where l.to_name = m.name and src.archived_at is null and src.superseded_by is null
+                        and harness.is_visible(src.project_id, src.visibility, src.author_id, src.archived_at, $1, $2)) desc,
                     m.updated_at desc
            limit 200"#,
         scope.user_id,

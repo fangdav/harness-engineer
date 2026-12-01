@@ -4,10 +4,7 @@ use crate::adapters::db::{
     memories as db,
 };
 use crate::state::AppState;
-use harness_core::{
-    types::MemoryType,
-    wakeup::{WAKEUP_BUDGET, WakeupEntry, pack_wakeup},
-};
+use harness_core::wakeup::{WAKEUP_BUDGET, WakeupEntry, pack_wakeup};
 
 pub fn header(slug: &str) -> String {
     format!(
@@ -22,7 +19,10 @@ fn entries(rows: &[db::WakeRow]) -> Vec<WakeupEntry> {
         .map(|r| WakeupEntry {
             name: r.name.clone(),
             description: r.description.clone(),
-            memory_type: r.memory_type.parse().unwrap_or(MemoryType::Project),
+            memory_type: r
+                .memory_type
+                .parse()
+                .expect("memories.type check constraint admits only MemoryType values"),
         })
         .collect()
 }
@@ -34,13 +34,18 @@ pub async fn wakeup_text(
 ) -> Result<String, DomainError> {
     let pinned = db::wakeup_pinned(&state.db, scope).await?;
     let ranked = db::wakeup_ranked(&state.db, scope).await?;
-    let text = pack_wakeup(
+    let packed = pack_wakeup(
         &header(&scope.project_slug),
         &entries(&pinned),
         &entries(&ranked),
         WAKEUP_BUDGET,
     );
-    let ids: Vec<_> = pinned.iter().chain(&ranked).map(|r| r.id).collect();
+    let ids: Vec<_> = packed
+        .pinned_kept
+        .iter()
+        .map(|&i| pinned[i].id)
+        .chain(packed.ranked_kept.iter().map(|&i| ranked[i].id))
+        .collect();
     access::log_access(
         &state.db,
         actor.user_id,
@@ -51,5 +56,5 @@ pub async fn wakeup_text(
         actor.source,
     )
     .await?;
-    Ok(text)
+    Ok(packed.text)
 }

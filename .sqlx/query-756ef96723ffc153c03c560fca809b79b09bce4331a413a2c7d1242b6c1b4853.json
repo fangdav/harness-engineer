@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select m.id, m.name, m.description, m.type as memory_type from harness.memories m\n           where not m.pinned and m.superseded_by is null\n             and harness.is_visible(m.project_id, m.visibility, m.author_id, m.archived_at, $1, $2)\n           order by (m.updated_at > now() - interval '14 days') desc,\n                    (select count(*) from harness.memory_links l where l.to_name = m.name) desc,\n                    m.updated_at desc\n           limit 200",
+  "query": "select m.id, m.name, m.description, m.type as memory_type from harness.memories m\n           where not m.pinned and m.superseded_by is null\n             and harness.is_visible(m.project_id, m.visibility, m.author_id, m.archived_at, $1, $2)\n           order by (m.updated_at > now() - interval '14 days') desc,\n                    (select count(*) from harness.memory_links l join harness.memories src on src.id = l.from_memory_id\n                      where l.to_name = m.name and src.archived_at is null and src.superseded_by is null\n                        and harness.is_visible(src.project_id, src.visibility, src.author_id, src.archived_at, $1, $2)) desc,\n                    m.updated_at desc\n           limit 200",
   "describe": {
     "columns": [
       {
@@ -61,5 +61,5 @@
       false
     ]
   },
-  "hash": "79c44a32c96cc12a1abb102491efc4ecbf8af24e390c840a80f81ca67b6153c5"
+  "hash": "756ef96723ffc153c03c560fca809b79b09bce4331a413a2c7d1242b6c1b4853"
 }

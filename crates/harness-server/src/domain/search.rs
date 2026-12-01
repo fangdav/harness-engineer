@@ -47,6 +47,9 @@ pub async fn search(
     if query.is_empty() {
         return Err(DomainError::EmptyQuery);
     }
+    if query.contains('\0') {
+        return Err(DomainError::Invalid("query contains a NUL byte".into()));
+    }
     let limit = params.limit.unwrap_or(10).clamp(1, 25) as usize;
     let type_filter = params.memory_type.map(|t| t.as_str());
 
@@ -58,13 +61,28 @@ pub async fn search(
     .await;
     let (vector, note) = match embedded {
         Ok(Ok(mut v)) if !v.is_empty() => (
-            db::vector_ids(&state.db, scope, v.remove(0), type_filter).await?,
+            db::vector_ids(
+                &state.db,
+                scope,
+                v.remove(0),
+                state.embedder.model(),
+                type_filter,
+            )
+            .await?,
             None,
         ),
-        _ => (
-            Vec::new(),
-            Some("keyword-only: embeddings unavailable".to_string()),
-        ),
+        failed => {
+            let reason = match failed {
+                Ok(Ok(_)) => "empty response".to_string(),
+                Ok(Err(e)) => e.to_string(),
+                Err(_) => "timeout".to_string(),
+            };
+            tracing::warn!(reason, "search fell back to keyword-only");
+            (
+                Vec::new(),
+                Some("keyword-only: embeddings unavailable".to_string()),
+            )
+        }
     };
 
     let merged = rrf_merge(&[keyword, vector], limit);

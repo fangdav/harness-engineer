@@ -71,7 +71,10 @@ async fn keyword_and_meaning_both_find_results(db: PgPool) {
     let out = search::search(&s.state, &a, &s.alice, q("orders firing"))
         .await
         .unwrap();
-    assert!(names(&out).contains(&"armed-but-no-orders"));
+    let got = names(&out);
+    assert_eq!(got[0], "armed-but-no-orders");
+    let unrelated = got.iter().position(|n| *n == "kalshi-rsa-signing");
+    assert!(unrelated.is_none_or(|p| p > 0), "unrelated ranks below");
     assert!(out.note.is_none());
 }
 
@@ -177,17 +180,90 @@ async fn odd_queries_do_not_error(db: PgPool) {
             Err(DomainError::EmptyQuery)
         ));
     }
+    assert!(matches!(
+        search::search(&s.state, &a, &s.alice, q("a\u{0}b")).await,
+        Err(DomainError::Invalid(m)) if m == "query contains a NUL byte"
+    ));
     for odd in [
         "\"armed but\"",
         "-relaunch",
         "rsa OR kalshi",
         "'; drop table harness.memories; --",
         "the a an",
+        "héllo wörld 日本語 🚀",
+        "\"unbalanced quote",
+        &"relaunch ".repeat(5_000),
     ] {
         search::search(&s.state, &a, &s.alice, q(odd))
             .await
             .unwrap_or_else(|e| panic!("{odd}: {e}"));
     }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn scope_decides_what_search_returns(db: PgPool) {
+    let s = common::seed(db).await;
+    let a = fixture(&s).await;
+    let c = s.scope(&s.carol, "other").await;
+    memories::write(
+        &s.state,
+        &c,
+        &s.carol,
+        input("carol-relaunch", MemoryType::Project, "relaunch in other"),
+    )
+    .await
+    .unwrap();
+    let mut private = input("alice-private", MemoryType::Project, "relaunch privately");
+    private.visibility = Visibility::Private;
+    memories::write(&s.state, &a, &s.alice, private)
+        .await
+        .unwrap();
+    let team = s.scope(&s.alice, "_team").await;
+    memories::write(
+        &s.state,
+        &team,
+        &s.alice,
+        input(
+            "team-relaunch",
+            MemoryType::Project,
+            "relaunch for everyone",
+        ),
+    )
+    .await
+    .unwrap();
+
+    let alice_got = search::search(&s.state, &a, &s.alice, q("relaunch"))
+        .await
+        .unwrap();
+    assert!(
+        !names(&alice_got).contains(&"carol-relaunch"),
+        "other project"
+    );
+    assert!(names(&alice_got).contains(&"alice-private"), "own private");
+    assert!(names(&alice_got).contains(&"team-relaunch"), "_team member");
+    let b = s.scope(&s.bob, "fight-stack").await;
+    let bob_got = search::search(&s.state, &b, &s.bob, q("relaunch"))
+        .await
+        .unwrap();
+    assert!(!names(&bob_got).contains(&"alice-private"));
+    assert!(names(&bob_got).contains(&"team-relaunch"));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn vectors_from_another_model_are_ignored(db: PgPool) {
+    let s = common::seed(db).await;
+    let a = fixture(&s).await;
+    sqlx::query("update harness.memories set embedding_model = 'old-model'")
+        .execute(&s.state.db)
+        .await
+        .unwrap();
+    let out = search::search(&s.state, &a, &s.alice, q("orders firing"))
+        .await
+        .unwrap();
+    assert!(
+        out.results.is_empty(),
+        "no keyword hit and no same-model vector"
+    );
 }
 
 #[sqlx::test(migrations = "../../migrations")]

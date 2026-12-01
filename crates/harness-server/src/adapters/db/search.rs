@@ -41,12 +41,13 @@ pub async fn vector_ids(
     db: &PgPool,
     scope: &Scope,
     vector: Vec<f32>,
+    model: &str,
     memory_type: Option<&str>,
 ) -> sqlx::Result<Vec<Uuid>> {
     // Runtime query: sqlx macros can't type-check pgvector's `vector` parameter.
     sqlx::query_scalar(
         r#"select m.id from harness.memories m
-           where m.embedding is not null and m.superseded_by is null
+           where m.embedding is not null and m.embedding_model = $5 and m.superseded_by is null
              and harness.is_visible(m.project_id, m.visibility, m.author_id, m.archived_at, $2, $3)
              and ($4::text is null or m.type = $4)
            order by m.embedding <=> $1
@@ -56,6 +57,7 @@ pub async fn vector_ids(
     .bind(scope.user_id)
     .bind(scope.read_ids())
     .bind(memory_type)
+    .bind(model)
     .fetch_all(db)
     .await
 }
