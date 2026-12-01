@@ -1,0 +1,66 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select m.id, m.visibility, m.pinned, m.source from harness.memories m where m.name = $1 and m.superseded_by is null\n             and harness.is_visible(m.project_id, m.visibility, m.author_id, m.archived_at, $2, $3)\n           order by (m.visibility = 'project') desc limit 1 for update",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "memories",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "visibility",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memories",
+            "name": "visibility"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "pinned",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "memories",
+            "name": "pinned"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "source",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memories",
+            "name": "source"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e46f950d92bee0881470a99a89b04f8b6799104a3f8999b66c0d667a4ddeb3dc"
+}

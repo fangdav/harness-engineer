@@ -31,7 +31,7 @@ impl IntoResponse for ApiError {
             MissingProject | EmptyQuery | Invalid(_) | SupersedeTargetMissing(_) => {
                 StatusCode::BAD_REQUEST
             }
-            NotMember(_) => StatusCode::FORBIDDEN,
+            NotMember(_) | EngineRefused(_) => StatusCode::FORBIDDEN,
             UnknownProject(_) | NotFound(..) => StatusCode::NOT_FOUND,
             Archived => StatusCode::GONE,
             NameExists | Stale(_) => StatusCode::CONFLICT,

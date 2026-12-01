@@ -97,7 +97,7 @@ HARNESS_ENGINE=1 HARNESS_API_KEY=<read from the credentials file> \
 <claude_path> -p "<fast-lane prompt + file names + project slug>" \
   --model sonnet --restricted --tools "Read" \
   --allowedTools "mcp__harness__memory_search,mcp__harness__memory_get,mcp__harness__memory_write" \
-  --mcp-config '{"mcpServers":{"harness":{"type":"http","url":"<server>/mcp","headers":{"Authorization":"Bearer ${HARNESS_API_KEY}","X-Harness-Source":"engine"}}}}' \
+  --mcp-config '{"mcpServers":{"harness":{"type":"http","url":"<server>/mcp","headers":{"Authorization":"Bearer ${HARNESS_API_KEY}","X-Harness-Source":"engine","X-Harness-Project":"<project slug>"}}}}' \
   --strict-mcp-config --no-session-persistence --permission-prompts none --max-turns 30 --output-format json
 ```
 
@@ -111,7 +111,8 @@ Stdout goes to a file in the work folder, stderr to `~/.harness/logs/daemon.log`
 | No `memory_update` or `memory_archive` in the allow list | Injected text editing or archiving team memories. Superseding goes through `memory_write`'s `supersedes` argument (✅ `crates/harness-server/src/mcp.rs:212`) | ✅ P5: a tool not on the list is denied |
 | `--strict-mcp-config` | The engine calling the user's other MCP servers | ✅ P6: only `harness` is connected |
 | `${HARNESS_API_KEY}` in the config, key passed in the environment | The key showing up in `ps` or in a file | ✅ P6: the server accepted the call |
-| `X-Harness-Source: engine` | Engine writes being stored as `source = agent` | ✅ `crates/harness-server/src/auth.rs:54` |
+| `X-Harness-Source: engine` | Engine writes being stored as `source = agent` | ✅ `crates/harness-server/src/auth.rs:56` |
+| `X-Harness-Project: <slug>` | Injected text steering the engine into another project (decision 18) | ✅ `crates/harness-server/src/domain/mod.rs:74`; test `the_engine_reaches_only_the_project_in_its_header` |
 | `--restricted` | The user's own hooks, plugins and skills loading into every run; file tools leaving the work folder | ✅ P7: plugins 15 → 5, skills 121 → 20, login and MCP still work |
 | `HARNESS_ENGINE=1` | The engine's own run re-queuing itself. This is the real loop guard: ✅ P2 shows `Stop` and `SessionEnd` still fire under `--no-session-persistence`, with a `transcript_path` that does not exist | ✅ `crates/harness-cli/src/main.rs:96` already reads it |
 | `--no-session-persistence` | Engine runs piling up as transcripts | ✅ P2 |
@@ -199,6 +200,7 @@ Earlier decisions (2026-09-30) are in §2–§7 and in the architecture spec. Th
 | 15 | Do retries end? | **Yes: `max_attempts` (default 8), and a session that failed retries alone.** | Unbounded retries spend the daily cap for ever on a session that can never succeed, and a multi-session batch that fails would keep failing together. 8 attempts span about a day of backoff, long enough for an outage or a rate limit. |
 | 16 | How the daemon changes a queue item the hook may rewrite at any moment | **Claim by rename, compare, put back by hard link.** Offsets move to `state/offsets/`. A daemon tick never exits on a bad `[fast_lane]` section or missing credentials; it logs once and skips. | Read-then-delete could remove an item the hook wrote in between. A session id of `paused` would have created the pause marker. Exiting under `KeepAlive` is a restart loop. |
 | 17 | A denied memory tool | **A failed run.** | A run whose `memory_write` was denied filed nothing, whatever its reply says. |
+| 18 | What stops injected transcript text from damaging memory through the engine? (2026-12-02; this corrects decision 9, rule 8) | **The server enforces it for every call with `X-Harness-Source: engine`.** The daemon sends `X-Harness-Project: <slug>`; a call whose `project` differs is refused, and a write with no such header is refused. `supersedes` is refused when the target is pinned or its `source` is not `engine`. `memory_update` and `memory_archive` are refused outright. | Decision 9 said that leaving out update and archive meant injected text could not edit a teammate's memory. A review found that was not true: `memory_write` with `supersedes` hid any memory the key could see, pinned ones included, and `project` was free text, so the only guard was a prompt line. The server now holds the rule (✅ `crates/harness-server/src/domain/mod.rs:74`, `crates/harness-server/src/domain/memories.rs:193`, `:216`, `:61`; tests `the_engine_*` in `crates/harness-server/tests/mcp.rs`). The headers are set by the daemon, not by the model, so transcript text cannot change them. ❓ They are not a defence against someone who holds the key: any client can leave the source header out. ❓ The daemon reads the slug back from the prompt's `Project slug:` line (`crates/harness-cli/src/adapters/engine.rs:171`); passing it as a field of `EngineRun` is the cleaner follow-up. |
 
 ## 10. Verified locally on 2026-12-02
 

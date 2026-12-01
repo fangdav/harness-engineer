@@ -152,17 +152,31 @@ fn tool_errors(events: &[Value]) -> Vec<String> {
 }
 
 /// `${HARNESS_API_KEY}` is expanded by Claude Code from the child's environment, so the key is not in `ps`.
-fn mcp_config(server_url: &str) -> String {
+/// `X-Harness-Project` binds the run to one project on the server; without it the server refuses engine writes.
+fn mcp_config(server_url: &str, project: Option<&str>) -> String {
+    let mut headers =
+        json!({"Authorization": "Bearer ${HARNESS_API_KEY}", "X-Harness-Source": "engine"});
+    if let Some(project) = project {
+        headers["X-Harness-Project"] = json!(project);
+    }
     json!({"mcpServers": {"harness": {
         "type": "http",
         "url": format!("{}/mcp", server_url.trim_end_matches('/')),
-        "headers": {"Authorization": "Bearer ${HARNESS_API_KEY}", "X-Harness-Source": "engine"}
+        "headers": headers
     }}})
     .to_string()
 }
 
+/// The slug on the `Project slug: <slug>` line that `fast_lane::run_batch` ends the prompt with.
+fn project(prompt: &str) -> Option<&str> {
+    prompt
+        .lines()
+        .rev()
+        .find_map(|l| l.strip_prefix("Project slug: "))
+}
+
 fn args(run: &EngineRun) -> Vec<String> {
-    let mcp = mcp_config(run.server_url);
+    let mcp = mcp_config(run.server_url, project(run.prompt));
     let max_turns = run.max_turns.to_string();
     [
         "-p",
@@ -382,6 +396,20 @@ mod tests {
             Path::new(cwd.trim()).canonicalize().unwrap(),
             work.path().canonicalize().unwrap()
         );
+    }
+
+    #[test]
+    fn the_run_is_bound_to_the_project_named_in_the_prompt() {
+        let headers = |prompt: &str| {
+            let config = mcp_config("https://h.example", project(prompt));
+            serde_json::from_str::<Value>(&config).unwrap()["mcpServers"]["harness"]["headers"]
+                .clone()
+        };
+        let bound =
+            headers("PROMPT\nProject slug: acme-shop\nFiles in the current folder: session-1.md\n");
+        assert_eq!(bound["X-Harness-Project"], "acme-shop");
+        assert_eq!(bound["X-Harness-Source"], "engine");
+        assert_eq!(headers("PROMPT")["X-Harness-Project"], Value::Null);
     }
 
     #[test]

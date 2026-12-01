@@ -61,6 +61,8 @@ pub async fn visible_name_exists(
 pub struct SupersedeTarget {
     pub id: Uuid,
     pub visibility: String,
+    pub pinned: bool,
+    pub source: String,
 }
 
 /// The live (not superseded) memory named `name` in the write project, project-visible first, row-locked.
@@ -71,7 +73,7 @@ pub async fn lock_supersede_target(
 ) -> sqlx::Result<Option<SupersedeTarget>> {
     sqlx::query_as!(
         SupersedeTarget,
-        r#"select m.id, m.visibility from harness.memories m where m.name = $1 and m.superseded_by is null
+        r#"select m.id, m.visibility, m.pinned, m.source from harness.memories m where m.name = $1 and m.superseded_by is null
              and harness.is_visible(m.project_id, m.visibility, m.author_id, m.archived_at, $2, $3)
            order by (m.visibility = 'project') desc limit 1 for update"#,
         name,

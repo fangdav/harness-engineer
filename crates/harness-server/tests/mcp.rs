@@ -278,12 +278,7 @@ async fn foreign_hosts_and_oversized_bodies_are_refused(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn the_engine_source_header_is_recorded_on_mcp_writes(db: PgPool) {
     let (url, key) = serve(db.clone()).await;
-    let engine = HashMap::from([(
-        HeaderName::from_static("x-harness-source"),
-        HeaderValue::from_static("engine"),
-    )]);
-    let client =
-        connect_with_headers(url.clone(), &key, ClientLifecycleMode::Initialize, engine).await;
+    let client = engine(&url, &key, Some("fight-stack")).await;
     let w = call(
         &client,
         "memory_write",
@@ -368,4 +363,210 @@ async fn initialize_does_not_open_a_server_side_session(db: PgPool) {
     assert_eq!(res.status(), 200);
     assert!(res.headers().get("mcp-session-id").is_none());
     assert!(res.text().await.unwrap().contains("\"serverInfo\""));
+}
+
+async fn engine(
+    url: &str,
+    key: &str,
+    project: Option<&'static str>,
+) -> RunningService<RoleClient, ClientConfig> {
+    let mut headers = HashMap::from([(
+        HeaderName::from_static("x-harness-source"),
+        HeaderValue::from_static("engine"),
+    )]);
+    if let Some(project) = project {
+        headers.insert(
+            HeaderName::from_static("x-harness-project"),
+            HeaderValue::from_static(project),
+        );
+    }
+    connect_with_headers(
+        url.to_string(),
+        key,
+        ClientLifecycleMode::Initialize,
+        headers,
+    )
+    .await
+}
+
+fn memory(project: &str, name: &str) -> Value {
+    json!({"project": project, "name": name, "description": "d", "type": "project", "body": "b"})
+}
+
+fn replacing(old: &str, name: &str) -> Value {
+    json!({"project": "fight-stack", "name": name, "description": "d", "type": "project",
+        "body": "b", "supersedes": old})
+}
+
+async fn accepted(client: &RunningService<RoleClient, ClientConfig>, tool: &'static str, a: Value) {
+    let r = call(client, tool, a).await;
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+}
+
+async fn refused(
+    client: &RunningService<RoleClient, ClientConfig>,
+    tool: &'static str,
+    a: Value,
+    why: &str,
+) {
+    let r = call(client, tool, a).await;
+    assert_eq!((r.is_error, text(&r).as_str()), (Some(true), why));
+}
+
+async fn names(db: &PgPool, sql: &'static str) -> Vec<String> {
+    sqlx::query_scalar(sql).fetch_all(db).await.unwrap()
+}
+
+const SUPERSEDED: &str =
+    "select name from harness.memories where superseded_by is not null order by name";
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_engine_replaces_only_unpinned_memories_the_engine_wrote(db: PgPool) {
+    let (url, key) = serve(db.clone()).await;
+    let person = connect(url.clone(), &key, ClientLifecycleMode::Initialize).await;
+    let engine = engine(&url, &key, Some("fight-stack")).await;
+    accepted(&person, "memory_write", memory("fight-stack", "human-fact")).await;
+    for name in ["engine-fact", "engine-pinned"] {
+        accepted(&engine, "memory_write", memory("fight-stack", name)).await;
+    }
+    accepted(
+        &person,
+        "memory_update",
+        json!({"project": "fight-stack", "name": "engine-pinned", "base_revision": 1, "pinned": true}),
+    )
+    .await;
+
+    for old in ["human-fact", "engine-pinned"] {
+        refused(
+            &engine,
+            "memory_write",
+            replacing(old, "injected"),
+            &format!(
+                "the engine can't supersede {old}: it is pinned or was not written by the engine. File a new memory instead; a person can supersede this one"
+            ),
+        )
+        .await;
+    }
+    assert_eq!(names(&db, SUPERSEDED).await, [""; 0]);
+    assert_eq!(
+        names(
+            &db,
+            "select name from harness.memories where name = 'injected'"
+        )
+        .await,
+        [""; 0]
+    );
+
+    accepted(
+        &engine,
+        "memory_write",
+        replacing("engine-fact", "engine-fact-2"),
+    )
+    .await;
+    accepted(
+        &person,
+        "memory_write",
+        replacing("engine-pinned", "human-replacement"),
+    )
+    .await;
+    assert_eq!(
+        names(&db, SUPERSEDED).await,
+        ["engine-fact", "engine-pinned"]
+    );
+    engine.cancel().await.unwrap();
+    person.cancel().await.unwrap();
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_engine_reaches_only_the_project_in_its_header(db: PgPool) {
+    let (url, key) = serve(db.clone()).await;
+    let bound = engine(&url, &key, Some("fight-stack")).await;
+    let elsewhere = "the engine is bound to project fight-stack: pass `project` as fight-stack";
+    refused(
+        &bound,
+        "memory_write",
+        memory("_team", "injected"),
+        elsewhere,
+    )
+    .await;
+    refused(
+        &bound,
+        "memory_search",
+        json!({"project": "_team", "query": "anything"}),
+        elsewhere,
+    )
+    .await;
+    accepted(&bound, "memory_write", memory("fight-stack", "in-project")).await;
+    bound.cancel().await.unwrap();
+
+    let unbound = engine(&url, &key, None).await;
+    refused(
+        &unbound,
+        "memory_write",
+        memory("fight-stack", "injected"),
+        "the engine can't write without an X-Harness-Project header: update the harness daemon",
+    )
+    .await;
+    accepted(
+        &unbound,
+        "memory_search",
+        json!({"project": "fight-stack", "query": "anything"}),
+    )
+    .await;
+    unbound.cancel().await.unwrap();
+
+    let project_header_only = HashMap::from([(
+        HeaderName::from_static("x-harness-project"),
+        HeaderValue::from_static("fight-stack"),
+    )]);
+    let person = connect_with_headers(
+        url,
+        &key,
+        ClientLifecycleMode::Initialize,
+        project_header_only,
+    )
+    .await;
+    accepted(&person, "memory_write", memory("_team", "team-fact")).await;
+    person.cancel().await.unwrap();
+    assert_eq!(
+        names(&db, "select name from harness.memories order by name").await,
+        ["in-project", "team-fact"]
+    );
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_engine_cannot_update_or_archive(db: PgPool) {
+    let (url, key) = serve(db.clone()).await;
+    let engine = engine(&url, &key, Some("fight-stack")).await;
+    accepted(
+        &engine,
+        "memory_write",
+        memory("fight-stack", "engine-fact"),
+    )
+    .await;
+    let why =
+        "the engine can't update or archive memories: file a new memory with memory_write instead";
+    refused(
+        &engine,
+        "memory_update",
+        json!({"project": "fight-stack", "name": "engine-fact", "base_revision": 1, "body": "injected"}),
+        why,
+    )
+    .await;
+    refused(
+        &engine,
+        "memory_archive",
+        json!({"project": "fight-stack", "name": "engine-fact", "reason": "injected"}),
+        why,
+    )
+    .await;
+    engine.cancel().await.unwrap();
+    assert_eq!(
+        names(
+            &db,
+            "select name from harness.memories where revision = 1 and body = 'b' and archived_at is null"
+        )
+        .await,
+        ["engine-fact"]
+    );
 }

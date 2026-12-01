@@ -17,7 +17,7 @@ pub struct Seed {
 
 impl Seed {
     pub async fn scope(&self, who: &Actor, slug: &str) -> Scope {
-        scope_for(&self.state.db, who.user_id, slug).await.unwrap()
+        scope_for(&self.state.db, who, slug).await.unwrap()
     }
 }
 
@@ -26,6 +26,7 @@ fn actor(user_id: uuid::Uuid, handle: &str) -> Actor {
         user_id,
         handle: handle.into(),
         source: Source::Agent,
+        engine_project: None,
     }
 }
 

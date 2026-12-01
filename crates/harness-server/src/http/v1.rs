@@ -61,7 +61,7 @@ async fn wakeup_handler(
     Extension(actor): Extension<Actor>,
     Query(q): Query<ProjectQuery>,
 ) -> Result<Json<WakeupOut>, ApiError> {
-    let scope = scope_for(&state.db, actor.user_id, q.project.as_deref().unwrap_or("")).await?;
+    let scope = scope_for(&state.db, &actor, q.project.as_deref().unwrap_or("")).await?;
     Ok(Json(WakeupOut {
         text: wakeup::wakeup_text(&state, &scope, &actor).await?,
     }))
@@ -81,7 +81,7 @@ async fn search_handler(
     Extension(actor): Extension<Actor>,
     Query(q): Query<SearchQuery>,
 ) -> Result<Json<SearchOutput>, ApiError> {
-    let scope = scope_for(&state.db, actor.user_id, q.project.as_deref().unwrap_or("")).await?;
+    let scope = scope_for(&state.db, &actor, q.project.as_deref().unwrap_or("")).await?;
     let params = SearchParams {
         query: q.q,
         memory_type: q.memory_type,
@@ -95,7 +95,7 @@ async fn get_memory(
     Extension(actor): Extension<Actor>,
     Path((project, name)): Path<(String, String)>,
 ) -> Result<Json<MemoryView>, ApiError> {
-    let scope = scope_for(&state.db, actor.user_id, &project).await?;
+    let scope = scope_for(&state.db, &actor, &project).await?;
     Ok(Json(memories::get(&state, &scope, &actor, &name).await?))
 }
 
@@ -126,7 +126,7 @@ async fn import(
     if body.memories.len() > 100 {
         return Err(DomainError::Invalid("at most 100 memories per import batch".into()).into());
     }
-    let scope = scope_for(&state.db, actor.user_id, &body.project).await?;
+    let scope = scope_for(&state.db, &actor, &body.project).await?;
     let mut report = ImportReport::default();
     for item in &body.memories {
         match memories::import_one(&state, &scope, &actor, item).await {

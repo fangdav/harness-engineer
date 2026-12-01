@@ -12,6 +12,8 @@ pub struct Actor {
     pub user_id: Uuid,
     pub handle: String,
     pub source: Source,
+    /// The one project an engine run may use (`X-Harness-Project`); always `None` for other sources.
+    pub engine_project: Option<String>,
 }
 
 /// The project a call targets plus `_team`. Reads use `read_ids()`; writes go to `project_id`.
@@ -57,15 +59,26 @@ pub enum DomainError {
     EmptyQuery,
     #[error("{0}")]
     Invalid(String),
+    #[error("{0}")]
+    EngineRefused(String),
     #[error(transparent)]
     Db(#[from] sqlx::Error),
 }
 
-pub async fn scope_for(db: &PgPool, user_id: Uuid, slug: &str) -> Result<Scope, DomainError> {
+/// The engine reads untrusted transcripts, so its calls are held to the project its daemon named.
+pub async fn scope_for(db: &PgPool, actor: &Actor, slug: &str) -> Result<Scope, DomainError> {
     let slug = slug.trim();
     if slug.is_empty() {
         return Err(DomainError::MissingProject);
     }
+    if let Some(bound) = &actor.engine_project
+        && bound != slug
+    {
+        return Err(DomainError::EngineRefused(format!(
+            "the engine is bound to project {bound}: pass `project` as {bound}"
+        )));
+    }
+    let user_id = actor.user_id;
     let row = crate::adapters::db::scope::membership(db, user_id, slug)
         .await?
         .ok_or_else(|| DomainError::UnknownProject(slug.to_string()))?;

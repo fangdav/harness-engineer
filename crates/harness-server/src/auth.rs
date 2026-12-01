@@ -59,10 +59,15 @@ pub async fn auth_middleware(
                 Some("engine") => Source::Engine,
                 _ => Source::Agent,
             };
+            let engine_project = (source == Source::Engine)
+                .then(|| req.headers().get("x-harness-project")?.to_str().ok())
+                .flatten()
+                .map(|slug| slug.trim().to_string());
             req.extensions_mut().insert(Actor {
                 user_id: r.user_id,
                 handle: r.handle,
                 source,
+                engine_project,
             });
             next.run(req).await
         }

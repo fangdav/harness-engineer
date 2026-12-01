@@ -57,6 +57,18 @@ pub struct MemoryView {
 
 const MAX_REASON_CHARS: usize = 500;
 
+/// Injected transcript text must not edit or remove what is already filed.
+fn refuse_engine_edit(actor: &Actor) -> Result<(), DomainError> {
+    if actor.source == Source::Engine {
+        Err(DomainError::EngineRefused(
+            "the engine can't update or archive memories: file a new memory with memory_write instead"
+                .into(),
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 pub fn embedding_text(name: &str, description: &str, body: &str) -> String {
     format!("{name}\n{description}\n{body}")
 }
@@ -178,6 +190,12 @@ pub async fn write(
     actor: &Actor,
     input: WriteInput,
 ) -> Result<WriteOutput, DomainError> {
+    if actor.source == Source::Engine && actor.engine_project.is_none() {
+        return Err(DomainError::EngineRefused(
+            "the engine can't write without an X-Harness-Project header: update the harness daemon"
+                .into(),
+        ));
+    }
     check_name(&input.name)?;
     check_description(&input.description)?;
     check_body(&input.body)?;
@@ -195,6 +213,11 @@ pub async fn write(
             let t = db::lock_supersede_target(&mut tx, scope, old)
                 .await?
                 .ok_or_else(|| DomainError::SupersedeTargetMissing(old.clone()))?;
+            if actor.source == Source::Engine && (t.pinned || t.source != Source::Engine.as_str()) {
+                return Err(DomainError::EngineRefused(format!(
+                    "the engine can't supersede {old}: it is pinned or was not written by the engine. File a new memory instead; a person can supersede this one"
+                )));
+            }
             if input.visibility == Visibility::Private && t.visibility == "project" {
                 return Err(DomainError::Invalid(
                     "a private memory can't supersede a project memory: write it with visibility project"
@@ -303,6 +326,7 @@ pub async fn update(
     actor: &Actor,
     input: UpdateInput,
 ) -> Result<i32, DomainError> {
+    refuse_engine_edit(actor)?;
     if let Some(d) = &input.description {
         check_description(d)?;
     }
@@ -354,6 +378,7 @@ pub async fn archive(
     name: &str,
     reason: &str,
 ) -> Result<(), DomainError> {
+    refuse_engine_edit(actor)?;
     if reason.chars().count() > MAX_REASON_CHARS {
         return Err(DomainError::Invalid(format!(
             "reason is too long: keep it under {MAX_REASON_CHARS} characters"

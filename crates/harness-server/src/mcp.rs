@@ -159,12 +159,8 @@ impl HarnessMcp {
         let actor = actor(&parts)?;
         respond(
             async {
-                let scope = scope_for(
-                    &self.state.db,
-                    actor.user_id,
-                    a.project.as_deref().unwrap_or(""),
-                )
-                .await?;
+                let scope =
+                    scope_for(&self.state.db, &actor, a.project.as_deref().unwrap_or("")).await?;
                 search::search(
                     &self.state,
                     &scope,
@@ -193,12 +189,8 @@ impl HarnessMcp {
         let actor = actor(&parts)?;
         respond(
             async {
-                let scope = scope_for(
-                    &self.state.db,
-                    actor.user_id,
-                    a.project.as_deref().unwrap_or(""),
-                )
-                .await?;
+                let scope =
+                    scope_for(&self.state.db, &actor, a.project.as_deref().unwrap_or("")).await?;
                 memories::get(&self.state, &scope, &actor, &a.name).await
             }
             .await,
@@ -217,12 +209,8 @@ impl HarnessMcp {
         let actor = actor(&parts)?;
         respond(
             async {
-                let scope = scope_for(
-                    &self.state.db,
-                    actor.user_id,
-                    a.project.as_deref().unwrap_or(""),
-                )
-                .await?;
+                let scope =
+                    scope_for(&self.state.db, &actor, a.project.as_deref().unwrap_or("")).await?;
                 memories::write(
                     &self.state,
                     &scope,
@@ -254,12 +242,8 @@ impl HarnessMcp {
         let actor = actor(&parts)?;
         respond(
             async {
-                let scope = scope_for(
-                    &self.state.db,
-                    actor.user_id,
-                    a.project.as_deref().unwrap_or(""),
-                )
-                .await?;
+                let scope =
+                    scope_for(&self.state.db, &actor, a.project.as_deref().unwrap_or("")).await?;
                 memories::update(
                     &self.state,
                     &scope,
@@ -292,12 +276,8 @@ impl HarnessMcp {
         let actor = actor(&parts)?;
         respond(
             async {
-                let scope = scope_for(
-                    &self.state.db,
-                    actor.user_id,
-                    a.project.as_deref().unwrap_or(""),
-                )
-                .await?;
+                let scope =
+                    scope_for(&self.state.db, &actor, a.project.as_deref().unwrap_or("")).await?;
                 memories::archive(&self.state, &scope, &actor, &a.name, &a.reason)
                     .await
                     .map(|_| Archived { archived: true })

@@ -173,7 +173,7 @@ async fn remove_member_names_what_is_missing_and_removes_the_membership(db: PgPo
         );
     }
     assert!(
-        harness_server::domain::scope_for(&s.state.db, s.bob.user_id, "fight-stack")
+        harness_server::domain::scope_for(&s.state.db, &s.bob, "fight-stack")
             .await
             .is_err()
     );
