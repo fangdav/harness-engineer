@@ -1,0 +1,27 @@
+{
+  "with": {
+    "correct": 11,
+    "total": 12,
+    "missed": [
+      "migration-lock-rule"
+    ]
+  },
+  "without": {
+    "correct": 0,
+    "total": 12,
+    "missed": [
+      "tests-need-db-feature",
+      "staging-deploy-day",
+      "invoice-rounding-rule",
+      "cache-ttl-catalog",
+      "feature-flag-owner",
+      "pdf-library-pin",
+      "search-index-rebuild",
+      "email-provider-limit",
+      "eu-data-region",
+      "mobile-min-version",
+      "oncall-escalation",
+      "migration-lock-rule"
+    ]
+  }
+}

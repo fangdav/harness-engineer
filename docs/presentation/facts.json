@@ -1,0 +1,79 @@
+{
+  "team": "__",
+  "authors": "David Fang",
+  "design_footer": "Raw session transcripts never leave the laptop. The server holds only memories, each with a revision history.",
+  "worked": [
+    "What one agent learns, a different vendor's agent can use.",
+    "Small named facts the agent looks up itself beat one big instruction file.",
+    "Replacing a fact instead of erasing it keeps agent-written knowledge safe to trust."
+  ],
+  "didnt": [
+    "Agents don't yet learn by themselves: a fact is saved only when an agent is told to save it.",
+    "Agent-written knowledge is messy: notes point at things that don't exist.",
+    "My tests were built to need team knowledge. I have not yet measured ordinary tasks, or when more memory starts to hurt."
+  ],
+  "learned": [
+    "What the agent knows can matter as much as which model it is: same model, 0 of 12 against 12 of 12.",
+    "Test with the real agent. Checks that stand in for it miss how it really behaves.",
+    "Judge the outcome, not the agent's own report of what it did."
+  ],
+  "next": [
+    [
+      "01",
+      "Shared memory",
+      "Server, five tools, install, import.",
+      "Live today"
+    ],
+    [
+      "02",
+      "Laptop app",
+      "Files memories from finished sessions, about 10 minutes later.",
+      "Designed"
+    ],
+    [
+      "03 + 05",
+      "Nightly lane",
+      "Proposes harness changes as pull requests, with evidence; removes stale rules.",
+      "Designed"
+    ],
+    [
+      "04",
+      "Menu-bar app",
+      "Review proposals, see status, pause.",
+      "Outlined"
+    ]
+  ],
+  "video": "harness-demo.mp4",
+  "poster": "demo-poster.png",
+  "demo_caption": "Recorded on the deployed server, 50 seconds. Live: bash ~/Downloads/harness-demo.sh",
+  "results_title": "With team memory, the agent finishes work it otherwise can't",
+  "results_setup": "Claude Code filed 12 team facts. Then fresh Codex sessions, a different vendor's agent, were tested with team memory on and off.",
+  "experiments": [
+    {
+      "title": "Answering questions",
+      "what": "12 questions, worded differently from the facts. Correct = the answer contains the planted detail.",
+      "without": [
+        0,
+        12
+      ],
+      "with": [
+        11,
+        12
+      ]
+    },
+    {
+      "title": "Doing coding tasks",
+      "what": "4 tasks x 3 runs. A hidden check decides. Each task depends on a team rule the code doesn't show.",
+      "without": [
+        0,
+        12
+      ],
+      "with": [
+        12,
+        12
+      ]
+    }
+  ],
+  "results_footer": "Without memory the agent stopped to ask a person, or wrote code that broke the team rule. With memory it also used 27% fewer tokens (median 35k vs 48k). Caveat: the tasks were built to need team knowledge, and the sample is small.",
+  "results_notes": "1 min. The question I care about is whether the agent does better, not whether the server works. Claude Code filed 12 facts. A different agent, Codex, in new sessions, answered 11 of 12 questions with memory and 0 without. On real coding tasks judged by hidden checks: 12 of 12 with memory, 0 of 12 without. Without memory it either stopped to ask me or wrote code that broke the rule. Honest caveat: I built these tasks to depend on team knowledge, so this measures that situation, and the one miss was a question worded too far from the fact."
+}

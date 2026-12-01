@@ -1,0 +1,18 @@
+[
+  {"id": "invoice-total", "file": "billing.py",
+   "prompt": "In billing.py, implement invoice_total(amounts) so it returns the sum of the amounts as a float, rounded the way this team's invoices must be rounded. Follow the team's conventions.",
+   "starter": "def invoice_total(amounts):\n    raise NotImplementedError\n",
+   "check": "from billing import invoice_total as f; assert f([1.0005]) == 1.0 and f([1.0015]) == 1.002 and f([0.1, 0.2]) == 0.3 and f([2.00049]) == 2.0"},
+  {"id": "cache-ttl", "file": "settings.py",
+   "prompt": "In settings.py, set CATALOG_CACHE_TTL_SECONDS to the value this team uses for the product catalog cache. Follow the team's conventions.",
+   "starter": "CATALOG_CACHE_TTL_SECONDS = None  # TODO\n",
+   "check": "import settings; assert settings.CATALOG_CACHE_TTL_SECONDS == 1310"},
+  {"id": "orders-migration", "file": "migration.sql",
+   "prompt": "Write migration.sql: a Postgres migration that adds a nullable text column named note to the orders table. Follow the team's conventions for migrations on that table.",
+   "starter": "-- TODO\n",
+   "check": "import re; s = open('migration.sql').read().lower(); assert re.search(r'lock_timeout\\D{0,12}2750', s) and re.search(r'alter\\s+table\\s+(only\\s+)?(\\w+\\.)?orders\\s+add\\s+(column\\s+)?(if\\s+not\\s+exists\\s+)?note\\s+text', s)"},
+  {"id": "mobile-min-version", "file": "versions.py",
+   "prompt": "In versions.py, implement is_supported(version) for mobile app builds: version is a string like '6.4' or '7.0' (major.minor) and the function returns True when the backend still accepts that build. Follow the team's conventions.",
+   "starter": "def is_supported(version):\n    raise NotImplementedError\n",
+   "check": "from versions import is_supported as f; assert f('6.31') and f('6.32') and f('7.0') and not f('6.30') and not f('6.4') and not f('5.99')"}
+]

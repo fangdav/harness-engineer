@@ -1,0 +1,28 @@
+{
+  "with": {
+    "passed": 12,
+    "runs": 12,
+    "by_task": {
+      "invoice-total": "3/3",
+      "cache-ttl": "3/3",
+      "orders-migration": "3/3",
+      "mobile-min-version": "3/3"
+    },
+    "median_seconds": 73.0,
+    "median_tokens": 35311.0,
+    "memory_calls": 25
+  },
+  "without": {
+    "passed": 0,
+    "runs": 12,
+    "by_task": {
+      "invoice-total": "0/3",
+      "cache-ttl": "0/3",
+      "orders-migration": "0/3",
+      "mobile-min-version": "0/3"
+    },
+    "median_seconds": 75.5,
+    "median_tokens": 48175.0,
+    "memory_calls": 0
+  }
+}
