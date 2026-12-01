@@ -1,9 +1,11 @@
 use crate::{
+    adapters::{git, github},
     client::Client,
     daemon::state,
     launchd,
     process::Runner,
     settings::{self, Home},
+    slow_lane,
 };
 use harness_core::agent_config::{has_codex_mcp_server, has_hook, parse_json_config};
 use std::{os::unix::fs::PermissionsExt, path::Path, time::Duration};
@@ -213,6 +215,30 @@ pub async fn doctor(home: &Home, cwd: &Path, env: &Env<'_>, run: &mut Runner<'_>
             format!("{} runs on record", runs.len())
         },
     ));
+    match settings::load_slow_lane(home) {
+        Err(e) => out.push(check("nightly", false, e.to_string())),
+        // Nothing listed means the nightly run does nothing, so there is nothing to check.
+        Ok(lane) if lane.repos.is_empty() => {}
+        Ok(lane) => {
+            out.push(match github::auth_status(run) {
+                Ok(()) => check("gh login", true, "gh is logged in"),
+                Err(e) => check("gh login", false, e.to_string()),
+            });
+            for repo in &lane.repos {
+                let origin = git::origin_url(run, repo).unwrap_or_default();
+                out.push(match slow_lane::repo_slug(&origin) {
+                    Some(slug) => {
+                        check("nightly repo", true, format!("{} → {slug}", repo.display()))
+                    }
+                    None => check(
+                        "nightly repo",
+                        false,
+                        format!("{}: its origin is not a GitHub remote", repo.display()),
+                    ),
+                });
+            }
+        }
+    }
     match settings::find_project(cwd) {
         Err(e) => out.push(check("project", false, e.to_string())),
         Ok(Some(p)) => out.push(check(
@@ -419,6 +445,70 @@ mod tests {
 
     fn find<'a>(checks: &'a [Check], name: &str) -> &'a Check {
         checks.iter().find(|c| c.name == name).unwrap()
+    }
+
+    #[tokio::test]
+    async fn listed_nightly_repos_need_a_gh_login_and_a_github_origin() {
+        let (_dir, home) = temp_home();
+        let nightly = |checks: &[Check]| -> Vec<(&'static str, bool, String)> {
+            let ours = checks
+                .iter()
+                .filter(|c| ["nightly", "gh login", "nightly repo"].contains(&c.name));
+            ours.map(|c| (c.name, c.ok, c.detail.clone())).collect()
+        };
+        let mut run = |cmd: &str, args: &[String]| match (cmd, args.last().map(String::as_str)) {
+            ("gh", _) => anyhow::bail!("gh auth status failed: not logged in"),
+            ("git", Some("origin")) if args[1] == "/code/acme-shop" => {
+                Ok("git@github.com:acme/shop.git\n".to_string())
+            }
+            ("git", _) => Ok("/srv/git/docs.git\n".to_string()),
+            _ => Ok(String::new()),
+        };
+        let checks = doctor(&home, &home.root, &env(true), &mut run).await;
+        assert_eq!(
+            nightly(&checks),
+            [],
+            "no repo is listed, so nothing is checked"
+        );
+
+        std::fs::create_dir_all(home.config_dir()).unwrap();
+        std::fs::write(
+            home.config_file(),
+            "[slow_lane]\nrepos = [\"/code/acme-shop\", \"/code/acme-docs\"]\n",
+        )
+        .unwrap();
+        let checks = doctor(&home, &home.root, &env(true), &mut run).await;
+        assert_eq!(
+            nightly(&checks),
+            [
+                (
+                    "gh login",
+                    false,
+                    "gh is not logged in: run `gh auth login`".to_string()
+                ),
+                (
+                    "nightly repo",
+                    true,
+                    "/code/acme-shop → acme/shop".to_string()
+                ),
+                (
+                    "nightly repo",
+                    false,
+                    "/code/acme-docs: its origin is not a GitHub remote".to_string()
+                ),
+            ]
+        );
+
+        std::fs::write(home.config_file(), "[slow_lane]\nhour = 30\n").unwrap();
+        let checks = doctor(&home, &home.root, &env(true), &mut run).await;
+        assert_eq!(
+            nightly(&checks),
+            [(
+                "nightly",
+                false,
+                "slow_lane.hour must be a whole number from 0 to 23".to_string()
+            )]
+        );
     }
 
     #[tokio::test]

@@ -187,8 +187,6 @@ enum HookEvent {
 }
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
-/// For the nightly run's `git clone`, `git push` and `gh` calls, which cross the network.
-const NETWORK_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn key_in_env() -> bool {
     std::env::var_os("HARNESS_API_KEY").is_some_and(|v| !v.is_empty())
@@ -405,7 +403,8 @@ async fn main() -> anyhow::Result<()> {
                 dry_run,
                 allow_unpassed,
             };
-            let mut run = |cmd: &str, args: &[String]| process::run(cmd, args, NETWORK_TIMEOUT);
+            let mut run =
+                |cmd: &str, args: &[String]| process::run(cmd, args, process::NETWORK_TIMEOUT);
             match commands::slow::nightly(&home, &opts, chrono::Utc::now(), &mut run)? {
                 None => println!("paused: `harness resume` starts runs again."),
                 Some(actions) if actions.is_empty() => println!(

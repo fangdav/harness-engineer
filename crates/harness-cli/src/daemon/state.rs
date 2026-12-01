@@ -1,5 +1,5 @@
 use crate::{adapters::engine::EngineResult, settings::Home};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{File, Permissions, TryLockError},
@@ -30,6 +30,31 @@ pub fn lock_named(home: &Home, name: &str) -> std::io::Result<Option<File>> {
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(e)) => Err(e),
     }
+}
+
+/// Whether the daily run should start: it is past `hour` on a local day that has had no run.
+/// A laptop asleep at `hour` runs when it wakes.
+pub fn nightly_due(local_now: NaiveDateTime, last: Option<NaiveDate>, hour: u32) -> bool {
+    local_now.hour() >= hour && last != Some(local_now.date())
+}
+
+fn nightly_last_file(home: &Home) -> PathBuf {
+    home.state_dir().join("nightly-last")
+}
+
+/// The local date of the last daily run the daemon started. None if there was none, or the
+/// file does not hold a date.
+pub fn nightly_last(home: &Home) -> Option<NaiveDate> {
+    std::fs::read_to_string(nightly_last_file(home))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+pub fn set_nightly_last(home: &Home, day: NaiveDate) -> std::io::Result<()> {
+    std::fs::create_dir_all(home.state_dir())?;
+    std::fs::write(nightly_last_file(home), day.to_string())
 }
 
 /// Offsets have their own folder, so no session id can collide with `paused` or `daemon.lock`.
@@ -185,6 +210,39 @@ mod tests {
                 ..EngineResult::default()
             },
         }
+    }
+
+    #[test]
+    fn the_nightly_run_is_due_once_a_day_after_its_hour() {
+        let local = |now: &str| NaiveDateTime::parse_from_str(now, "%Y-%m-%dT%H:%M:%S").unwrap();
+        let date = |day: &str| day.parse::<NaiveDate>().unwrap();
+        // (local time now, last run's local date, hour) -> due?
+        for (now, last, hour, due) in [
+            ("2026-12-03T01:59:59", Some("2026-12-02"), 2, false),
+            ("2026-12-03T02:00:00", Some("2026-12-02"), 2, true),
+            ("2026-12-03T09:30:00", Some("2026-12-02"), 2, true), // the laptop was asleep at 02:00
+            ("2026-12-03T23:00:00", Some("2026-12-03"), 2, false),
+            ("2026-12-03T02:00:00", None, 2, true),
+            ("2026-12-03T00:00:00", None, 0, true),
+            ("2026-12-03T22:59:59", None, 23, false),
+        ] {
+            assert_eq!(nightly_due(local(now), last.map(date), hour), due, "{now}");
+        }
+    }
+
+    #[test]
+    fn nightly_last_holds_one_date_and_anything_else_is_no_run() {
+        let (_dir, home) = temp_home();
+        assert_eq!(nightly_last(&home), None);
+        let day: NaiveDate = "2026-12-03".parse().unwrap();
+        set_nightly_last(&home, day).unwrap();
+        assert_eq!(nightly_last(&home), Some(day));
+        assert_eq!(
+            std::fs::read_to_string(home.state_dir().join("nightly-last")).unwrap(),
+            "2026-12-03"
+        );
+        std::fs::write(home.state_dir().join("nightly-last"), "yesterday").unwrap();
+        assert_eq!(nightly_last(&home), None);
     }
 
     #[test]

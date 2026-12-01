@@ -1,5 +1,6 @@
 use anyhow::{Context, bail};
 use std::{
+    ffi::OsStr,
     io::Read,
     process::{Command, Stdio},
     thread::JoinHandle,
@@ -21,10 +22,28 @@ fn drain(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<Vec<u8>> {
     })
 }
 
+/// For the nightly run's `git clone`, `git push` and `gh` calls, which cross the network.
+pub const NETWORK_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// Runs `cmd`, returning its stdout. A non-zero exit or a run past `timeout` is an error.
 pub fn run(cmd: &str, args: &[String], timeout: Duration) -> anyhow::Result<String> {
+    run_on_path(None, cmd, args, timeout)
+}
+
+/// `run`, with `path` as the PATH that `cmd` is looked up on and that it and its own children
+/// see. None keeps this process's PATH.
+pub fn run_on_path(
+    path: Option<&OsStr>,
+    cmd: &str,
+    args: &[String],
+    timeout: Duration,
+) -> anyhow::Result<String> {
     let shown = format!("{cmd} {}", args.join(" "));
-    let mut child = Command::new(cmd)
+    let mut command = Command::new(cmd);
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
+    let mut child = command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -82,6 +101,33 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.to_string().len() > 300_000, "stderr is drained too");
+    }
+
+    #[test]
+    fn a_given_path_is_where_the_command_and_its_children_are_found() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let tool = dir.path().join("acme-tool");
+        std::fs::write(&tool, "#!/bin/sh\necho from the tool\n").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("/usr/bin:/bin:{}", dir.path().display());
+        // A long timeout: macOS can take seconds to let a script run for the first time when
+        // many other tests are starting processes.
+        let on = |cmd: &str, args: &[String]| {
+            run_on_path(Some(OsStr::new(&path)), cmd, args, Duration::from_secs(60))
+        };
+        assert_eq!(on("acme-tool", &[]).unwrap(), "from the tool\n");
+        assert_eq!(on("sh", &sh("acme-tool")).unwrap(), "from the tool\n");
+        let err = run("acme-tool", &[], Duration::from_secs(5)).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "could not run `acme-tool` (is it on PATH?)"
+        );
+        let err = on("acme-other-tool", &[]).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "could not run `acme-other-tool` (is it on PATH?)"
+        );
     }
 
     #[test]

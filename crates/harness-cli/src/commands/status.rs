@@ -1,12 +1,14 @@
 use crate::{
+    commands::slow,
     daemon::{pass, queue, state},
     launchd,
     process::Runner,
     settings::{self, Home},
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 
 const TRIPWIRE_WINDOW: usize = 10;
+const NIGHTLY_ACTIONS: usize = 5;
 
 /// What `harness status` shows. Counts, costs and memory names only (rule 2).
 #[derive(Debug, PartialEq)]
@@ -22,6 +24,10 @@ pub struct Status {
     /// When, project, whether it succeeded, and what it filed or why it failed.
     pub last_run: Option<(DateTime<Utc>, String, bool, String)>,
     pub tripwire: bool,
+    /// The local date of the last nightly run the daemon started.
+    pub nightly_last: Option<NaiveDate>,
+    /// The last few things any nightly run did, oldest first.
+    pub nightly_actions: Vec<String>,
 }
 
 pub fn gather(home: &Home, now: DateTime<Utc>, run: &mut Runner<'_>) -> anyhow::Result<Status> {
@@ -59,6 +65,8 @@ pub fn gather(home: &Home, now: DateTime<Utc>, run: &mut Runner<'_>) -> anyhow::
             (r.at, r.project.clone(), r.engine.ok(), said)
         }),
         tripwire: runs.iter().rev().take(TRIPWIRE_WINDOW).any(|r| r.tripwire),
+        nightly_last: state::nightly_last(home),
+        nightly_actions: slow::recent_actions(home, NIGHTLY_ACTIONS),
     })
 }
 
@@ -92,6 +100,15 @@ pub fn render(s: &Status) -> String {
         out.push_str(
             "warning    condensed output is far smaller than usual; run `harness doctor`\n",
         );
+    }
+    if s.nightly_last.is_some() || !s.nightly_actions.is_empty() {
+        out.push_str(&match s.nightly_last {
+            Some(day) => format!("nightly    last started by the daemon on {day}\n"),
+            None => "nightly    not started by the daemon yet\n".to_string(),
+        });
+        for action in &s.nightly_actions {
+            out.push_str(&format!("           {action}\n"));
+        }
     }
     out
 }
@@ -132,7 +149,39 @@ mod tests {
                 "filed: orders-tests-need-db-feature".into(),
             )),
             tripwire: false,
+            nightly_last: None,
+            nightly_actions: vec![],
         }
+    }
+
+    #[test]
+    fn the_nightly_run_gets_a_line_and_its_last_actions() {
+        let with = render(&Status {
+            nightly_last: Some("2026-12-02".parse().unwrap()),
+            nightly_actions: vec![
+                "acme-shop skipped: in PR #12 (closed)".into(),
+                "acme-shop opened: https://github.com/acme/shop/pull/15".into(),
+            ],
+            ..status()
+        });
+        assert!(
+            with.ends_with(
+                "nightly    last started by the daemon on 2026-12-02\n           \
+                 acme-shop skipped: in PR #12 (closed)\n           \
+                 acme-shop opened: https://github.com/acme/shop/pull/15\n"
+            ),
+            "{with}"
+        );
+        let by_hand = render(&Status {
+            nightly_actions: vec!["acme-shop skipped: no eligible kind".into()],
+            ..status()
+        });
+        assert!(
+            by_hand.ends_with(
+                "nightly    not started by the daemon yet\n           acme-shop skipped: no eligible kind\n"
+            ),
+            "{by_hand}"
+        );
     }
 
     #[test]
@@ -284,6 +333,12 @@ mod tests {
         assert!(last.contains("  acme-shop  failed  HTTP 403\n"), "{last}");
         run_at(0, 0.5, false, filed("filed: a\nsuperseded: b -> c"));
         pause(&home).unwrap();
+        state::set_nightly_last(&home, "2026-12-01".parse().unwrap()).unwrap();
+        std::fs::write(
+            home.logs_dir().join("nightly.jsonl"),
+            "{\"project\":\"acme-shop\",\"what\":\"skipped\",\"detail\":\"no eligible kind\"}\n",
+        )
+        .unwrap();
         let mut asked = Vec::new();
         let mut loaded = |cmd: &str, args: &[String]| {
             asked.push(format!("{cmd} {}", args[0]));
@@ -309,6 +364,8 @@ mod tests {
                     "filed: a; superseded: b -> c".into()
                 )),
                 tripwire: true,
+                nightly_last: Some("2026-12-01".parse().unwrap()),
+                nightly_actions: vec!["acme-shop skipped: no eligible kind".into()],
             }
         );
     }

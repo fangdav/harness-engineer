@@ -297,20 +297,42 @@ pub fn load_fast_lane(home: &Home) -> anyhow::Result<FastLane> {
     Ok(lane)
 }
 
-/// The checkouts whose origin this laptop may open pull requests on: `[slow_lane] repos` in
-/// config.toml. A missing file, table or key means none, so the nightly run does nothing.
-pub fn slow_lane_repos(home: &Home) -> anyhow::Result<Vec<PathBuf>> {
+/// `[slow_lane]` in config.toml.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SlowLane {
+    /// The checkouts whose origin this laptop may open pull requests on.
+    pub repos: Vec<PathBuf>,
+    /// The local hour after which the daemon may start the day's nightly run.
+    pub hour: u32,
+}
+
+/// A missing file, table or key means no repos, so the nightly run does nothing, and hour 2.
+pub fn load_slow_lane(home: &Home) -> anyhow::Result<SlowLane> {
+    let mut lane = SlowLane {
+        repos: Vec::new(),
+        hour: 2,
+    };
     let Ok(text) = std::fs::read_to_string(home.config_file()) else {
-        return Ok(Vec::new());
+        return Ok(lane);
     };
     let doc = parse_toml(&home.config_file(), &text)?;
-    let Some(repos) = doc.get("slow_lane").and_then(|table| table.get("repos")) else {
-        return Ok(Vec::new());
+    let Some(table) = doc.get("slow_lane") else {
+        return Ok(lane);
     };
-    repos
-        .as_array()
-        .and_then(|list| list.iter().map(|v| v.as_str().map(PathBuf::from)).collect())
-        .context("slow_lane.repos must be a list of paths")
+    if let Some(repos) = table.get("repos") {
+        lane.repos = repos
+            .as_array()
+            .and_then(|list| list.iter().map(|v| v.as_str().map(PathBuf::from)).collect())
+            .context("slow_lane.repos must be a list of paths")?;
+    }
+    if let Some(hour) = table.get("hour") {
+        lane.hour = hour
+            .as_integer()
+            .and_then(|hour| u32::try_from(hour).ok())
+            .filter(|hour| *hour < 24)
+            .context("slow_lane.hour must be a whole number from 0 to 23")?;
+    }
+    Ok(lane)
 }
 
 /// Walks up from `start` to the nearest `.harness/config.toml`. Worktrees contain the committed file.
@@ -370,30 +392,57 @@ mod tests {
     }
 
     #[test]
-    fn slow_lane_repos_default_to_none_and_must_be_a_list_of_paths() {
+    fn the_slow_lane_defaults_to_no_repos_at_two_and_refuses_odd_values() {
         let dir = tempfile::tempdir().unwrap();
         let home = Home {
             root: dir.path().to_path_buf(),
         };
-        assert_eq!(slow_lane_repos(&home).unwrap(), Vec::<PathBuf>::new());
+        let none = || SlowLane {
+            repos: vec![],
+            hour: 2,
+        };
+        assert_eq!(load_slow_lane(&home).unwrap(), none());
         let (_dir, home) = home_with_config("[fast_lane]\ndaily_cap = 5\n");
-        assert_eq!(slow_lane_repos(&home).unwrap(), Vec::<PathBuf>::new());
+        assert_eq!(load_slow_lane(&home).unwrap(), none());
+        let (_dir, home) = home_with_config("[slow_lane]\nhour = 0\n");
+        assert_eq!(
+            load_slow_lane(&home).unwrap(),
+            SlowLane { hour: 0, ..none() }
+        );
         let (_dir, home) = home_with_config(
-            "[slow_lane]\nrepos = [\"/Users/dana/code/acme-shop\", \"/Users/dana/code/acme-docs\"]\n",
+            "[slow_lane]\nrepos = [\"/Users/dana/code/acme-shop\", \"/Users/dana/code/acme-docs\"]\nhour = 23\n",
         );
         assert_eq!(
-            slow_lane_repos(&home).unwrap(),
-            [
-                PathBuf::from("/Users/dana/code/acme-shop"),
-                PathBuf::from("/Users/dana/code/acme-docs")
-            ]
+            load_slow_lane(&home).unwrap(),
+            SlowLane {
+                repos: vec![
+                    PathBuf::from("/Users/dana/code/acme-shop"),
+                    PathBuf::from("/Users/dana/code/acme-docs")
+                ],
+                hour: 23
+            }
         );
-        for bad in ["repos = \"/Users/dana/code/acme-shop\"", "repos = [1]"] {
+        for (bad, why) in [
+            (
+                "repos = \"/Users/dana/code/acme-shop\"",
+                "slow_lane.repos must be a list of paths",
+            ),
+            ("repos = [1]", "slow_lane.repos must be a list of paths"),
+            (
+                "hour = 24",
+                "slow_lane.hour must be a whole number from 0 to 23",
+            ),
+            (
+                "hour = -1",
+                "slow_lane.hour must be a whole number from 0 to 23",
+            ),
+            (
+                "hour = \"2\"",
+                "slow_lane.hour must be a whole number from 0 to 23",
+            ),
+        ] {
             let (_dir, home) = home_with_config(&format!("[slow_lane]\n{bad}\n"));
-            assert_eq!(
-                slow_lane_repos(&home).unwrap_err().to_string(),
-                "slow_lane.repos must be a list of paths"
-            );
+            assert_eq!(load_slow_lane(&home).unwrap_err().to_string(), why);
         }
     }
 

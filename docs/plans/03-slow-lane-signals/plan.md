@@ -1396,6 +1396,17 @@ In the daemon loop (`main.rs:213`), after the fast-lane pass: if `nightly_due` a
 
 `git commit -m "03 Task 9: the daemon starts the nightly run once a day"`
 
+*As built (2026-12-02):*
+
+- The schedule lives in `crates/harness-cli/src/commands/daemon.rs` (`nightly_step`, called from `run` after each fast-lane pass), not `main.rs`: the daemon loop moved there in 02. `nightly_due`, `nightly_last` and `set_nightly_last` are in `daemon/state.rs`.
+- The loader is now `settings::load_slow_lane`, returning `repos` and `hour` (default 2; anything outside 0 to 23 is an error). It replaces `slow_lane_repos`.
+- The daemon calls `commands::slow::scheduled_nightly`, which takes no options, so a scheduled run cannot pass `--allow-unpassed`.
+- The daemon gives `gh` and `git` a longer PATH (03 spec decision 22), through the new `process::run_on_path`.
+- A `[slow_lane]` section that does not parse is logged once as `nightly skipped: …`, not every 30 seconds.
+- `harness daemon --once` also takes the nightly step, so it starts the day's run when one is due.
+- `harness doctor` adds `gh login` and one `nightly repo` line per listed path, and a failing `nightly` line when the section does not parse.
+- Extra tests beyond the three named: `the_nightly_runs_once_a_day_after_its_hour`, `a_slow_lane_section_that_does_not_parse_is_logged_once`, `the_daemons_tools_are_looked_for_beside_claude_and_where_homebrew_installs`.
+
 ---
 
 ### Task 10: Live acceptance C1–C9

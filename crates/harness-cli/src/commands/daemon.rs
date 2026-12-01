@@ -1,14 +1,22 @@
 use crate::{
     client::Client,
+    commands::slow,
     daemon::{
         fast_lane::{self, Server},
         pass::{self, PassInput},
         queue, state,
     },
+    process::{self, Runner},
     settings::{self, Home},
 };
-use chrono::{DateTime, Utc};
-use std::time::Duration;
+use anyhow::Context;
+use chrono::{DateTime, Local, NaiveDateTime, Utc};
+use std::{
+    collections::BTreeMap,
+    ffi::{OsStr, OsString},
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 const PASS_EVERY: Duration = Duration::from_secs(30);
 const ME_TIMEOUT: Duration = Duration::from_secs(10);
@@ -96,6 +104,8 @@ pub fn new_notes(last: &mut Vec<String>, notes: Vec<String>) -> Vec<String> {
 pub struct Loop {
     last_notes: Vec<String>,
     held_until: Option<DateTime<Utc>>,
+    /// Why the nightly run could not be considered last time, so it is logged once.
+    nightly_problem: Option<String>,
 }
 
 /// One turn of the loop; returns the lines to log. After a tick whose state writes failed no
@@ -117,17 +127,110 @@ pub async fn step(home: &Home, now: DateTime<Utc>, state: &mut Loop) -> Vec<Stri
     lines
 }
 
+/// The PATH the daemon's nightly run gives `gh` and `git`. launchd starts the daemon with the
+/// system folders only, and `gh` is usually installed elsewhere: beside `claude`, or where
+/// Homebrew puts things. `git` needs it too, to start `gh` as its credential helper.
+pub fn tool_path(current: &OsStr, claude: Option<&Path>) -> OsString {
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(current).collect();
+    let extra = [
+        claude.and_then(Path::parent),
+        Some(Path::new("/opt/homebrew/bin")),
+        Some(Path::new("/usr/local/bin")),
+    ];
+    for dir in extra.into_iter().flatten() {
+        if !dirs.iter().any(|d| d == dir) {
+            dirs.push(dir.to_path_buf());
+        }
+    }
+    std::env::join_paths(dirs).unwrap_or_else(|_| current.to_os_string())
+}
+
+/// Starts the day's nightly run if it is due (03 spec §14, decision 14) and returns the lines to
+/// log. The date is recorded before the run starts, so a run that fails is not started again
+/// 30 s later; it runs again tomorrow.
+fn try_nightly(
+    home: &Home,
+    now: DateTime<Utc>,
+    local_now: NaiveDateTime,
+    run: &mut Runner,
+) -> anyhow::Result<Vec<String>> {
+    let lane = settings::load_slow_lane(home)?;
+    if lane.repos.is_empty()
+        || state::is_paused(home)
+        || !state::nightly_due(local_now, state::nightly_last(home), lane.hour)
+    {
+        return Ok(Vec::new());
+    }
+    state::set_nightly_last(home, local_now.date())
+        .context("could not record today's nightly run, so it was not started")?;
+    let actions = match slow::scheduled_nightly(home, now, run) {
+        Ok(actions) => actions.unwrap_or_default(),
+        Err(e) => return Ok(vec![format!("nightly failed: {e:#}")]),
+    };
+    let mut by_what: BTreeMap<&str, usize> = BTreeMap::new();
+    for action in &actions {
+        *by_what.entry(action.what).or_default() += 1;
+    }
+    let counts: Vec<String> = by_what
+        .iter()
+        .map(|(what, n)| format!("{n} {what}"))
+        .collect();
+    Ok(vec![format!(
+        "nightly: {} actions ({}), see nightly.jsonl",
+        actions.len(),
+        counts.join(", ")
+    )])
+}
+
+/// `try_nightly`, with a standing problem (a config that does not parse, a disk that takes no
+/// writes) logged once and not every 30 s.
+pub fn nightly_step(
+    home: &Home,
+    now: DateTime<Utc>,
+    local_now: NaiveDateTime,
+    state: &mut Loop,
+    run: &mut Runner,
+) -> Vec<String> {
+    match try_nightly(home, now, local_now, run) {
+        Ok(lines) => {
+            state.nightly_problem = None;
+            lines
+        }
+        Err(e) => {
+            let problem = format!("nightly skipped: {e:#}");
+            if state.nightly_problem.as_ref() == Some(&problem) {
+                return Vec::new();
+            }
+            state.nightly_problem = Some(problem.clone());
+            vec![problem]
+        }
+    }
+}
+
 pub async fn run(home: &Home, once: bool) -> anyhow::Result<()> {
     let Some(_lock) = state::lock(home)? else {
         println!("another harness daemon is running");
         return Ok(());
     };
     start(home);
+    let claude = settings::load_fast_lane(home).ok().map(|l| l.claude_path);
+    let path = tool_path(
+        &std::env::var_os("PATH").unwrap_or_default(),
+        claude.as_deref(),
+    );
+    let mut tools = |cmd: &str, args: &[String]| {
+        process::run_on_path(Some(&path), cmd, args, process::NETWORK_TIMEOUT)
+    };
     let mut state = Loop::default();
     loop {
         let now = Utc::now();
         let stamp = now.to_rfc3339();
         for line in step(home, now, &mut state).await {
+            eprintln!("{stamp} {line}");
+        }
+        // After the fast-lane pass, and in its place while it runs: one engine at a time.
+        let local_now = now.with_timezone(&Local).naive_local();
+        for line in nightly_step(home, now, local_now, &mut state, &mut tools) {
             eprintln!("{stamp} {line}");
         }
         if once {
@@ -169,6 +272,156 @@ mod tests {
         };
         queue::write(&home.queue_dir(), &item).unwrap();
         item
+    }
+
+    fn local(now: &str) -> NaiveDateTime {
+        NaiveDateTime::parse_from_str(now, "%Y-%m-%dT%H:%M:%S").unwrap()
+    }
+
+    /// One nightly step at local time `at`, with a `gh` that answers `gh auth status` as told
+    /// and counts how often it was asked.
+    fn nightly_at(
+        home: &Home,
+        at: &str,
+        state: &mut Loop,
+        asked: &mut u32,
+        logged_in: bool,
+    ) -> Vec<String> {
+        let mut gh = |cmd: &str, args: &[String]| {
+            assert_eq!(
+                (cmd, args),
+                ("gh", &["auth".to_string(), "status".into()][..])
+            );
+            *asked += 1;
+            // The date is already on disk when the run starts.
+            assert!(home.state_dir().join("nightly-last").exists());
+            anyhow::ensure!(logged_in, "gh auth status failed: not logged in");
+            Ok(String::new())
+        };
+        nightly_step(home, NOW.parse().unwrap(), local(at), state, &mut gh)
+    }
+
+    fn last(home: &Home) -> Option<String> {
+        std::fs::read_to_string(home.state_dir().join("nightly-last")).ok()
+    }
+
+    #[test]
+    fn no_repos_means_no_run() {
+        let mut never = |cmd: &str, _: &[String]| panic!("unexpected {cmd}");
+        for config in ["", "[slow_lane]\nrepos = []\nhour = 2\n"] {
+            let (_dir, home) = home_with(config, None);
+            let lines = nightly_step(
+                &home,
+                NOW.parse().unwrap(),
+                local("2026-12-03T09:30:00"),
+                &mut Loop::default(),
+                &mut never,
+            );
+            assert_eq!(lines, Vec::<String>::new());
+            assert_eq!(last(&home), None, "not counted as today's run");
+            assert!(!home.logs_dir().join("nightly.jsonl").exists());
+        }
+    }
+
+    fn home_listing_a_repo(hour: u32) -> (tempfile::TempDir, Home) {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("not-a-project");
+        std::fs::create_dir_all(&repo).unwrap();
+        let home = Home {
+            root: dir.path().join("home"),
+        };
+        std::fs::create_dir_all(home.config_dir()).unwrap();
+        let config = format!(
+            "[slow_lane]\nrepos = [\"{}\"]\nhour = {hour}\n",
+            repo.display()
+        );
+        std::fs::write(home.config_file(), config).unwrap();
+        (dir, home)
+    }
+
+    #[test]
+    fn a_paused_daemon_does_not_run_the_nightly() {
+        let (_dir, home) = home_listing_a_repo(2);
+        crate::commands::status::pause(&home).unwrap();
+        let (mut state, mut asked) = (Loop::default(), 0);
+        let lines = nightly_at(&home, "2026-12-03T09:30:00", &mut state, &mut asked, true);
+        assert_eq!((lines, asked, last(&home)), (vec![], 0, None));
+
+        // Resumed later the same day, it still runs.
+        crate::commands::status::resume(&home).unwrap();
+        let lines = nightly_at(&home, "2026-12-03T15:00:00", &mut state, &mut asked, true);
+        assert_eq!(lines, ["nightly: 1 actions (1 skipped), see nightly.jsonl"]);
+        assert_eq!((asked, last(&home).as_deref()), (1, Some("2026-12-03")));
+    }
+
+    #[test]
+    fn the_nightly_runs_once_a_day_after_its_hour() {
+        let (_dir, home) = home_listing_a_repo(4);
+        let (mut state, mut asked) = (Loop::default(), 0);
+        let mut at = |time: &str| nightly_at(&home, time, &mut state, &mut asked, true);
+        assert_eq!(at("2026-12-03T03:59:59"), Vec::<String>::new());
+        assert_eq!(
+            at("2026-12-03T04:00:00"),
+            ["nightly: 1 actions (1 skipped), see nightly.jsonl"]
+        );
+        assert_eq!(at("2026-12-03T04:00:30"), Vec::<String>::new());
+        assert_eq!(at("2026-12-03T23:59:59"), Vec::<String>::new());
+        assert_eq!(at("2026-12-04T03:00:00"), Vec::<String>::new());
+        assert_eq!(
+            at("2026-12-04T09:30:00"),
+            ["nightly: 1 actions (1 skipped), see nightly.jsonl"]
+        );
+        assert_eq!(asked, 2);
+        let log = std::fs::read_to_string(home.logs_dir().join("nightly.jsonl")).unwrap();
+        assert_eq!(log.lines().count(), 2);
+        assert!(
+            log.contains("\"detail\":\"no .harness/config.toml\""),
+            "{log}"
+        );
+    }
+
+    #[test]
+    fn nightly_last_is_written_before_the_run_starts() {
+        let (_dir, home) = home_listing_a_repo(2);
+        let (mut state, mut asked) = (Loop::default(), 0);
+        let lines = nightly_at(&home, "2026-12-03T02:00:00", &mut state, &mut asked, false);
+        assert_eq!(
+            lines,
+            [
+                "nightly failed: gh is not logged in: run `gh auth login`: gh auth status failed: not logged in"
+            ]
+        );
+        assert_eq!(last(&home).as_deref(), Some("2026-12-03"));
+        // The failed run is not started again 30 seconds later.
+        let lines = nightly_at(&home, "2026-12-03T02:00:30", &mut state, &mut asked, false);
+        assert_eq!((lines, asked), (vec![], 1));
+    }
+
+    #[test]
+    fn a_slow_lane_section_that_does_not_parse_is_logged_once() {
+        let (_dir, home) = home_with("[slow_lane]\nhour = 99\n", None);
+        let (mut state, mut asked) = (Loop::default(), 0);
+        let mut at = |time: &str| nightly_at(&home, time, &mut state, &mut asked, true);
+        assert_eq!(
+            at("2026-12-03T09:30:00"),
+            ["nightly skipped: slow_lane.hour must be a whole number from 0 to 23"]
+        );
+        assert_eq!(at("2026-12-03T09:30:30"), Vec::<String>::new());
+        assert_eq!(last(&home), None);
+    }
+
+    #[test]
+    fn the_daemons_tools_are_looked_for_beside_claude_and_where_homebrew_installs() {
+        let path = tool_path(
+            OsStr::new("/usr/bin:/bin"),
+            Some(Path::new("/Users/dana/.local/bin/claude")),
+        );
+        assert_eq!(
+            path,
+            "/usr/bin:/bin:/Users/dana/.local/bin:/opt/homebrew/bin:/usr/local/bin"
+        );
+        let already = tool_path(OsStr::new("/opt/homebrew/bin:/usr/bin"), None);
+        assert_eq!(already, "/opt/homebrew/bin:/usr/bin:/usr/local/bin");
     }
 
     #[tokio::test]

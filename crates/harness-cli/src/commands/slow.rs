@@ -149,7 +149,7 @@ pub fn nightly(
     }
     let repos = match &opts.repo {
         Some(repo) => vec![repo.clone()],
-        None => settings::slow_lane_repos(home)?,
+        None => settings::load_slow_lane(home)?.repos,
     };
     if repos.is_empty() {
         return Ok(Some(Vec::new()));
@@ -183,6 +183,42 @@ pub fn nightly(
         signal_files::prune(&home.signals_dir(), now);
     }
     Ok(Some(all))
+}
+
+/// The run the daemon starts once a day. It has no way to ask for `--allow-unpassed`: a
+/// scheduled run opens a pull request only for a kind whose suite passed (03 spec §14,
+/// decision 20).
+pub fn scheduled_nightly(
+    home: &Home,
+    now: DateTime<Utc>,
+    run: &mut Runner,
+) -> anyhow::Result<Option<Vec<Action>>> {
+    let opts = NightlyOpts {
+        repo: None,
+        dry_run: false,
+        allow_unpassed: false,
+    };
+    nightly(home, &opts, now, run)
+}
+
+/// The last `n` lines of nightly.jsonl as `project what: detail`, oldest first. Fingerprints
+/// are left out: they hold command text.
+pub fn recent_actions(home: &Home, n: usize) -> Vec<String> {
+    let text = std::fs::read_to_string(home.logs_dir().join(NIGHTLY_LOG)).unwrap_or_default();
+    let lines: Vec<String> = text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter_map(|action| {
+            let field = |name: &str| action[name].as_str().map(str::to_string);
+            Some(format!(
+                "{} {}: {}",
+                field("project")?,
+                field("what")?,
+                field("detail")?
+            ))
+        })
+        .collect();
+    lines[lines.len().saturating_sub(n)..].to_vec()
 }
 
 /// What `harness slow-skills` prints: the exact text an eval pass is tied to (03 spec §6).
@@ -356,6 +392,35 @@ echo '{"type":"result","subtype":"success","is_error":false,"num_turns":2,"resul
         crate::commands::status::pause(&home).unwrap();
         assert_eq!(night(&home, Some(&repo)).unwrap(), None);
         assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+    }
+
+    #[test]
+    fn recent_actions_are_the_last_lines_without_fingerprints() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home {
+            root: dir.path().join("home"),
+        };
+        assert_eq!(recent_actions(&home, 5), Vec::<String>::new());
+        let mut log = state::log_file(&home, "nightly.jsonl").unwrap();
+        for n in 1..=7 {
+            let action = Action {
+                at: "2026-12-02T03:00:00Z".parse().unwrap(),
+                project: "acme-shop".into(),
+                what: "skipped",
+                fingerprint: "bash:cargo test:x".into(),
+                detail: format!("in PR #{n} (closed)"),
+            };
+            writeln!(log, "{}", serde_json::to_string(&action).unwrap()).unwrap();
+        }
+        writeln!(log, "not json").unwrap();
+        assert_eq!(
+            recent_actions(&home, 2),
+            [
+                "acme-shop skipped: in PR #6 (closed)",
+                "acme-shop skipped: in PR #7 (closed)"
+            ]
+        );
+        assert_eq!(recent_actions(&home, 50).len(), 7);
     }
 
     const SMOKE: &str = concat!(
