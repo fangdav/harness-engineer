@@ -26,6 +26,7 @@ Builds sub-project 04 from `docs/plans/04-menubar-ui/plan.md` (Tasks 1–5) and 
 | 12-02 | Tasks 1–5 built | Plan order | `565407c`, `3f39b27`, `1479ccd`, `0b75075`, `e2d9a6e` | Both gates green |
 | 12-02 | Live check stopped at the panel | Screenshot black and no window opens by script; display locked or asleep | commands below | D2–D7 left for the owner |
 | 12-02 | Review (separate Sonnet reviewer, same family as the builder): 2 bugs, 10 risks; fixed in `c1d6213` and the commit that adds this line | Each finding was checked against the code first and all held. Each fix has a test that fails without it. PATH trust (finding 10) is recorded as spec decision 16 and not changed | spec §10 decision 15; "Review fixes" below | Both gates green |
+| 12-02 | Later live check, after the review fixes were installed and the app relaunched | The display would not show the panel | `ioreg -n Root -d1` shows `CGSSessionScreenIsLocked`; a `screencapture` after `caffeinate -u` shows the lock screen; System Events names the menu-bar item `Harness: running` | The screen is locked, which the agent must not get past. The icon's spoken state matches `harness status` (`daemon running`). The panel was looked at only as the off-screen picture from the test, with fixture data |
 
 ## Where it runs
 
