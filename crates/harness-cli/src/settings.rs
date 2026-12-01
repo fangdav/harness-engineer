@@ -297,6 +297,22 @@ pub fn load_fast_lane(home: &Home) -> anyhow::Result<FastLane> {
     Ok(lane)
 }
 
+/// The checkouts whose origin this laptop may open pull requests on: `[slow_lane] repos` in
+/// config.toml. A missing file, table or key means none, so the nightly run does nothing.
+pub fn slow_lane_repos(home: &Home) -> anyhow::Result<Vec<PathBuf>> {
+    let Ok(text) = std::fs::read_to_string(home.config_file()) else {
+        return Ok(Vec::new());
+    };
+    let doc = parse_toml(&home.config_file(), &text)?;
+    let Some(repos) = doc.get("slow_lane").and_then(|table| table.get("repos")) else {
+        return Ok(Vec::new());
+    };
+    repos
+        .as_array()
+        .and_then(|list| list.iter().map(|v| v.as_str().map(PathBuf::from)).collect())
+        .context("slow_lane.repos must be a list of paths")
+}
+
 /// Walks up from `start` to the nearest `.harness/config.toml`. Worktrees contain the committed file.
 /// A nearest file that exists but is unreadable or malformed is an error, never a silent fall-through to a parent project.
 pub fn find_project(start: &Path) -> anyhow::Result<Option<String>> {
@@ -351,6 +367,34 @@ mod tests {
             .mode()
             & 0o777;
         assert_eq!(mode, 0o600);
+    }
+
+    #[test]
+    fn slow_lane_repos_default_to_none_and_must_be_a_list_of_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home {
+            root: dir.path().to_path_buf(),
+        };
+        assert_eq!(slow_lane_repos(&home).unwrap(), Vec::<PathBuf>::new());
+        let (_dir, home) = home_with_config("[fast_lane]\ndaily_cap = 5\n");
+        assert_eq!(slow_lane_repos(&home).unwrap(), Vec::<PathBuf>::new());
+        let (_dir, home) = home_with_config(
+            "[slow_lane]\nrepos = [\"/Users/dana/code/acme-shop\", \"/Users/dana/code/acme-docs\"]\n",
+        );
+        assert_eq!(
+            slow_lane_repos(&home).unwrap(),
+            [
+                PathBuf::from("/Users/dana/code/acme-shop"),
+                PathBuf::from("/Users/dana/code/acme-docs")
+            ]
+        );
+        for bad in ["repos = \"/Users/dana/code/acme-shop\"", "repos = [1]"] {
+            let (_dir, home) = home_with_config(&format!("[slow_lane]\n{bad}\n"));
+            assert_eq!(
+                slow_lane_repos(&home).unwrap_err().to_string(),
+                "slow_lane.repos must be a list of paths"
+            );
+        }
     }
 
     fn home_with_config(text: &str) -> (tempfile::TempDir, Home) {

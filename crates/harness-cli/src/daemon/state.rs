@@ -14,12 +14,17 @@ pub fn is_paused(home: &Home) -> bool {
 
 /// Holds the daemon lock until dropped. None means another daemon has it.
 pub fn lock(home: &Home) -> std::io::Result<Option<File>> {
+    lock_named(home, "daemon.lock")
+}
+
+/// Holds `~/.harness/state/<name>` until dropped. None means another process has it.
+pub fn lock_named(home: &Home, name: &str) -> std::io::Result<Option<File>> {
     std::fs::create_dir_all(home.state_dir())?;
     let file = File::options()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(home.state_dir().join("daemon.lock"))?;
+        .open(home.state_dir().join(name))?;
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),
         Err(TryLockError::WouldBlock) => Ok(None),

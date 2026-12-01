@@ -1,0 +1,407 @@
+//! The only module that runs `gh` (rule 11). GitHub is reached under the teammate's own login.
+
+use crate::process::Runner;
+use anyhow::Context;
+use chrono::{DateTime, Utc};
+use harness_core::change::{self, ChangeKind, PastPr, PrState};
+use serde::Deserialize;
+use std::path::Path;
+
+pub const LABEL: &str = "harness";
+const LIST_FIELDS: &str =
+    "number,title,state,headRefName,mergedAt,closedAt,mergeCommit,labels,body,comments,url";
+const TITLE_CHARS: usize = 200;
+const COMMENT_CHARS: usize = 500;
+
+fn gh(run: &mut Runner, args: &[&str]) -> anyhow::Result<String> {
+    run(
+        "gh",
+        &args.iter().map(|a| a.to_string()).collect::<Vec<_>>(),
+    )
+}
+
+pub fn auth_status(run: &mut Runner) -> anyhow::Result<()> {
+    gh(run, &["auth", "status"])
+        .map(drop)
+        .context("gh is not logged in: run `gh auth login`")
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListedPr {
+    number: u64,
+    title: String,
+    state: PrState,
+    head_ref_name: String,
+    merged_at: Option<DateTime<Utc>>,
+    merge_commit: Option<Oid>,
+    labels: Vec<Named>,
+    body: String,
+    comments: Vec<Comment>,
+}
+
+#[derive(Deserialize)]
+struct Oid {
+    oid: String,
+}
+
+#[derive(Deserialize)]
+struct Named {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct Comment {
+    body: String,
+}
+
+fn cut(text: &str, chars: usize) -> String {
+    text.chars().take(chars).collect()
+}
+
+/// The repo's last 100 `harness` pull requests in any state. Titles and comments are text anyone
+/// who can comment wrote: they are cut short here and only ever handed to the engine as data.
+pub fn list_prs(run: &mut Runner, repo: &str) -> anyhow::Result<Vec<PastPr>> {
+    let out = gh(
+        run,
+        &[
+            "pr",
+            "list",
+            "--repo",
+            repo,
+            "--label",
+            LABEL,
+            "--state",
+            "all",
+            "--limit",
+            "100",
+            "--json",
+            LIST_FIELDS,
+        ],
+    )?;
+    let listed: Vec<ListedPr> =
+        serde_json::from_str(&out).context("gh pr list printed JSON in an unexpected shape")?;
+    Ok(listed
+        .into_iter()
+        .map(|pr| PastPr {
+            number: pr.number,
+            state: pr.state,
+            title: cut(&pr.title, TITLE_CHARS),
+            head: pr.head_ref_name,
+            last_comment: pr
+                .comments
+                .last()
+                .map(|c| cut(&c.body, COMMENT_CHARS))
+                .unwrap_or_default(),
+            merged_at: pr.merged_at,
+            merge_commit: pr.merge_commit.map(|c| c.oid),
+            labels: pr.labels.into_iter().map(|l| l.name).collect(),
+            trailer: change::parse_trailer(&pr.body),
+        })
+        .collect())
+}
+
+pub fn kind_label(kind: ChangeKind) -> String {
+    format!("{LABEL}:{}", kind.as_str())
+}
+
+/// Creates each label, or leaves it as it is: `--force` makes an existing label a success.
+pub fn ensure_labels(run: &mut Runner, repo: &str, labels: &[&str]) -> anyhow::Result<()> {
+    for label in labels {
+        gh(
+            run,
+            &[
+                "label",
+                "create",
+                label,
+                "--repo",
+                repo,
+                "--force",
+                "--color",
+                "5319e7",
+                "--description",
+                "Opened by harness from coding-session evidence",
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+pub struct NewPr<'a> {
+    pub base: &'a str,
+    pub head: &'a str,
+    pub title: &'a str,
+    /// The body is passed as a file, so nothing in it is ever an argument.
+    pub body_file: &'a Path,
+    pub kind: ChangeKind,
+}
+
+/// Opens the pull request and returns its URL.
+pub fn create_pr(run: &mut Runner, repo: &str, pr: &NewPr) -> anyhow::Result<String> {
+    let out = gh(
+        run,
+        &[
+            "pr",
+            "create",
+            "--repo",
+            repo,
+            "--base",
+            pr.base,
+            "--head",
+            pr.head,
+            "--title",
+            pr.title,
+            "--body-file",
+            &pr.body_file.to_string_lossy(),
+            "--label",
+            LABEL,
+            "--label",
+            &kind_label(pr.kind),
+        ],
+    )?;
+    out.lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| line.starts_with("https://"))
+        .map(String::from)
+        .context("gh pr create printed no URL")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use harness_core::change::Trailer;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A `gh` first on a PATH of its own: records its arguments, prints `stdout`, exits `exit`.
+    fn fake_gh(
+        dir: &Path,
+        stdout: &str,
+        exit: i32,
+    ) -> impl FnMut(&str, &[String]) -> anyhow::Result<String> {
+        std::fs::write(dir.join("canned"), stdout).unwrap();
+        let d = dir.display();
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{d}/args'\necho ---- >> '{d}/args'\ncat '{d}/canned'\necho 'gh: boom' >&2\nexit {exit}\n"
+        );
+        std::fs::write(dir.join("gh"), script).unwrap();
+        std::fs::set_permissions(dir.join("gh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("{d}:/usr/bin:/bin");
+        move |cmd: &str, args: &[String]| {
+            let out = std::process::Command::new("/usr/bin/env")
+                .arg(format!("PATH={path}"))
+                .arg(cmd)
+                .args(args)
+                .output()?;
+            if !out.status.success() {
+                anyhow::bail!(
+                    "{cmd} failed: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
+            }
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        }
+    }
+
+    fn calls(dir: &Path) -> Vec<Vec<String>> {
+        std::fs::read_to_string(dir.join("args"))
+            .unwrap()
+            .split("----\n")
+            .filter(|call| !call.is_empty())
+            .map(|call| call.lines().map(String::from).collect())
+            .collect()
+    }
+
+    const LISTED: &str = r###"[
+      {"number": 14, "title": "Add the db feature rule", "state": "OPEN", "headRefName": "harness/22c7e144",
+       "mergedAt": null, "closedAt": null, "mergeCommit": null,
+       "labels": [{"id": "L1", "name": "harness", "color": "5319e7"}, {"id": "L2", "name": "harness:agents-rule-add"}],
+       "body": "## Why (evidence)\n\n<!-- harness {\"v\":1,\"kind\":\"agents-rule-add\",\"fingerprints\":[\"bash:cargo test:x\"],\"sessions\":[\"3f9a1c2e\",\"b71d0a44\"]} -->\n",
+       "comments": [], "url": "https://github.com/acme/shop/pull/14"},
+      {"number": 12, "title": "Add a seeding skill", "state": "CLOSED", "headRefName": "harness/0a1b2c3d",
+       "mergedAt": null, "closedAt": "2026-11-20T09:00:00Z", "mergeCommit": null,
+       "labels": [{"name": "harness"}],
+       "body": "I rewrote this description by hand.",
+       "comments": [{"author": {"login": "dana"}, "body": "first"}, {"author": {"login": "sam"}, "body": "We seed with `just seed`; a skill is too much for this."}],
+       "url": "https://github.com/acme/shop/pull/12"},
+      {"number": 9, "title": "Remove a stale rule", "state": "MERGED", "headRefName": "harness/99887766",
+       "mergedAt": "2026-11-10T08:30:00Z", "closedAt": "2026-11-10T08:30:00Z", "mergeCommit": {"oid": "4c1d9e0f"},
+       "labels": [{"name": "harness"}, {"name": "harness:stale-removal"}, {"name": "harness:auto-merged"}],
+       "body": "<!-- harness {\"v\":1,\"kind\":\"stale-removal\",\"fingerprints\":[\"stale:AGENTS.md:scripts/seed.sh\"],\"sessions\":[]} -->",
+       "comments": [], "url": "https://github.com/acme/shop/pull/9"}
+    ]"###;
+
+    #[test]
+    fn list_prs_parses_gh_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut run = fake_gh(dir.path(), LISTED, 0);
+        let prs = list_prs(&mut run, "acme/shop").unwrap();
+        let trailer = |kind: &str, fingerprint: &str, sessions: &[&str]| Trailer {
+            v: 1,
+            kind: kind.into(),
+            fingerprints: vec![fingerprint.into()],
+            sessions: sessions.iter().map(|s| s.to_string()).collect(),
+            reverts: None,
+        };
+        assert_eq!(
+            prs,
+            [
+                PastPr {
+                    number: 14,
+                    state: PrState::Open,
+                    title: "Add the db feature rule".into(),
+                    head: "harness/22c7e144".into(),
+                    last_comment: String::new(),
+                    merged_at: None,
+                    merge_commit: None,
+                    labels: vec!["harness".into(), "harness:agents-rule-add".into()],
+                    trailer: Some(trailer(
+                        "agents-rule-add",
+                        "bash:cargo test:x",
+                        &["3f9a1c2e", "b71d0a44"]
+                    )),
+                },
+                PastPr {
+                    number: 12,
+                    state: PrState::Closed,
+                    title: "Add a seeding skill".into(),
+                    head: "harness/0a1b2c3d".into(),
+                    last_comment: "We seed with `just seed`; a skill is too much for this.".into(),
+                    merged_at: None,
+                    merge_commit: None,
+                    labels: vec!["harness".into()],
+                    trailer: None,
+                },
+                PastPr {
+                    number: 9,
+                    state: PrState::Merged,
+                    title: "Remove a stale rule".into(),
+                    head: "harness/99887766".into(),
+                    last_comment: String::new(),
+                    merged_at: Some("2026-11-10T08:30:00Z".parse().unwrap()),
+                    merge_commit: Some("4c1d9e0f".into()),
+                    labels: vec![
+                        "harness".into(),
+                        "harness:stale-removal".into(),
+                        "harness:auto-merged".into()
+                    ],
+                    trailer: Some(trailer(
+                        "stale-removal",
+                        "stale:AGENTS.md:scripts/seed.sh",
+                        &[]
+                    )),
+                },
+            ]
+        );
+        assert_eq!(
+            calls(dir.path()),
+            [[
+                "pr",
+                "list",
+                "--repo",
+                "acme/shop",
+                "--label",
+                "harness",
+                "--state",
+                "all",
+                "--limit",
+                "100",
+                "--json",
+                "number,title,state,headRefName,mergedAt,closedAt,mergeCommit,labels,body,comments,url"
+            ]]
+        );
+    }
+
+    #[test]
+    fn a_long_comment_or_title_is_cut_before_it_reaches_the_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let listed = serde_json::json!([{"number": 1, "title": "t".repeat(900), "state": "CLOSED",
+            "headRefName": "harness/x", "mergedAt": null, "mergeCommit": null, "labels": [], "body": "",
+            "comments": [{"body": "c".repeat(9000)}]}]);
+        let listed = listed.to_string();
+        let mut run = fake_gh(dir.path(), &listed, 0);
+        let prs = list_prs(&mut run, "acme/shop").unwrap();
+        assert_eq!((prs[0].title.len(), prs[0].last_comment.len()), (200, 500));
+    }
+
+    #[test]
+    fn gh_failing_or_printing_something_else_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = list_prs(&mut fake_gh(dir.path(), "", 1), "acme/shop").unwrap_err();
+        assert_eq!(err.to_string(), "gh failed: gh: boom");
+        let err = list_prs(&mut fake_gh(dir.path(), "{}", 0), "acme/shop").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "gh pr list printed JSON in an unexpected shape"
+        );
+        let err = auth_status(&mut fake_gh(dir.path(), "", 1)).unwrap_err();
+        assert_eq!(err.to_string(), "gh is not logged in: run `gh auth login`");
+    }
+
+    #[test]
+    fn create_pr_passes_exactly_these_arguments() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut run = fake_gh(
+            dir.path(),
+            "Creating pull request for harness/22c7e144 into main in acme/shop\n\nhttps://github.com/acme/shop/pull/15\n",
+            0,
+        );
+        ensure_labels(&mut run, "acme/shop", &["harness", "harness:skill-add"]).unwrap();
+        let url = create_pr(
+            &mut run,
+            "acme/shop",
+            &NewPr {
+                base: "main",
+                head: "harness/22c7e144",
+                title: "Add a seeding skill; echo $(id) `id`",
+                body_file: Path::new("/work/pr-body.md"),
+                kind: ChangeKind::SkillAdd,
+            },
+        )
+        .unwrap();
+        assert_eq!(url, "https://github.com/acme/shop/pull/15");
+        let label = |name: &str| {
+            [
+                "label",
+                "create",
+                name,
+                "--repo",
+                "acme/shop",
+                "--force",
+                "--color",
+                "5319e7",
+                "--description",
+                "Opened by harness from coding-session evidence",
+            ]
+            .map(String::from)
+            .to_vec()
+        };
+        assert_eq!(
+            calls(dir.path()),
+            [
+                label("harness"),
+                label("harness:skill-add"),
+                [
+                    "pr",
+                    "create",
+                    "--repo",
+                    "acme/shop",
+                    "--base",
+                    "main",
+                    "--head",
+                    "harness/22c7e144",
+                    "--title",
+                    "Add a seeding skill; echo $(id) `id`",
+                    "--body-file",
+                    "/work/pr-body.md",
+                    "--label",
+                    "harness",
+                    "--label",
+                    "harness:skill-add",
+                ]
+                .map(String::from)
+                .to_vec(),
+            ]
+        );
+    }
+}

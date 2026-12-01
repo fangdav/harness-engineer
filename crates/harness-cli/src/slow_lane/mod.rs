@@ -1,4 +1,6 @@
-//! The slow lane: one skill run on a fresh clone (03 spec §6, §7).
+//! The slow lane: one skill run on a fresh clone (03 spec §6, §7), and the nightly run around it.
+
+pub mod nightly;
 
 use crate::adapters::engine::{self, EngineResult, SkillRun};
 use harness_core::change::ChangeKind;
@@ -129,6 +131,35 @@ pub fn eligible(kind: ChangeKind) -> bool {
     )
 }
 
+/// `harness/` + the first 8 hex characters of SHA-256 of the fingerprint, so every laptop gives
+/// the same friction the same branch.
+pub fn branch_name(fingerprint: &str) -> String {
+    format!("harness/{}", &sha256_hex(fingerprint)[..8])
+}
+
+/// `owner/name` of a GitHub remote, in any of the forms `git remote get-url` prints.
+pub fn repo_slug(remote_url: &str) -> Option<String> {
+    let path = [
+        "git@github.com:",
+        "https://github.com/",
+        "ssh://git@github.com/",
+    ]
+    .iter()
+    .find_map(|prefix| remote_url.trim().strip_prefix(prefix))?;
+    let path = path.trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let named = |part: &str| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    };
+    match path.split('/').collect::<Vec<_>>()[..] {
+        [owner, name] if named(owner) && named(name) => Some(format!("{owner}/{name}")),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,6 +280,39 @@ mod tests {
         assert!(serde_json::from_str::<Passed>(PASSED).is_ok());
         for kind in ChangeKind::ALL {
             assert!(!eligible_with(PASSED, "p", "f", "[]", kind));
+        }
+    }
+
+    #[test]
+    fn a_branch_is_named_after_the_fingerprints_hash() {
+        // printf '%s' 'bash:check.sh:error: unknown profile' | shasum -a 256
+        assert_eq!(
+            branch_name("bash:check.sh:error: unknown profile"),
+            "harness/22c7e144"
+        );
+    }
+
+    #[test]
+    fn repo_slug_reads_github_remotes_and_nothing_else() {
+        for url in [
+            "git@github.com:acme/shop.git",
+            "https://github.com/acme/shop.git",
+            "https://github.com/acme/shop",
+            "https://github.com/acme/shop/\n",
+            "ssh://git@github.com/acme/shop.git",
+        ] {
+            assert_eq!(repo_slug(url).as_deref(), Some("acme/shop"), "{url}");
+        }
+        for url in [
+            "git@gitlab.com:acme/shop.git",
+            "https://github.com.evil.example/acme/shop",
+            "https://github.com/acme",
+            "https://github.com/acme/shop/extra",
+            "https://github.com/acme/--repo=x y",
+            "/srv/git/shop.git",
+            "",
+        ] {
+            assert_eq!(repo_slug(url), None, "{url}");
         }
     }
 

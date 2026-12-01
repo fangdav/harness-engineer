@@ -1162,6 +1162,8 @@ Tests use a temp home, a local bare origin, a closure for `gh`, and a fake engin
 
 `harness nightly` takes `~/.harness/state/nightly.lock`, does nothing when paused, loads repos from `[slow_lane] repos` or `--repo`, runs `gh auth status` once, calls `run_repo` per repo, appends each `Action` to `nightly.jsonl` and prints it. `load_slow_lane` follows `load_fast_lane` (`settings.rs:127`): a missing table means `repos = []` and `hour = 2`.
 
+*As built (2026-12-02):* the loader is `settings::slow_lane_repos` and reads only `repos`; `hour` arrives with Task 9, which is the first code to read it (rule 13). The command also takes `--allow-unpassed` (03 spec §14, decision 20), and `PastPr` carries the branch name so an open PR whose body was rewritten by hand is never replaced.
+
 - [ ] **Step 6: The scratch repo**
 
 Create a private repo named `harness-scratch` under the `gh` login (the lead may name another):

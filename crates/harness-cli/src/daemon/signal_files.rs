@@ -17,6 +17,20 @@ pub fn write(dir: &Path, record: &SessionSignals) -> std::io::Result<()> {
     std::fs::rename(&tmp, dir.join(name))
 }
 
+/// Every readable record in `dir`. A missing folder is no records; a file that does not parse
+/// is skipped, because one bad record must not stop the nightly run.
+pub fn read_all(dir: &Path) -> Vec<SessionSignals> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut records: Vec<SessionSignals> = entries
+        .filter_map(|entry| std::fs::read_to_string(entry.ok()?.path()).ok())
+        .filter_map(|text| serde_json::from_str(&text).ok())
+        .collect();
+    records.sort_by(|a, b| (&a.session_id, a.from_offset).cmp(&(&b.session_id, b.from_offset)));
+    records
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -56,5 +70,22 @@ mod tests {
         );
         let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
+
+        assert_eq!(read_all(&signals), [record.clone()]);
+        std::fs::write(signals.join("broken.json"), "{").unwrap();
+        record.session_id = "0a000000-0000-4000-8000-000000000002".into();
+        write(&signals, &record).unwrap();
+        let ids: Vec<String> = read_all(&signals)
+            .into_iter()
+            .map(|r| r.session_id)
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "0a000000-0000-4000-8000-000000000002",
+                "3f9a1c2e-0000-4000-8000-000000000001"
+            ]
+        );
+        assert_eq!(read_all(&dir.path().join("missing")), []);
     }
 }

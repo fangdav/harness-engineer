@@ -3,12 +3,15 @@
 use crate::{
     adapters::{
         engine::{self, EngineResult},
-        git,
+        git, github,
     },
     daemon::state,
     process::Runner,
     settings::{self, Home},
-    slow_lane::{self, Engine, Skill},
+    slow_lane::{
+        self, Engine, Skill,
+        nightly::{self, Action, NightlyInput},
+    },
 };
 use anyhow::Context;
 use chrono::{DateTime, Utc};
@@ -21,6 +24,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
+    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -117,6 +121,65 @@ pub fn slow_run(
         stderr: &state::log_file(home, slow_lane::LOG)?,
     };
     slow_lane::run_skill(&engine, skill, work)
+}
+
+pub struct NightlyOpts {
+    /// One checkout to run on, in place of the `[slow_lane] repos` list.
+    pub repo: Option<PathBuf>,
+    pub dry_run: bool,
+    pub allow_unpassed: bool,
+}
+
+const NIGHTLY_LOG: &str = "nightly.jsonl";
+
+/// What `harness nightly` does: proposals for each listed repo, one at a time, each action
+/// appended to ~/.harness/logs/nightly.jsonl. None means harness is paused. An empty repo list
+/// does nothing and asks GitHub nothing.
+pub fn nightly(
+    home: &Home,
+    opts: &NightlyOpts,
+    now: DateTime<Utc>,
+    run: &mut Runner,
+) -> anyhow::Result<Option<Vec<Action>>> {
+    let Some(_lock) = state::lock_named(home, "nightly.lock")? else {
+        anyhow::bail!("another nightly run is going");
+    };
+    if state::is_paused(home) {
+        return Ok(None);
+    }
+    let repos = match &opts.repo {
+        Some(repo) => vec![repo.clone()],
+        None => settings::slow_lane_repos(home)?,
+    };
+    if repos.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    github::auth_status(run)?;
+    let lane = settings::load_fast_lane(home)?;
+    let engine = Engine {
+        claude_path: &lane.claude_path,
+        proxy: lane.proxy.as_deref(),
+        model: None,
+        stderr: &state::log_file(home, slow_lane::LOG)?,
+    };
+    let mut run_skill = |skill: Skill, work: &Path| slow_lane::run_skill(&engine, skill, work);
+    let mut log = state::log_file(home, NIGHTLY_LOG)?;
+    let mut all = Vec::new();
+    for repo in &repos {
+        let input = NightlyInput {
+            home,
+            repo_path: repo,
+            now,
+            dry_run: opts.dry_run,
+            allow_unpassed: opts.allow_unpassed,
+            eligible: &slow_lane::eligible,
+        };
+        for action in nightly::run_repo(&input, run, &mut run_skill) {
+            writeln!(log, "{}", serde_json::to_string(&action)?)?;
+            all.push(action);
+        }
+    }
+    Ok(Some(all))
 }
 
 /// What `harness slow-skills` prints: the exact text an eval pass is tied to (03 spec §6).
@@ -219,6 +282,62 @@ echo '{"type":"result","subtype":"success","is_error":false,"num_turns":2,"resul
             std::fs::read_to_string(home.logs_dir().join("slow-lane.log")).unwrap(),
             "oops\n"
         );
+    }
+
+    fn night(home: &Home, repo: Option<&Path>) -> anyhow::Result<Option<Vec<Action>>> {
+        let opts = NightlyOpts {
+            repo: repo.map(Path::to_path_buf),
+            dry_run: false,
+            allow_unpassed: false,
+        };
+        let mut gh_only = |cmd: &str, args: &[String]| match (cmd, args) {
+            ("gh", [auth, status]) if auth == "auth" && status == "status" => Ok(String::new()),
+            ("git", _) => run(cmd, args),
+            _ => panic!("unexpected {cmd} {args:?}"),
+        };
+        nightly(
+            home,
+            &opts,
+            "2026-12-02T03:00:00Z".parse().unwrap(),
+            &mut gh_only,
+        )
+    }
+
+    #[test]
+    fn nightly_logs_each_action_and_does_nothing_when_paused_or_no_repo_is_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home {
+            root: dir.path().join("home"),
+        };
+        let log = home.logs_dir().join("nightly.jsonl");
+        assert_eq!(
+            night(&home, None).unwrap(),
+            Some(vec![]),
+            "no_repos_means_no_run"
+        );
+        assert!(!log.exists());
+
+        let repo = dir.path().join("not-a-project");
+        std::fs::create_dir_all(&repo).unwrap();
+        let actions = night(&home, Some(&repo)).unwrap().unwrap();
+        assert_eq!(actions.len(), 1);
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            format!(
+                "{{\"at\":\"2026-12-02T03:00:00Z\",\"project\":\"{}\",\"what\":\"skipped\",\"fingerprint\":\"\",\"detail\":\"no .harness/config.toml\"}}\n",
+                repo.display()
+            )
+        );
+
+        let held = state::lock_named(&home, "nightly.lock").unwrap();
+        assert_eq!(
+            night(&home, Some(&repo)).unwrap_err().to_string(),
+            "another nightly run is going"
+        );
+        drop(held);
+        crate::commands::status::pause(&home).unwrap();
+        assert_eq!(night(&home, Some(&repo)).unwrap(), None);
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
     }
 
     const SMOKE: &str = concat!(

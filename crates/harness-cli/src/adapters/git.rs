@@ -5,14 +5,66 @@ use anyhow::{Context, bail};
 use harness_core::change::FileChange;
 use std::path::Path;
 
+fn git(run: &mut Runner, repo: &Path, args: &[&str]) -> anyhow::Result<String> {
+    let mut all = vec!["-C".to_string(), repo.to_string_lossy().into_owned()];
+    all.extend(args.iter().map(|a| a.to_string()));
+    run("git", &all)
+}
+
+/// The `origin` URL of the user's checkout. With `find_project`, the only things read from it.
+pub fn origin_url(run: &mut Runner, checkout: &Path) -> anyhow::Result<String> {
+    Ok(git(run, checkout, &["remote", "get-url", "origin"])?
+        .trim()
+        .to_string())
+}
+
+/// A fresh clone of the remote's default branch. It has its own `.git`, so nothing done in it
+/// can touch the user's branches, stash, index or hooks.
+pub fn clone(run: &mut Runner, url: &str, dest: &Path) -> anyhow::Result<()> {
+    let args = [
+        "clone",
+        "--quiet",
+        "--filter=blob:none",
+        "--single-branch",
+        "--",
+        url,
+        &dest.to_string_lossy(),
+    ];
+    run("git", &args.map(String::from))?;
+    Ok(())
+}
+
+/// The branch a fresh clone is on: the remote's default branch.
+pub fn default_branch(run: &mut Runner, repo: &Path) -> anyhow::Result<String> {
+    Ok(git(run, repo, &["rev-parse", "--abbrev-ref", "HEAD"])?
+        .trim()
+        .to_string())
+}
+
+/// Commits everything changed in the clone to a new `branch` and pushes it. A branch of that
+/// name left on the remote by a run that died before opening its PR is deleted first; the caller
+/// has checked that no open PR is on it. Never a force-push.
+pub fn commit_and_push(
+    run: &mut Runner,
+    repo: &Path,
+    branch: &str,
+    message: &str,
+) -> anyhow::Result<()> {
+    git(run, repo, &["checkout", "--quiet", "-b", branch])?;
+    git(run, repo, &["add", "-A"])?;
+    git(run, repo, &["commit", "--quiet", "-m", message])?;
+    let head = format!("refs/heads/{branch}");
+    if !git(run, repo, &["ls-remote", "origin", &head])?.is_empty() {
+        git(run, repo, &["push", "--quiet", "origin", "--delete", &head])?;
+    }
+    git(run, repo, &["push", "--quiet", "origin", &head])?;
+    Ok(())
+}
+
 /// Stages everything in `repo` and returns each path that differs from `HEAD`, with its text
 /// before and after. Staging first is what makes new files show up.
 pub fn changed_files(run: &mut Runner, repo: &Path) -> anyhow::Result<Vec<FileChange>> {
-    let mut git = |args: &[&str]| {
-        let mut all = vec!["-C".to_string(), repo.to_string_lossy().into_owned()];
-        all.extend(args.iter().map(|a| a.to_string()));
-        run("git", &all)
-    };
+    let mut git = |args: &[&str]| git(run, repo, args);
     git(&["add", "-A"])?;
     // Without --no-renames a moved file shows only its new path, hiding the path it left.
     let names = git(&["diff", "--cached", "--name-only", "--no-renames", "-z"])?;
@@ -44,7 +96,10 @@ pub fn changed_files(run: &mut Runner, repo: &Path) -> anyhow::Result<Vec<FileCh
 
 #[cfg(test)]
 pub mod testing {
-    use std::{path::Path, process::Command};
+    use std::{
+        path::{Path, PathBuf},
+        process::Command,
+    };
 
     /// Runs the real `git`, reading no config from the home folder or the machine.
     pub fn run(cmd: &str, args: &[String]) -> anyhow::Result<String> {
@@ -52,6 +107,10 @@ pub mod testing {
             .args(args)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "Dana")
+            .env("GIT_AUTHOR_EMAIL", "dana@acme-shop.example")
+            .env("GIT_COMMITTER_NAME", "Dana")
+            .env("GIT_COMMITTER_EMAIL", "dana@acme-shop.example")
             .output()?;
         if !out.status.success() {
             anyhow::bail!(
@@ -78,25 +137,43 @@ pub mod testing {
             std::fs::write(file, text).unwrap();
         }
         git(dir, &["add", "-A"]);
+        git(dir, &["commit", "-q", "-m", "start"]);
+    }
+
+    /// What `git -C repo <args>` prints, trimmed.
+    pub fn git_out(repo: &Path, args: &[&str]) -> String {
+        let mut all = vec!["-C".to_string(), repo.to_string_lossy().into_owned()];
+        all.extend(args.iter().map(|a| a.to_string()));
+        run("git", &all).unwrap().trim().to_string()
+    }
+
+    /// A checkout holding `files` and the bare repo that is its `origin`, both under `dir`.
+    /// Clone, commit and push against it are real, and nothing leaves the machine.
+    pub fn checkout_with_origin(dir: &Path, files: &[(&str, &str)]) -> (PathBuf, PathBuf) {
+        let (checkout, origin) = (dir.join("checkout"), dir.join("origin.git"));
+        std::fs::create_dir_all(&checkout).unwrap();
+        repo_with(&checkout, files);
+        let bare = ["init", "-q", "--bare", "-b", "main"].map(String::from);
+        run(
+            "git",
+            &[&bare[..], &[origin.to_string_lossy().into_owned()]].concat(),
+        )
+        .unwrap();
         git(
-            dir,
-            &[
-                "-c",
-                "user.name=Dana",
-                "-c",
-                "user.email=dana@acme-shop.example",
-                "commit",
-                "-q",
-                "-m",
-                "start",
-            ],
+            &checkout,
+            &["remote", "add", "origin", &origin.to_string_lossy()],
         );
+        git(&checkout, &["push", "-q", "origin", "main"]);
+        (checkout, origin)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{testing::*, *};
+    use super::{
+        testing::{git, *},
+        *,
+    };
 
     fn change(path: &str, before: Option<&str>, after: Option<&str>) -> FileChange {
         FileChange {
@@ -141,6 +218,84 @@ mod tests {
                 change("src/moved.rs", Some("fn main() {}\n"), None),
             ]
         );
+    }
+
+    const RULES: &str = "1. Run the gate.\n";
+
+    #[test]
+    fn clone_then_commit_and_push_puts_the_branch_on_origin() {
+        let dir = tempfile::tempdir().unwrap();
+        let (checkout, origin) = checkout_with_origin(dir.path(), &[("AGENTS.md", RULES)]);
+        let url = origin_url(&mut run, &checkout).unwrap();
+        assert_eq!(url, origin.to_string_lossy());
+        let repo = dir.path().join("work/repo");
+        clone(&mut run, &url, &repo).unwrap();
+        assert_eq!(default_branch(&mut run, &repo).unwrap(), "main");
+
+        std::fs::write(repo.join("AGENTS.md"), format!("{RULES}2. Seed first.\n")).unwrap();
+        commit_and_push(&mut run, &repo, "harness/abcd1234", "Add the seed rule").unwrap();
+        assert_eq!(
+            git_out(&origin, &["log", "--format=%s", "harness/abcd1234"]),
+            "Add the seed rule\nstart"
+        );
+        assert_eq!(
+            git_out(&origin, &["diff", "--numstat", "main", "harness/abcd1234"]),
+            "1\t0\tAGENTS.md"
+        );
+        assert_eq!(git_out(&origin, &["log", "--format=%s", "main"]), "start");
+    }
+
+    #[test]
+    fn a_leftover_branch_with_no_pr_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let (checkout, origin) = checkout_with_origin(dir.path(), &[("AGENTS.md", RULES)]);
+        git(&checkout, &["checkout", "-q", "-b", "harness/abcd1234"]);
+        std::fs::write(
+            checkout.join("AGENTS.md"),
+            format!("{RULES}2. Left behind.\n"),
+        )
+        .unwrap();
+        git(&checkout, &["commit", "-q", "-am", "left behind"]);
+        git(&checkout, &["push", "-q", "origin", "harness/abcd1234"]);
+        git(&checkout, &["checkout", "-q", "main"]);
+
+        let repo = dir.path().join("work/repo");
+        clone(&mut run, &origin.to_string_lossy(), &repo).unwrap();
+        std::fs::write(repo.join("AGENTS.md"), format!("{RULES}2. Seed first.\n")).unwrap();
+        commit_and_push(&mut run, &repo, "harness/abcd1234", "Add the seed rule").unwrap();
+        assert_eq!(
+            git_out(&origin, &["log", "--format=%s", "harness/abcd1234"]),
+            "Add the seed rule\nstart"
+        );
+    }
+
+    #[test]
+    fn the_users_checkout_is_never_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let (checkout, _origin) = checkout_with_origin(dir.path(), &[("AGENTS.md", RULES)]);
+        std::fs::write(checkout.join("notes.md"), "work in progress\n").unwrap();
+        std::fs::write(
+            checkout.join("AGENTS.md"),
+            format!("{RULES}edited by hand\n"),
+        )
+        .unwrap();
+        let seen = || {
+            [
+                git_out(&checkout, &["status", "--porcelain"]),
+                git_out(&checkout, &["stash", "list"]),
+                git_out(&checkout, &["branch", "--list"]),
+                git_out(&checkout, &["rev-parse", "HEAD"]),
+            ]
+        };
+        let before = seen();
+        assert_eq!(before[0], "M AGENTS.md\n?? notes.md");
+
+        let url = origin_url(&mut run, &checkout).unwrap();
+        let repo = dir.path().join("work/repo");
+        clone(&mut run, &url, &repo).unwrap();
+        std::fs::write(repo.join("AGENTS.md"), format!("{RULES}2. Seed first.\n")).unwrap();
+        commit_and_push(&mut run, &repo, "harness/abcd1234", "Add the seed rule").unwrap();
+        assert_eq!(seen(), before);
     }
 
     #[test]

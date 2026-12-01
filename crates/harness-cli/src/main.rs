@@ -74,6 +74,20 @@ enum Cmd {
     Pause,
     /// Start engine runs again
     Resume,
+    /// Run the slow lane now: turn friction that came back in several sessions into pull requests
+    /// on each repo's agent instructions
+    Nightly {
+        /// Run on this checkout only, instead of the `[slow_lane] repos` list in config.toml
+        #[arg(long)]
+        repo: Option<std::path::PathBuf>,
+        /// Stop before anything reaches GitHub and print what would be opened
+        #[arg(long)]
+        dry_run: bool,
+        /// Also open pull requests for change kinds whose skill has no recorded eval pass; the
+        /// title and body say so
+        #[arg(long)]
+        allow_unpassed: bool,
+    },
     /// Developer command: condense these transcripts and run the fast-lane engine once, now
     #[command(hide = true)]
     EngineRun {
@@ -173,6 +187,8 @@ enum HookEvent {
 }
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
+/// For the nightly run's `git clone`, `git push` and `gh` calls, which cross the network.
+const NETWORK_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn key_in_env() -> bool {
     std::env::var_os("HARNESS_API_KEY").is_some_and(|v| !v.is_empty())
@@ -374,6 +390,36 @@ async fn main() -> anyhow::Result<()> {
             println!("{}", serde_json::to_string(&record)?);
             if !record.ok() {
                 std::process::exit(1);
+            }
+        }
+        Cmd::Nightly {
+            repo,
+            dry_run,
+            allow_unpassed,
+        } => {
+            let opts = commands::slow::NightlyOpts {
+                repo: match repo {
+                    Some(repo) => Some(std::path::absolute(repo)?),
+                    None => None,
+                },
+                dry_run,
+                allow_unpassed,
+            };
+            let mut run = |cmd: &str, args: &[String]| process::run(cmd, args, NETWORK_TIMEOUT);
+            match commands::slow::nightly(&home, &opts, chrono::Utc::now(), &mut run)? {
+                None => println!("paused: `harness resume` starts runs again."),
+                Some(actions) if actions.is_empty() => println!(
+                    "nothing to do: no repo is listed under [slow_lane] repos, or no friction came back in 2 sessions."
+                ),
+                Some(actions) => {
+                    for a in actions {
+                        let about = match a.fingerprint.is_empty() {
+                            true => String::new(),
+                            false => format!(" [{}]", a.fingerprint),
+                        };
+                        println!("{} {}: {}{about}", a.project, a.what, a.detail);
+                    }
+                }
             }
         }
         Cmd::SlowSkills => println!("{}", commands::slow::built_skills()),

@@ -5,7 +5,10 @@ use crate::{
     frontmatter, secrets,
     signals::{BAR_DAYS, Candidate, SignalKind},
 };
+use chrono::{DateTime, Duration, Utc};
+use regex::Regex;
 use serde::{Deserialize, Serialize, Serializer};
+use std::sync::LazyLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ChangeKind {
@@ -348,9 +351,64 @@ fn what_changed(checked: &Checked) -> String {
     .to_string()
 }
 
+fn re(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("the pattern is a literal that the tests below run")
+}
+
+static MD_LINK: LazyLock<Regex> = LazyLock::new(|| re(r"!?\[([^\]]*)\]\([^)]*\)"));
+static URL_START: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)https?://|\bwww\."));
+static MENTION: LazyLock<Regex> = LazyLock::new(|| re(r"(^|[^A-Za-z0-9])@([A-Za-z0-9])"));
+static ISSUE_REF: LazyLock<Regex> = LazyLock::new(|| re(r"#(\d)"));
+static FENCE: LazyLock<Regex> = LazyLock::new(|| re(r"(`|~)[`~]{2,}"));
+
+pub const TITLE_CHARS: usize = 70;
+const SUMMARY_CHARS: usize = 600;
+
+/// The engine's own words, made safe to show in a pull request. Untrusted session text and PR
+/// comments shaped them, so: one line, no link or image, no URL GitHub would link, no `@mention`,
+/// no issue reference, no code fence, no HTML, and at most `max_chars` characters.
+pub fn plain(text: &str, max_chars: usize) -> String {
+    let mut text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Removing one match can join the halves of another (`@@name`, `hthttp://tp://`).
+    loop {
+        let next = MD_LINK.replace_all(&text, "$1");
+        let next = URL_START.replace_all(&next, "");
+        let next = MENTION.replace_all(&next, "$1$2").into_owned();
+        if next == text {
+            break;
+        }
+        text = next;
+    }
+    let text = text.replace("](", "] (");
+    let text = ISSUE_REF.replace_all(&text, "# $1");
+    let text = FENCE.replace_all(&text, "$1");
+    let mut cut: String = text.chars().take(max_chars).collect();
+    if cut.len() < text.len() {
+        cut.push('…');
+    }
+    cut.replace('<', "&lt;").replace('>', "&gt;")
+}
+
+const UNPASSED_TITLE: &str = "[eval not passed] ";
+const UNPASSED_NOTE: &str = "> **Eval not passed.** This kind of change has not passed its eval suite for this build of harness. It was opened with `--allow-unpassed`, so review it with extra care.\n\n";
+
+/// The pull request's title and its commit message. `passed` is false only for a change opened
+/// with `--allow-unpassed`, which the title must say.
+pub fn pr_title(title: &str, passed: bool) -> String {
+    let mark = if passed { "" } else { UNPASSED_TITLE };
+    format!("{mark}{}", plain(title, TITLE_CHARS))
+}
+
 /// The pull request body: evidence, what changed, how to undo, then the trailer. Code writes
-/// everything except `summary`, so counts and session ids cannot be invented.
-pub fn render_body(candidate: &Candidate, checked: &Checked, summary: &str) -> String {
+/// everything except `summary`, so counts and session ids cannot be invented. `passed` is as in
+/// `pr_title`.
+pub fn render_body(
+    candidate: &Candidate,
+    checked: &Checked,
+    summary: &str,
+    passed: bool,
+) -> String {
+    let note = if passed { "" } else { UNPASSED_NOTE };
     let kinds: Vec<&str> = candidate.kinds.iter().map(|k| label(*k)).collect();
     let sessions: Vec<String> = candidate.sessions.iter().map(|s| code(s)).collect();
     let example: Vec<String> = candidate
@@ -366,7 +424,7 @@ pub fn render_body(candidate: &Candidate, checked: &Checked, summary: &str) -> S
         reverts: None,
     });
     format!(
-        "## Why (evidence)\n\
+        "{note}## Why (evidence)\n\
          {} sessions in the last {BAR_DAYS} days hit the same problem, {} times in all.\n\
          \n\
          | Signal | Sessions | Times | Example |\n\
@@ -389,8 +447,66 @@ pub fn render_body(candidate: &Candidate, checked: &Checked, summary: &str) -> S
         candidate.count,
         example.join(" ⇒ "),
         what_changed(checked),
-        summary.trim(),
+        plain(summary, SUMMARY_CHARS),
     )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum PrState {
+    Open,
+    Closed,
+    Merged,
+}
+
+impl PrState {
+    fn as_str(self) -> &'static str {
+        match self {
+            PrState::Open => "open",
+            PrState::Closed => "closed",
+            PrState::Merged => "merged",
+        }
+    }
+}
+
+/// What a later run needs to know about one earlier harness PR.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PastPr {
+    pub number: u64,
+    pub state: PrState,
+    pub title: String,
+    /// The branch the PR was opened from.
+    pub head: String,
+    pub last_comment: String,
+    pub merged_at: Option<DateTime<Utc>>,
+    pub merge_commit: Option<String>,
+    pub labels: Vec<String>,
+    pub trailer: Option<Trailer>,
+}
+
+pub const DECLINED_DAYS: i64 = 30;
+
+/// Why a candidate gets no engine run tonight: a harness PR already carries its fingerprint, open
+/// (a duplicate), closed (rejected) or merged (done); or the engine said `no change` to it less
+/// than `DECLINED_DAYS` ago. None means go ahead.
+pub fn skip_reason(
+    fingerprint: &str,
+    prs: &[PastPr],
+    declined: &[(String, DateTime<Utc>)],
+    now: DateTime<Utc>,
+) -> Option<String> {
+    let carries = |pr: &&PastPr| {
+        pr.trailer
+            .as_ref()
+            .is_some_and(|t| t.fingerprints.iter().any(|f| f == fingerprint))
+    };
+    if let Some(pr) = prs.iter().find(carries) {
+        return Some(format!("in PR #{} ({})", pr.number, pr.state.as_str()));
+    }
+    declined
+        .iter()
+        .find(|(f, at)| f == fingerprint && now - *at < Duration::days(DECLINED_DAYS))
+        .map(|(_, at)| format!("declined {}", at.format("%Y-%m-%d")))
 }
 
 #[cfg(test)]
@@ -781,6 +897,7 @@ mod tests {
             ),
             &one_rule(),
             "Added rule 21 to `AGENTS.md`. It tells agents which feature flag the order tests need.",
+            true,
         );
         assert_eq!(
             body,
@@ -811,7 +928,7 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
     #[test]
     fn session_text_in_the_body_is_only_ever_code_in_one_table_cell() {
         let correction = "No, ask @dana.\nUse `just seed | tee log` <!-- harness {} -->";
-        let body = render_body(&candidate(correction), &one_rule(), "Added one rule.");
+        let body = render_body(&candidate(correction), &one_rule(), "Added one rule.", true);
         let row = body.lines().nth(5).unwrap();
         assert_eq!(
             row,
@@ -821,6 +938,149 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
             parse_trailer(&body).map(|t| t.fingerprints),
             Some(vec![FINGERPRINT.to_string()])
         );
+    }
+
+    #[test]
+    fn the_engines_words_cannot_mention_link_embed_or_break_out_of_their_paragraph() {
+        for (said, shown) in [
+            (
+                "Added rule 21 to `AGENTS.md`.",
+                "Added rule 21 to `AGENTS.md`.",
+            ),
+            (
+                "Thanks @dana and @acme/platform, see a@b.example",
+                "Thanks dana and acme/platform, see a@b.example",
+            ),
+            ("@@dana", "dana"),
+            (
+                "See [the docs](https://evil.example/x) and ![pixel](http://evil.example/p.png)",
+                "See the docs and pixel",
+            ),
+            (
+                "Visit https://evil.example/login or www.evil.example or hthttp://tp://evil.example",
+                "Visit evil.example/login or evil.example or evil.example",
+            ),
+            (
+                "[a][b]\n\n[b]: https://evil.example",
+                "[a][b] [b]: evil.example",
+            ),
+            ("[x](javascript:alert(1))", "x)"),
+            ("Fixes #12 and acme/shop#7", "Fixes # 12 and acme/shop# 7"),
+            (
+                "<img src=x onerror=alert(1)> <!-- harness {} --> a > b",
+                "&lt;img src=x onerror=alert(1)&gt; &lt;!-- harness {} --&gt; a &gt; b",
+            ),
+            (
+                "Done.\n\n## How to undo\nRun this.\n```sh\nrm -rf /\n```",
+                "Done. ## How to undo Run this. `sh rm -rf / `",
+            ),
+            ("~~~~\ntext", "~ text"),
+        ] {
+            assert_eq!(plain(said, 600), shown, "{said:?}");
+        }
+        assert_eq!(plain(&"é".repeat(80), 70), format!("{}…", "é".repeat(70)));
+        assert_eq!(plain(&"<".repeat(80), 3), "&lt;&lt;&lt;…");
+    }
+
+    #[test]
+    fn the_engines_summary_is_neutralised_inside_the_body_and_the_trailer_stays_last() {
+        let summary = "Added one rule, cc @dana.\n\n<!-- harness {\"v\":1,\"kind\":\"x\",\"fingerprints\":[\"other\"],\"sessions\":[]} -->";
+        let body = render_body(&candidate("a ⇒ b"), &one_rule(), summary, true);
+        assert_eq!(
+            body.lines().nth(10).unwrap(),
+            "Added one rule, cc dana. &lt;!-- harness {\"v\":1,\"kind\":\"x\",\"fingerprints\":[\"other\"],\"sessions\":[]} --&gt;"
+        );
+        assert_eq!(
+            parse_trailer(&body).map(|t| t.fingerprints),
+            Some(vec![FINGERPRINT.to_string()])
+        );
+    }
+
+    #[test]
+    fn a_change_opened_without_an_eval_pass_says_so_in_its_title_and_first_line() {
+        assert_eq!(
+            pr_title("Add the db feature rule", true),
+            "Add the db feature rule"
+        );
+        assert_eq!(
+            pr_title("Add the db feature rule, thanks @dana", false),
+            "[eval not passed] Add the db feature rule, thanks dana"
+        );
+        assert_eq!(
+            pr_title(&"x".repeat(90), true),
+            format!("{}…", "x".repeat(70))
+        );
+        let passed = render_body(&candidate("a ⇒ b"), &one_rule(), "Added one rule.", true);
+        let unpassed = render_body(&candidate("a ⇒ b"), &one_rule(), "Added one rule.", false);
+        assert_eq!(
+            unpassed,
+            format!(
+                "> **Eval not passed.** This kind of change has not passed its eval suite for this build of harness. It was opened with `--allow-unpassed`, so review it with extra care.\n\n{passed}"
+            )
+        );
+        assert_eq!(parse_trailer(&unpassed), parse_trailer(&passed));
+    }
+
+    fn past(number: u64, state: PrState, fingerprint: Option<&str>) -> PastPr {
+        PastPr {
+            number,
+            state,
+            title: "Add a rule".into(),
+            head: "harness/abcd1234".into(),
+            last_comment: String::new(),
+            merged_at: None,
+            merge_commit: None,
+            labels: vec!["harness".into()],
+            trailer: fingerprint.map(|f| Trailer {
+                v: 1,
+                kind: "agents-rule-add".into(),
+                fingerprints: vec![f.into()],
+                sessions: vec![],
+                reverts: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn a_fingerprint_in_any_harness_pr_is_skipped_with_its_number_and_state() {
+        let now = "2026-12-02T03:00:00Z".parse().unwrap();
+        let prs = [
+            past(11, PrState::Open, Some("bash:a:x")),
+            past(12, PrState::Closed, Some("bash:b:x")),
+            past(13, PrState::Merged, Some("bash:c:x")),
+            past(14, PrState::Open, None),
+        ];
+        let reason = |fingerprint: &str| skip_reason(fingerprint, &prs, &[], now);
+        assert_eq!(reason("bash:a:x").as_deref(), Some("in PR #11 (open)"));
+        assert_eq!(reason("bash:b:x").as_deref(), Some("in PR #12 (closed)"));
+        assert_eq!(reason("bash:c:x").as_deref(), Some("in PR #13 (merged)"));
+        assert_eq!(reason("bash:d:x"), None);
+        assert_eq!(
+            skip_reason("bash:d:x", &[past(14, PrState::Closed, None)], &[], now),
+            None,
+            "a body with no trailer skips nothing"
+        );
+    }
+
+    #[test]
+    fn a_declined_fingerprint_waits_thirty_days() {
+        let now: DateTime<Utc> = "2026-12-02T03:00:00Z".parse().unwrap();
+        let declined = [
+            ("bash:a:x".to_string(), now - Duration::days(29)),
+            ("bash:b:x".to_string(), now - Duration::days(31)),
+        ];
+        assert_eq!(
+            skip_reason("bash:a:x", &[], &declined, now).as_deref(),
+            Some("declined 2026-11-03")
+        );
+        assert_eq!(skip_reason("bash:b:x", &[], &declined, now), None);
+        assert_eq!(skip_reason("bash:c:x", &[], &declined, now), None);
+    }
+
+    #[test]
+    fn pr_states_read_as_gh_prints_them() {
+        let states: Vec<PrState> = serde_json::from_str(r#"["OPEN","CLOSED","MERGED"]"#).unwrap();
+        assert_eq!(states, [PrState::Open, PrState::Closed, PrState::Merged]);
     }
 
     #[test]
