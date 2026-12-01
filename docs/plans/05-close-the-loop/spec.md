@@ -1,27 +1,135 @@
 # 05 — Close the loop
 
-**Status:** Outline; built in v1 together with 03 (decided 2026-10-21; see `../00-architecture/spec.md` §8). Goals and constraints only, with no design yet. · **Date:** 2026-09-30 · **Depends on:** 03 · **Architecture:** `../00-architecture/spec.md`
+**Status:** Approved 2026-12-02 (owner pre-approved finished specs on 2026-12-01; decisions in §9) · **Date:** 2026-09-30, finished 2026-12-02 · **Depends on:** 03, and built with it in v1 (decided 2026-10-21; `../00-architecture/spec.md` §8) · **Architecture:** `../00-architecture/spec.md` · **Plan:** [`../03-slow-lane-signals/plan.md`](../03-slow-lane-signals/plan.md) (one plan covers 03 and 05)
+
+Claims are marked ✅ (verified in-session, with a `path:line`, a URL or a probe), 📄 (cited by research) or ❓ (unverified, listed in §10), per rule 6. Line numbers are as of commit `8709792`. "03 §n" means [`../03-slow-lane-signals/spec.md`](../03-slow-lane-signals/spec.md).
 
 ## 1. Goal
 
-Find out whether the harness engineer's changes **actually help**, and use that to earn more autonomy safely:
+Find out whether the harness engineer's changes **actually help**, and keep the harness from rotting:
 
-- **Effect of merged changes.** For each merged ladder move, compare the targeted signal's rate (e.g. "`cargo test` without `--features db` failures per session") before and after the merge.
-- **Judgment quality.** The merged-vs-rejected PR rate over time, per kind of change and per rung.
-- **Staleness.** Detect instructions that merged code has made stale, and open deletion PRs. 📄 No surveyed tool does this on merge (research §4, gap 6).
-- **Keeping the right to merge.** In v1 the agent merges opted-in, low-risk change kinds once their skills pass evals (03 §2). This sub-project's checks decide whether a kind keeps that right: a kind whose merged changes don't reduce the targeted signal comes off the list. Before 2026-10-21 this was "earned auto-apply" from a measured record (rule 8).
+- **Staleness.** Find instructions that merged code made stale, and open PRs that delete them. 📄 No surveyed tool does this on merge (research §4, gap 6).
+- **Effect of merged changes.** For each merged change that came from a signal, compare how often that signal shows up before and after the merge.
+- **Keeping the right to merge.** A kind the agent merges keeps that right only while its merges stick.
+- **Judgment quality.** The merged-versus-rejected count, per change kind.
+
+All four run inside 03's nightly run (03 §8, steps 4, 5 and 7). 05 adds no command, no table and no server call.
 
 ## 2. Why this matters (📄 research §0, item 7)
 
-Studies found always-loaded context files often add cost without raising success, while targeted, measured changes do help. Without this sub-project the engineer can't tell the difference between the two, and it risks becoming "a background agent that tweaks prompts".
+Studies found always-loaded context files often add cost without raising success, while targeted, measured changes do help. Without these checks the engineer cannot tell the two apart, and it risks becoming "a background agent that tweaks prompts".
 
-## 3. Known constraints
+## 3. Staleness check
 
-- **Needs history.** The access log (01), signal summaries (03) and PR outcomes accumulate over time, so the after-merge checks can judge a kind only once enough history exists. Until then, a kind's right to merge rests on its eval results alone (decided 2026-10-21).
-- **Measurement traps apply.** Before/after comparisons need controls for seasonality, such as a card week versus a quiet week in `prediction-market`. Rules are fixed before results are read (rule 19).
+**An instruction is stale when it points at a path the repo used to have and no longer has.** v1 checks paths only (decision 4).
 
-## 4. Open questions
+### Finding dead references (plain code, no model)
 
-1. The attribution method: simple before/after windows, or a holdout (e.g. a change applied to half the sessions)?
-2. The minimum sample before a change's effect is reported.
-3. When the after-merge check takes a kind off the auto-merge list: the minimum sample, and what counts as "didn't help". Which kinds start on the list is 03 §8.
+1. In the fresh clone, read every harness file (the same path set as 03 §5).
+2. Take each backticked span that looks like a repo path: no spaces, has a `/`, and does not start with `/`, `~`, `$`, `<` or `http`, and holds none of `*`, `{`, `…`.
+3. Keep those that do not exist in the clone, tried from the repo root and from the harness file's own folder.
+4. Ask git who removed it: `git log --diff-filter=D --format=%H%x09%cI%x09%s -1 -- <path>`. ✅ This returns the commit for a deleted path and for the old name of a renamed one, and nothing for a path that never existed (03 §15, git probe).
+5. A reference is a **stale candidate** when that commit exists and is at least 7 days old.
+
+Step 4 is what ties the check to merged code. An example path, a planned path or a path in another repo never existed here, so it is never a candidate.
+
+### Deciding and deleting (the `find-stale` skill)
+
+- At most one candidate a night goes to the engine, as `stale.json`: the file, the line, the reference, and the removing commit's short hash, date and subject.
+- The skill deletes exactly that instruction, or replies `no change: still-true | needs-edit | not-an-instruction`. An instruction that only needs its path updated is `needs-edit`: v1 deletes or leaves alone, and never rewrites (03 decision 8).
+- Code then checks the diff: deletions only, at most 10 lines, in the named file, and a deleted line holds the dead reference (03 §5).
+
+### The PR
+
+Same three fields as every harness PR (03 §9). The evidence is the commit, not sessions:
+
+```markdown
+## Why (evidence)
+`scripts/seed.sh` was removed by commit `b9571ab` on 2026-11-20 ("drop seed"). `AGENTS.md` line 14 still tells agents to use it.
+
+## What changed
+Deleted one instruction from `AGENTS.md` (+0 −1):
+
+> 14. **ALWAYS load fixtures with `scripts/seed.sh` before running the order tests.**
+
+## How to undo
+Close this pull request. If it is already merged, revert its one commit: `gh pr view <number> --json mergeCommit`, then `git revert <that sha>`.
+
+<!-- harness {"v":1,"kind":"stale-removal","fingerprints":["stale:AGENTS.md:scripts/seed.sh"],"sessions":[]} -->
+```
+
+The fingerprint `stale:<file>:<path>` goes through the same skip rules as any candidate (03 §9), so a closed staleness PR is not opened again.
+
+## 4. Effect of merged changes
+
+For every merged `harness` PR whose trailer holds signal fingerprints (so not `stale-removal`), using this laptop's signal records (03 §3):
+
+| Term | Meaning |
+|---|---|
+| **Before** | The 14 days before the merge |
+| **After** | From the day after the merge until now, at most 45 days |
+| **Rate** | Sessions in the window with any of the PR's fingerprints ÷ all sessions recorded for the project in the window |
+
+| Verdict | When |
+|---|---|
+| `too-early` | Fewer than 14 days after the merge, or fewer than 10 sessions in the after window |
+| `not-enough-data` | 45 days passed with fewer than 10 sessions. Final. |
+| `helped` | After rate ≤ half the before rate |
+| `did-not-help` | After rate ≥ the before rate |
+| `unclear` | Anything between |
+
+- `repeated_tool_failure` signals count here even though they cannot start a proposal: a rule that works should make the failure itself rarer.
+- **On `did-not-help`:** the daemon opens one **revert PR** for that change, made by `git revert` with no engine run, labelled `harness` and `harness:revert`, with both rates in its evidence section. It always waits for a person. Its trailer names the PR it reverts, so it is opened once.
+- Every verdict is written to the nightly log. Nothing else happens on `helped`, `unclear`, `too-early` or `not-enough-data`.
+
+**Why this is safe to run on small numbers.** The only verdict that acts is `did-not-help`, and it needs the friction to be seen at least as often as before, in at least 10 later sessions. A quiet fortnight in which nobody touched that part of the repo gives `helped` or `unclear`, and both do nothing. So the known trap, comparing a busy week with a quiet one, can cause a missed revert but not a wrong one. Rates per session, not raw counts, take out the plain effect of there being more or fewer sessions.
+
+## 5. Keeping the right to merge
+
+In v1 the agent can merge one kind, `stale-removal`, and only where the repo opted in (03 §10). A deletion has no signal to watch, so its after-merge check is whether the merge **stuck**:
+
+- An agent-merged PR (label `harness:auto-merged`) counts as **undone** when the default branch has a commit whose message holds `This reverts commit <its merge sha>`. That is the line `git revert` writes.
+- When one is undone, the daemon opens a **policy PR**: it removes the kind from `auto_merge` in the repo's `.harness/config.toml`, is labelled `harness` and `harness:policy`, and names the undone PR as its evidence. It waits for a person.
+- While that policy PR is open, the kind is not merged by the agent (03 §10). Merging it takes the kind off the list for good, until someone edits the file back. Closing it unmerged is the team saying the kind keeps its right.
+
+All of this is read from GitHub and git each night. There is no local flag to drift.
+
+Before any after-merge history exists, a kind's right to merge rests on its eval suite alone (decided 2026-10-21).
+
+## 6. Judgment quality
+
+`harness nightly` prints, and logs, one line per kind from the same PR list it already fetched: open, merged, closed unmerged, and reverted. This is 03's online metric (`.agent/rules/agent-evals.md`). Nothing is stored; GitHub holds the history.
+
+## 7. Rules fixed before any result is read (rule 19)
+
+These numbers are set here, before the first merged PR exists: the 14-day before window, the 14-day minimum and 45-day maximum after window, the 10-session minimum, the half-rate line for `helped`, the equal-rate line for `did-not-help`, the 7-day age for a removing commit, and "one undone merge opens a policy PR". Changing any of them needs a dated line in §9 with the reason.
+
+## 8. Testing
+
+- Unit tests in `harness-core` for the reference scanner (each exclusion in §3 step 2), the verdict function (each row of §4's table and each boundary), and the undone-merge check.
+- Temp-repo tests for the git evidence step, with a real `git` and a local bare repo.
+- The `stale-removal` eval suite (03 §6): 3 truly stale cases and 3 still-true traps, with no wrong deletion allowed.
+- Live acceptance C5, C6 and C8 in the plan: a staleness PR on the scratch repo for a planted stale instruction, an agent merge, and a policy PR after that merge is reverted.
+
+## 9. Decision log
+
+Made on 2026-12-02 under the owner's standing instruction of 2026-12-01. "(was Qn)" points at open question n of the 2026-09-30 outline.
+
+| # | Question | Decision | Reason |
+|---|---|---|---|
+| 1 | Attribution method (was Q1) | **Before and after windows on the change's own fingerprints. No holdout.** | A holdout means serving two versions of a repo's harness to different sessions, which is new machinery and halves an already small sample. Fingerprints make the comparison specific to the change. The verdict that acts can only err towards doing nothing (§4). |
+| 2 | Minimum sample before an effect is reported (was Q2) | **14 days and 10 sessions after the merge.** | ✅ One repo saw 19 sessions in 7 days when measured (02 spec §6), so 10 is about half a week of real use and still means something for a rate. Below that the verdict is `too-early`, which is logged and does nothing. |
+| 3 | When a kind loses the right to merge; what "didn't help" means (was Q3) | **One agent-merged change undone by a revert opens a policy PR that takes the kind off the list. For signal-driven changes, "didn't help" is an after rate at or above the before rate, and it opens a revert PR for that one change.** | Only `stale-removal` can be agent-merged (03 decision 7), and a deletion has no signal, so "a person reverted it" is the one honest measure. One is enough: the kind is supposed to be safe by construction, so a single miss is news. Both outcomes are PRs, so a person decides and can undo. |
+| 4 | What counts as stale | **A backticked repo path that git says was deleted or renamed.** Commands, flags, function names and prose claims are not checked in v1. | It can be proven from the repo with one `git log` call, and it gives the PR a commit to cite. Every other kind of staleness needs a model to guess, and a guess is not grounds for a deletion that may be merged without a person. |
+| 5 | Where the suspended state lives | **On GitHub: an open `harness:policy` PR.** No local file. | Every laptop sees the same answer, and the way to overrule it is the way teams already overrule things: close the PR. |
+| 6 | A 7-day wait before a removing commit counts | **Yes.** | The person who deleted the file may be about to fix the docs in their own follow-up. Racing them makes noise. |
+| 7 | Is the effect computed from one laptop's sessions or the team's? | **This laptop's**, because signals are local in v1 (03 decision 3). | Two laptops may reach different verdicts; the revert PR's trailer means at most one is opened. Team-wide rates arrive with the server table, when it is needed. |
+
+## 10. Not verified
+
+| Claim | Why not | Where it gets checked |
+|---|---|---|
+| GitHub's squash merge commit is what `git revert` names in "This reverts commit …" | Needs a real merged PR | Acceptance C8 |
+| The path pattern in §3 step 2 finds most real references and few false ones | Needs real harness files; this repo's own are a first test | Plan Task 7 runs the scanner on this repo and records the counts |
+| 10 sessions is enough for a stable rate | No merged change exists yet | The first real verdicts; §7 says how the number may change |
+| Topic seasonality is harmless | Argued in §4, not measured | Same |
