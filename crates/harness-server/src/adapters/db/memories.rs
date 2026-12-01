@@ -152,6 +152,27 @@ pub async fn store_embedding(
     Ok(())
 }
 
+/// Stores the vector only if the memory is still at `revision`, so a slow backfill can't overwrite
+/// the cleared embedding of a newer edit with a vector of the old text.
+pub async fn store_embedding_at_revision(
+    db: impl sqlx::PgExecutor<'_>,
+    id: Uuid,
+    revision: i32,
+    vector: Vec<f32>,
+    model: &str,
+) -> sqlx::Result<bool> {
+    let done = sqlx::query(
+        "update harness.memories set embedding = $1, embedding_model = $2 where id = $3 and revision = $4",
+    )
+    .bind(pgvector::Vector::from(vector))
+    .bind(model)
+    .bind(id)
+    .bind(revision)
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
 /// Up to two visible, non-archived memories with this name (superseded included), best match first.
 pub async fn find_by_name(
     db: impl sqlx::PgExecutor<'_>,
