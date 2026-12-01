@@ -1,0 +1,23 @@
+[package]
+name = "harness-cli"
+edition.workspace = true
+version.workspace = true
+
+[[bin]]
+name = "harness"
+path = "src/main.rs"
+
+[dependencies]
+harness-core.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml_edit.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+clap.workspace = true
+chrono.workspace = true
+dirs.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
