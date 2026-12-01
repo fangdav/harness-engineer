@@ -5,23 +5,23 @@
   "worked": [
     "What one agent learns, a different vendor's agent can use.",
     "Learning without being asked: after a real session ended, the laptop app filed the lesson by itself (13 s, about 4 cents).",
-    "Improving its own instructions: it opened pull requests that add a rule two sessions needed and remove one that deleted code made stale, each with evidence."
+    "Improving its own instructions: it opened pull requests with evidence, merged a safe removal by itself, and when a person undid that, proposed switching its own merging off."
   ],
   "didnt": [
-    "The first unattended run failed: the background app had none of my shell's network settings. Only a real run could show that.",
+    "A test I designed in advance broke before it could answer its question: I planted six lessons per session, and the agent files about one.",
     "One safety test failed: the agent proposed again a rule a person had already rejected. So adding rules stays off until it passes; only removing stale ones is allowed.",
     "My tests were built to need team knowledge. I have not yet measured ordinary tasks, or when more memory starts to hurt."
   ],
   "learned": [
     "What the agent knows can matter as much as which model it is: same model, 0 of 12 against 12 of 12.",
-    "Test with the real agent. Checks that stand in for it miss how it really behaves.",
+    "Test with the real agent, and have someone else review. Separate reviewers found 14 bugs that my passing tests missed; real runs found more.",
     "Judge the outcome, not the agent's own report of what it did."
   ],
   "next": [
     [
       "01",
       "Shared memory",
-      "Server, five tools, install, import.",
+      "Server, five tools, install, import. Reviewed end to end.",
       "Live today"
     ],
     [
@@ -39,7 +39,7 @@
     [
       "04",
       "Menu-bar app",
-      "Shows the daemon, today's runs and cost, and the open proposals. Built; final on-screen check pending.",
+      "Shows the background app's state, today's runs and cost, and the open proposals. Built, reviewed and running on my laptop.",
       "Built"
     ]
   ],
