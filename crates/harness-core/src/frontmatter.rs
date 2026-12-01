@@ -25,17 +25,27 @@ struct Meta {
     modified: Option<String>,
 }
 
+/// Splits at the first line that is exactly `---`, returning the YAML before it and the text after it.
+fn split_at_closing_fence(rest: &str) -> Option<(&str, String)> {
+    let mut start = 0;
+    while let Some(i) = rest[start..].find("\n---") {
+        let fence = start + i;
+        let after = &rest[fence + 4..];
+        if after.is_empty() || after.starts_with(['\n', '\r']) {
+            let body = after.trim_start_matches(['\r', '\n']);
+            return Some((&rest[..fence], body.to_string()));
+        }
+        start = fence + 1;
+    }
+    None
+}
+
 pub fn parse_memory_file(text: &str) -> Result<ParsedMemory, String> {
     let rest = text
         .strip_prefix("---\n")
         .or_else(|| text.strip_prefix("---\r\n"))
         .ok_or("missing frontmatter")?;
-    let end = rest.find("\n---").ok_or("unclosed frontmatter")?;
-    let (yaml, after) = rest.split_at(end);
-    let body = after
-        .trim_start_matches("\n---")
-        .trim_start_matches(['\r', '\n'])
-        .to_string();
+    let (yaml, body) = split_at_closing_fence(rest).ok_or("unclosed frontmatter")?;
     let front: Front =
         serde_yaml_ng::from_str(yaml).map_err(|e| format!("bad frontmatter: {e}"))?;
     let meta = front.metadata;
@@ -86,8 +96,38 @@ mod tests {
 
     #[test]
     fn rejects_files_without_frontmatter() {
-        assert!(parse_memory_file("no frontmatter here").is_err());
-        assert!(parse_memory_file("---\nname: n\n(no closing fence)").is_err());
+        assert_eq!(
+            parse_memory_file("no frontmatter here").unwrap_err(),
+            "missing frontmatter"
+        );
+        assert_eq!(
+            parse_memory_file("---\nname: n\n(no closing fence)").unwrap_err(),
+            "unclosed frontmatter"
+        );
+    }
+
+    #[test]
+    fn closing_fence_is_a_whole_line() {
+        let m = parse_memory_file("---\nname: n\ndescription: d\n---\n---\nhr above\n").unwrap();
+        assert_eq!(m.body, "---\nhr above\n");
+        assert_eq!(
+            parse_memory_file("---\nname: n\ndescription: d\n----\nbody").unwrap_err(),
+            "unclosed frontmatter"
+        );
+        let m = parse_memory_file("---\r\nname: n\r\ndescription: d\r\n---\r\nbody").unwrap();
+        assert_eq!((m.name.as_str(), m.body.as_str()), ("n", "body"));
+        let m = parse_memory_file("---\nname: n\ndescription: d\n---").unwrap();
+        assert_eq!(m.body, "");
+    }
+
+    #[test]
+    fn bad_yaml_and_unknown_type_are_errors_with_text() {
+        let err = parse_memory_file("---\nname: n\n---\nbody").unwrap_err();
+        assert!(err.starts_with("bad frontmatter: "), "{err}");
+        let err =
+            parse_memory_file("---\nname: n\ndescription: d\nmetadata:\n  type: bogus\n---\nbody")
+                .unwrap_err();
+        assert_eq!(err, "unknown MemoryType: bogus");
     }
 
     #[test]
@@ -96,6 +136,9 @@ mod tests {
             parse_project_config("project = \"fight-stack\"\n").unwrap(),
             "fight-stack"
         );
-        assert!(parse_project_config("other = 1").is_err());
+        assert_eq!(
+            parse_project_config("other = 1").unwrap_err(),
+            "missing `project = \"<slug>\"` in .harness/config.toml"
+        );
     }
 }
