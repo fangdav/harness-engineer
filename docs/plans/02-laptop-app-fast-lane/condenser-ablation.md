@@ -1,6 +1,6 @@
 # Condenser ablation study
 
-**Belongs to:** sub-project 02 (laptop app + fast lane). **Status:** pre-registered 2026-12-02; no arm has run. **First written:** 2026-09-30.
+**Belongs to:** sub-project 02 (laptop app + fast lane). **Status:** pre-registered 2026-12-02; the synthetic set ran once on 2026-12-02 and **failed the gate in every arm** (note under "Decision rule"); no real session has run. **First written:** 2026-09-30.
 
 Everything in this file is fixed before any arm runs (rule 19). A change after the first run needs a dated note here saying what changed and why.
 
@@ -112,6 +112,16 @@ Step 1 is a gate, not a vote. The 2026-09-30 draft kept any category whose plant
 3. After dev, the arm list, prompt, rubric and this rule are frozen. **Holdout** runs once.
 4. On holdout, an arm **qualifies** if its gold recall is within 5% (relative) of the best arm, or within the noise band of it, whichever is wider, **and** its precision is no more than 5 points below A0's.
 5. **The default is the qualifying arm with the smallest median condensed size.**
+
+**Note, 2026-12-02: first synthetic run, gate failed, nothing changed yet.** 36 runs, 0 failures, records in `evals/condenser/local/runs/synthetic/`. Lessons found of lessons the arm can see: A0 4/12, A1 7/18, A2 5/18, A3 8/18, A4 4/30, A5 5/36. A0 found none of the four kinds it cannot see.
+
+- ✅ The condenser is not the cause: each planted token is in the condensed text of exactly the arms `expected.json` names (216 case × arm × lesson checks, no model).
+- ✅ The engine files about one memory per session, the user's correction (L-talk 25 of 36), and nothing on the 12 seeded runs but one. By kind, over all 36 runs: L-error 5, L-queue 3, L-think 0, L-ok-near 0, L-ok-far 0.
+- ✅ The gate, the cases and the prompt disagree, so a perfect engine barely passes: the prompt caps a session at 5 memories and A5 sees 6 lessons (`crates/harness-cli/src/adapters/fast_lane_prompt.md:19`); the gate counts a seeded L-talk as a lesson to find although filing it again is the duplicate the seed tests for (`evals/condenser/ablation.py:109`); together the best possible score is 10/12 for A0 and 30/36 for A5, both 83%.
+- ✅ The prompt tells the engine to skip "anything the repo's own files already say" (`fast_lane_prompt.md:11`), which is what L-ok-near and L-ok-far are.
+- ❓ Why L-error and L-think are passed over is seen in one traced run only: the memory it filed calls the error's hint misleading, because the user's correction follows it directly.
+
+Open decision for the owner before a re-run (rule 8): change the prompt, the cases or the gate. None was changed.
 
 ## Controls
 
