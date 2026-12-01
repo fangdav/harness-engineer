@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update harness.memories set superseded_by = $2, superseded_at = now(), updated_at = now() where id = $1 and superseded_by is null",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6ab73449a35e703e07d6a7fd5d3bcb1f1f431a6e7ae73584e192e7aa45185c1d"
+}

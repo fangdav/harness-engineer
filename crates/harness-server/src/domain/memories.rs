@@ -3,7 +3,7 @@ use crate::adapters::db::{
     access::{self, AccessKind},
     memories as db,
 };
-use crate::adapters::embed::Kind;
+use crate::adapters::embed::{EmbedError, Kind};
 use crate::state::AppState;
 use chrono::{DateTime, Utc};
 use harness_core::{links::extract_links, secrets, types::*};
@@ -55,6 +55,8 @@ pub struct MemoryView {
     pub note: Option<String>,
 }
 
+const MAX_REASON_CHARS: usize = 500;
+
 pub fn embedding_text(name: &str, description: &str, body: &str) -> String {
     format!("{name}\n{description}\n{body}")
 }
@@ -85,15 +87,55 @@ pub(crate) fn map_unique(e: sqlx::Error) -> DomainError {
     }
 }
 
+/// A coarse label for logs: database errors can echo row values, so only the kind is logged.
+pub(crate) fn db_error_kind(e: &sqlx::Error) -> &'static str {
+    match e {
+        sqlx::Error::Database(_) => "database",
+        sqlx::Error::Io(_) | sqlx::Error::Tls(_) => "connection",
+        sqlx::Error::PoolTimedOut => "pool_timeout",
+        _ => "other",
+    }
+}
+
 /// Best effort: a slow or failing embedder never fails the write; the backfill task retries.
+/// Failures are logged by kind only, never with the text.
 pub async fn embed_and_store(state: &AppState, id: Uuid, text: String) {
     let texts = [text];
     let call = state.embedder.embed(&texts, Kind::Document);
-    if let Ok(Ok(mut vectors)) = tokio::time::timeout(Duration::from_secs(3), call).await
-        && let Some(v) = vectors.pop()
-        && let Err(e) = db::store_embedding(&state.db, id, v, state.embedder.model()).await
+    match tokio::time::timeout(Duration::from_secs(3), call).await {
+        Err(_) => tracing::warn!(kind = "timeout", "embedding failed; backfill will retry"),
+        Ok(Err(EmbedError::Disabled)) => {}
+        Ok(Err(e)) => tracing::warn!(kind = %e, "embedding failed; backfill will retry"),
+        Ok(Ok(mut vectors)) => {
+            if let Some(v) = vectors.pop()
+                && let Err(e) = db::store_embedding(&state.db, id, v, state.embedder.model()).await
+            {
+                tracing::warn!(kind = db_error_kind(&e), "storing embedding failed");
+            }
+        }
+    }
+}
+
+/// The write is already committed, so a failed log line must not turn success into an error.
+async fn log_after_commit(
+    state: &AppState,
+    scope: &Scope,
+    actor: &Actor,
+    kind: AccessKind,
+    id: Uuid,
+) {
+    if let Err(e) = access::log_access(
+        &state.db,
+        actor.user_id,
+        Some(scope.project_id),
+        kind,
+        None,
+        &[id],
+        actor.source,
+    )
+    .await
     {
-        tracing::warn!(error = %e, "storing embedding failed");
+        tracing::warn!(kind = db_error_kind(&e), "access log write failed");
     }
 }
 
@@ -115,10 +157,30 @@ pub async fn write(
     validate_name(&input.name).map_err(DomainError::Invalid)?;
     check_description(&input.description)?;
     check_body(&input.body)?;
+    if input.supersedes.as_deref() == Some(input.name.as_str()) {
+        return Err(DomainError::Invalid(
+            "a memory can't supersede itself: give the replacement a new name".into(),
+        ));
+    }
     if db::visible_name_exists(&state.db, scope, &input.name).await? {
         return Err(DomainError::NameExists);
     }
     let mut tx = state.db.begin().await?;
+    let target = match &input.supersedes {
+        Some(old) => {
+            let t = db::lock_supersede_target(&mut tx, scope, old)
+                .await?
+                .ok_or_else(|| DomainError::SupersedeTargetMissing(old.clone()))?;
+            if input.visibility == Visibility::Private && t.visibility == "project" {
+                return Err(DomainError::Invalid(
+                    "a private memory can't supersede a project memory: write it with visibility project"
+                        .into(),
+                ));
+            }
+            Some((old, t.id))
+        }
+        None => None,
+    };
     let id = db::insert(
         &mut tx,
         &db::NewMemory {
@@ -135,11 +197,10 @@ pub async fn write(
     )
     .await
     .map_err(map_unique)?;
-    if let Some(old) = &input.supersedes {
-        let old_id = db::find_visible_id(&mut *tx, scope, old)
-            .await?
-            .ok_or_else(|| DomainError::SupersedeTargetMissing(old.clone()))?;
-        db::mark_superseded(&mut tx, old_id, id).await?;
+    if let Some((old, old_id)) = target
+        && !db::mark_superseded(&mut tx, old_id, id).await?
+    {
+        return Err(DomainError::SupersedeTargetMissing(old.clone()));
     }
     db::replace_links(&mut tx, id, &extract_links(&input.body)).await?;
     tx.commit().await?;
@@ -149,16 +210,7 @@ pub async fn write(
         embedding_text(&input.name, &input.description, &input.body),
     )
     .await;
-    access::log_access(
-        &state.db,
-        actor.user_id,
-        Some(scope.project_id),
-        AccessKind::Write,
-        None,
-        &[id],
-        actor.source,
-    )
-    .await?;
+    log_after_commit(state, scope, actor, AccessKind::Write, id).await;
     Ok(WriteOutput {
         name: input.name,
         revision: 1,
@@ -179,8 +231,14 @@ pub async fn get(
             DomainError::NotFound(name.to_string(), scope.project_slug.clone())
         });
     }
-    let note = (rows.len() == 2 && rows[1].visibility == "private")
-        .then(|| format!("you also have a private memory named {name}"));
+    let mut notes = Vec::new();
+    if let Some(by) = &rows[0].superseded_by {
+        notes.push(format!("superseded by {by}"));
+    }
+    if rows.len() == 2 && rows[1].visibility == "private" {
+        notes.push(format!("you also have a private memory named {name}"));
+    }
+    let note = (!notes.is_empty()).then(|| notes.join("; "));
     let m = rows.remove(0);
     let links = refs(db::links_of(&state.db, scope, m.id).await?);
     let backlinks = refs(db::backlinks_of(&state.db, scope, &m.name).await?);
@@ -240,7 +298,9 @@ pub async fn update(
         .ok_or_else(|| DomainError::NotFound(input.name.clone(), scope.project_slug.clone()))?;
     let mut tx = state.db.begin().await?;
     // The row lock makes concurrent updates serialize: the loser sees the bumped revision.
-    let current = db::lock_revision(&mut tx, id).await?;
+    let current = db::lock_revision(&mut tx, id)
+        .await?
+        .ok_or(DomainError::Archived)?;
     if current != input.base_revision {
         return Err(DomainError::Stale(current));
     }
@@ -261,16 +321,7 @@ pub async fn update(
     if input.body.is_some() || input.description.is_some() {
         embed_and_store(state, id, embedding_text(&name, &description, &body)).await;
     }
-    access::log_access(
-        &state.db,
-        actor.user_id,
-        Some(scope.project_id),
-        AccessKind::Update,
-        None,
-        &[id],
-        actor.source,
-    )
-    .await?;
+    log_after_commit(state, scope, actor, AccessKind::Update, id).await;
     Ok(revision)
 }
 
@@ -281,21 +332,20 @@ pub async fn archive(
     name: &str,
     reason: &str,
 ) -> Result<(), DomainError> {
+    if reason.chars().count() > MAX_REASON_CHARS {
+        return Err(DomainError::Invalid(format!(
+            "reason is too long: keep it under {MAX_REASON_CHARS} characters"
+        )));
+    }
+    reject_secrets("reason", reason)?;
     let id = db::find_editable_id(&state.db, scope, name)
         .await?
         .ok_or_else(|| DomainError::NotFound(name.to_string(), scope.project_slug.clone()))?;
     let mut tx = state.db.begin().await?;
-    db::archive(&mut tx, id, reason).await?;
+    if !db::archive(&mut tx, id, reason).await? {
+        return Err(DomainError::Archived);
+    }
     tx.commit().await?;
-    access::log_access(
-        &state.db,
-        actor.user_id,
-        Some(scope.project_id),
-        AccessKind::Archive,
-        None,
-        &[id],
-        actor.source,
-    )
-    .await?;
+    log_after_commit(state, scope, actor, AccessKind::Archive, id).await;
     Ok(())
 }

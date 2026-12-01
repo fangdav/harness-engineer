@@ -133,7 +133,7 @@ Behaviour:
 
 - **Writes and updates** run the secret scanner (§10), re-extract `[[links]]`, embed with a 3 s timeout (NULL on failure; §9), and log to `access_log`.
 - **`memory_update`** first inserts the prior state into `memory_revisions`, then bumps `revision`, all in one transaction guarded by `WHERE revision = base_revision`.
-- **`supersedes`** inserts the new row and sets `superseded_by`/`superseded_at` on the old row **in one transaction**.
+- **`supersedes`** locks the target row, inserts the new row and sets `superseded_by`/`superseded_at` on the old row **in one transaction**. A memory can't supersede itself, a target that is already superseded counts as not found, and a `private` write may only supersede a `private` memory (§18). `memory_get` shows `superseded_by` only when that memory is visible to the caller.
 - **`source`** is `agent` for MCP writes, or `engine` when the request carries `X-Harness-Source: engine` (used by 02).
 - **Tool descriptions** are agent-facing guidance. For example, `memory_search`: *"Search team memory before assuming how this repo works."* `memory_write`: *"Search first; write durable, non-obvious facts future sessions need; one fact per memory."*
 
@@ -330,3 +330,4 @@ Writing the plan against the real libraries and the real fight-stack pool change
 | §3 handles and slugs | `users.handle` and `projects.slug` are constrained by regex in the migration (2026-12-02, added during implementation). | Handles and slugs appear in URLs and CLI arguments, so they must stay stable and safe to type or embed. |
 | §13 MCP | `rmcp`'s Streamable HTTP server **only accepts loopback `Host` headers by default**. The public hostname must go into `HARNESS_ALLOWED_HOSTS`. | ✅ `StreamableHttpServerConfig::allowed_hosts` (rmcp v3.5.0, `transport/streamable_http_server/tower.rs:101-110`). Without it, every production MCP call is rejected. |
 | §13 MCP sessions | Uses `LocalSessionManager` (in-memory sessions), so **exactly one server process** runs. | Scaling out would need sticky sessions or stateless mode, which is out of scope for v1. |
+| §5 supersedes | A `private` write may supersede only a `private` memory; `memory_get` names the superseding memory only if the caller can see it (2026-12-02, added during implementation). | A private memory that supersedes a project memory would hide a shared fact from everyone else and leak its own name through `superseded_by`. |

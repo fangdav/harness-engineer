@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select revision from harness.memories where id = $1 for update",
+  "query": "select revision from harness.memories where id = $1 and archived_at is null for update",
   "describe": {
     "columns": [
       {
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "24494cd21a3d787b92912f371d5fdb7b775bcd10f87b2a0b445625a5b0eb7c27"
+  "hash": "7910b86fe5a9af5598907ad5499e2cd14bc106c130f070a0449d71cbb8b7c585"
 }

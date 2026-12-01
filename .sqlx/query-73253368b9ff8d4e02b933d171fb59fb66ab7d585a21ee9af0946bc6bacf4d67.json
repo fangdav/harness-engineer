@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "update harness.memories set\n             description = coalesce($2, description), body = coalesce($3, body),\n             type = coalesce($4, type), pinned = coalesce($5, pinned),\n             revision = revision + 1, updated_at = now()\n           where id = $1 returning revision, name, description, body",
+  "query": "update harness.memories set\n             description = coalesce($2, description), body = coalesce($3, body),\n             type = coalesce($4, type), pinned = coalesce($5, pinned),\n             embedding = case when $2::text is null and $3::text is null then embedding end,\n             embedding_model = case when $2::text is null and $3::text is null then embedding_model end,\n             revision = revision + 1, updated_at = now()\n           where id = $1 returning revision, name, description, body",
   "describe": {
     "columns": [
       {
@@ -64,5 +64,5 @@
       false
     ]
   },
-  "hash": "f77947c249764bb7412bd736656260ed95f60f7772386f41a91c6b28c4b884f7"
+  "hash": "73253368b9ff8d4e02b933d171fb59fb66ab7d585a21ee9af0946bc6bacf4d67"
 }

@@ -41,7 +41,7 @@ pub struct NewMemory<'a> {
     pub created_at: Option<DateTime<Utc>>,
 }
 
-/// Is `name` already used by a memory the caller can see in the WRITE project?
+/// Is `name` already used by a memory the caller can see (write project or `_team`)?
 pub async fn visible_name_exists(
     db: impl sqlx::PgExecutor<'_>,
     scope: &Scope,
@@ -52,27 +52,33 @@ pub async fn visible_name_exists(
              and harness.is_visible(m.project_id, m.visibility, m.author_id, m.archived_at, $2, $3)) as "exists!""#,
         name,
         scope.user_id,
-        &[scope.project_id][..]
+        &scope.read_ids()[..]
     )
     .fetch_one(db)
     .await
 }
 
-/// The live (not superseded) memory named `name` in the write project, project-visible first.
-pub async fn find_visible_id(
-    db: impl sqlx::PgExecutor<'_>,
+pub struct SupersedeTarget {
+    pub id: Uuid,
+    pub visibility: String,
+}
+
+/// The live (not superseded) memory named `name` in the write project, project-visible first, row-locked.
+pub async fn lock_supersede_target(
+    conn: &mut PgConnection,
     scope: &Scope,
     name: &str,
-) -> sqlx::Result<Option<Uuid>> {
-    sqlx::query_scalar!(
-        r#"select m.id from harness.memories m where m.name = $1 and m.superseded_by is null
+) -> sqlx::Result<Option<SupersedeTarget>> {
+    sqlx::query_as!(
+        SupersedeTarget,
+        r#"select m.id, m.visibility from harness.memories m where m.name = $1 and m.superseded_by is null
              and harness.is_visible(m.project_id, m.visibility, m.author_id, m.archived_at, $2, $3)
-           order by (m.visibility = 'project') desc limit 1"#,
+           order by (m.visibility = 'project') desc limit 1 for update"#,
         name,
         scope.user_id,
         &[scope.project_id][..]
     )
-    .fetch_optional(db)
+    .fetch_optional(conn)
     .await
 }
 
@@ -98,15 +104,15 @@ pub async fn mark_superseded(
     conn: &mut PgConnection,
     old_id: Uuid,
     new_id: Uuid,
-) -> sqlx::Result<()> {
-    sqlx::query!(
-        "update harness.memories set superseded_by = $2, superseded_at = now(), updated_at = now() where id = $1",
+) -> sqlx::Result<bool> {
+    let done = sqlx::query!(
+        "update harness.memories set superseded_by = $2, superseded_at = now(), updated_at = now() where id = $1 and superseded_by is null",
         old_id,
         new_id
     )
     .execute(conn)
     .await?;
-    Ok(())
+    Ok(done.rows_affected() == 1)
 }
 
 pub async fn replace_links(
@@ -161,6 +167,7 @@ pub async fn find_by_name(
            join harness.projects p on p.id = m.project_id
            join harness.users u on u.id = m.author_id
            left join harness.memories s on s.id = m.superseded_by
+             and harness.is_visible(s.project_id, s.visibility, s.author_id, s.archived_at, $2, $3)
            where m.name = $1 and harness.is_visible(m.project_id, m.visibility, m.author_id, m.archived_at, $2, $3)
            order by (m.project_id = $4) desc, (m.visibility = 'project') desc
            limit 2"#,
@@ -232,13 +239,13 @@ pub async fn backlinks_of(
     .await
 }
 
-/// Locks the row for this transaction and returns its current revision.
-pub async fn lock_revision(conn: &mut PgConnection, id: Uuid) -> sqlx::Result<i32> {
+/// Locks the row for this transaction and returns its current revision; `None` if it was archived meanwhile.
+pub async fn lock_revision(conn: &mut PgConnection, id: Uuid) -> sqlx::Result<Option<i32>> {
     sqlx::query_scalar!(
-        "select revision from harness.memories where id = $1 for update",
+        "select revision from harness.memories where id = $1 and archived_at is null for update",
         id
     )
-    .fetch_one(conn)
+    .fetch_optional(conn)
     .await
 }
 
@@ -273,6 +280,8 @@ pub async fn update_fields(
         r#"update harness.memories set
              description = coalesce($2, description), body = coalesce($3, body),
              type = coalesce($4, type), pinned = coalesce($5, pinned),
+             embedding = case when $2::text is null and $3::text is null then embedding end,
+             embedding_model = case when $2::text is null and $3::text is null then embedding_model end,
              revision = revision + 1, updated_at = now()
            where id = $1 returning revision, name, description, body"#,
         id,
@@ -286,18 +295,18 @@ pub async fn update_fields(
     Ok((row.revision, row.name, row.description, row.body))
 }
 
-pub async fn archive(conn: &mut PgConnection, id: Uuid, reason: &str) -> sqlx::Result<()> {
-    sqlx::query!(
-        "update harness.memories set archived_at = now(), archive_reason = $2, updated_at = now() where id = $1",
+/// `false` if the memory was already archived (a concurrent archive won).
+pub async fn archive(conn: &mut PgConnection, id: Uuid, reason: &str) -> sqlx::Result<bool> {
+    let done = sqlx::query!(
+        "update harness.memories set archived_at = now(), archive_reason = $2, updated_at = now() where id = $1 and archived_at is null",
         id,
         reason
     )
     .execute(conn)
     .await?;
-    Ok(())
+    Ok(done.rows_affected() == 1)
 }
 
-/// Like `find_visible_id` but includes superseded memories, which may still be edited.
 pub struct WakeRow {
     pub id: Uuid,
     pub name: String,
@@ -342,6 +351,7 @@ pub async fn wakeup_ranked(
     .await
 }
 
+/// The memory named `name` in the write project, project-visible first; superseded memories may still be edited.
 pub async fn find_editable_id(
     db: impl sqlx::PgExecutor<'_>,
     scope: &Scope,

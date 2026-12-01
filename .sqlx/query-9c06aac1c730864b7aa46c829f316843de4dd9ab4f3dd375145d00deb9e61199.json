@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select m.id, m.project_id, p.slug as project_slug, m.visibility, u.handle as author, m.name, m.description,\n                  m.type as memory_type, m.body, m.pinned, m.source, m.revision, s.name as \"superseded_by?\",\n                  m.created_at, m.updated_at\n           from harness.memories m\n           join harness.projects p on p.id = m.project_id\n           join harness.users u on u.id = m.author_id\n           left join harness.memories s on s.id = m.superseded_by\n           where m.name = $1 and harness.is_visible(m.project_id, m.visibility, m.author_id, m.archived_at, $2, $3)\n           order by (m.project_id = $4) desc, (m.visibility = 'project') desc\n           limit 2",
+  "query": "select m.id, m.project_id, p.slug as project_slug, m.visibility, u.handle as author, m.name, m.description,\n                  m.type as memory_type, m.body, m.pinned, m.source, m.revision, s.name as \"superseded_by?\",\n                  m.created_at, m.updated_at\n           from harness.memories m\n           join harness.projects p on p.id = m.project_id\n           join harness.users u on u.id = m.author_id\n           left join harness.memories s on s.id = m.superseded_by\n             and harness.is_visible(s.project_id, s.visibility, s.author_id, s.archived_at, $2, $3)\n           where m.name = $1 and harness.is_visible(m.project_id, m.visibility, m.author_id, m.archived_at, $2, $3)\n           order by (m.project_id = $4) desc, (m.visibility = 'project') desc\n           limit 2",
   "describe": {
     "columns": [
       {
@@ -195,5 +195,5 @@
       false
     ]
   },
-  "hash": "8af7393fcf8aea7476b1fd54dbffb0d6d7f6bd767ab3ca220f5dedc272f097e1"
+  "hash": "9c06aac1c730864b7aa46c829f316843de4dd9ab4f3dd375145d00deb9e61199"
 }
