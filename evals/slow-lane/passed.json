@@ -1,5 +1,44 @@
 {
- "flags_sha256": "",
- "skills": {},
- "suites": {}
+ "flags_sha256": "9397573e9007c634e6078be34c2d32611576d209861cb05c86d36240ad5e6b93",
+ "skills": {
+  "propose": "1071149a82557568cd8b540632f38eb04b88de300ff8809cc13c8f0128cf05d6",
+  "find-stale": "2cfff325998bc8487bdd42c05fbaa1ed0af099b720ddcb4f0d731c0bd40e845e"
+ },
+ "suites": {
+  "agents-rule-add": {
+   "passed": 12,
+   "runs": 12,
+   "needed": 10,
+   "pass": true,
+   "result": "evals/results/2026-12-02-slow-lane-holdout.json"
+  },
+  "no-change": {
+   "passed": 15,
+   "runs": 18,
+   "needed": 17,
+   "pass": false,
+   "result": "evals/results/2026-12-02-slow-lane-holdout.json"
+  },
+  "path-rule-add": {
+   "passed": 11,
+   "runs": 12,
+   "needed": 10,
+   "pass": true,
+   "result": "evals/results/2026-12-02-slow-lane-holdout.json"
+  },
+  "skill-add": {
+   "passed": 12,
+   "runs": 12,
+   "needed": 10,
+   "pass": true,
+   "result": "evals/results/2026-12-02-slow-lane-holdout.json"
+  },
+  "stale-removal": {
+   "passed": 18,
+   "runs": 18,
+   "needed": 16,
+   "pass": true,
+   "result": "evals/results/2026-12-02-slow-lane-holdout.json"
+  }
+ }
 }
