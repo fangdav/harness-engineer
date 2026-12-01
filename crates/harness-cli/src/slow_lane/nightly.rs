@@ -593,7 +593,8 @@ mod tests {
                         _ => String::new(),
                     })
                 }
-                "git" => {
+                // Network git commands arrive as `env GIT_TERMINAL_PROMPT=0 git …`.
+                "git" | "env" => {
                     let local = self.origin.to_string_lossy().into_owned();
                     let args: Vec<String> = args
                         .iter()
@@ -605,7 +606,7 @@ mod tests {
                             }
                         })
                         .collect();
-                    testing::run("git", &args)
+                    testing::run(cmd, &args)
                 }
                 other => anyhow::bail!("unexpected command {other}"),
             };

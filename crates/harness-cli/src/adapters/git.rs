@@ -12,6 +12,30 @@ fn git(run: &mut Runner, repo: &Path, args: &[&str]) -> anyhow::Result<String> {
     run("git", &all)
 }
 
+/// A git command that talks to the remote (03 spec §14, decision 21). Plain git may have no
+/// credential helper for an HTTPS remote and then waits for someone to type a password, so:
+/// `GIT_TERMINAL_PROMPT=0` makes a missing credential fail at once, and the two `-c` options
+/// make git ask `gh`, whose login the nightly run already needs. The empty helper comes first
+/// because it clears any inherited ones. SSH remotes never ask a helper. The variable is set
+/// through `env` because a `Runner` takes a command and its arguments and nothing else.
+fn network(run: &mut Runner, repo: Option<&Path>, args: &[&str]) -> anyhow::Result<String> {
+    let mut all: Vec<String> = [
+        "GIT_TERMINAL_PROMPT=0",
+        "git",
+        "-c",
+        "credential.helper=",
+        "-c",
+        "credential.helper=!gh auth git-credential",
+    ]
+    .map(String::from)
+    .to_vec();
+    if let Some(repo) = repo {
+        all.extend(["-C".to_string(), repo.to_string_lossy().into_owned()]);
+    }
+    all.extend(args.iter().map(|a| a.to_string()));
+    run("env", &all)
+}
+
 /// The `origin` URL of the user's checkout. With `find_project`, the only things read from it.
 pub fn origin_url(run: &mut Runner, checkout: &Path) -> anyhow::Result<String> {
     Ok(git(run, checkout, &["remote", "get-url", "origin"])?
@@ -31,7 +55,7 @@ pub fn clone(run: &mut Runner, url: &str, dest: &Path) -> anyhow::Result<()> {
         url,
         &dest.to_string_lossy(),
     ];
-    run("git", &args.map(String::from))?;
+    network(run, None, &args)?;
     Ok(())
 }
 
@@ -55,10 +79,12 @@ pub fn commit_and_push(
     git(run, repo, &["add", "-A"])?;
     git(run, repo, &["commit", "--quiet", "-m", message])?;
     let head = format!("refs/heads/{branch}");
-    if !git(run, repo, &["ls-remote", "origin", &head])?.is_empty() {
-        git(run, repo, &["push", "--quiet", "origin", "--delete", &head])?;
+    let on_remote = network(run, Some(repo), &["ls-remote", "origin", &head])?;
+    if !on_remote.is_empty() {
+        let delete = ["push", "--quiet", "origin", "--delete", &head];
+        network(run, Some(repo), &delete)?;
     }
-    git(run, repo, &["push", "--quiet", "origin", &head])?;
+    network(run, Some(repo), &["push", "--quiet", "origin", &head])?;
     Ok(())
 }
 
@@ -290,6 +316,69 @@ mod tests {
             "1\t0\tAGENTS.md"
         );
         assert_eq!(git_out(&origin, &["log", "--format=%s", "main"]), "start");
+    }
+
+    #[test]
+    fn network_commands_use_ghs_login_and_never_prompt_and_local_ones_do_not() {
+        let mut calls: Vec<(String, Vec<String>)> = Vec::new();
+        let mut record = |cmd: &str, args: &[String]| {
+            calls.push((cmd.to_string(), args.to_vec()));
+            // Any output makes `ls-remote` say the branch is already on the remote.
+            Ok("0a1b2c3d\trefs/heads/harness/abcd1234\n".to_string())
+        };
+        let url = "https://github.com/acme/shop.git";
+        clone(&mut record, url, Path::new("/work/repo")).unwrap();
+        commit_and_push(
+            &mut record,
+            Path::new("/work/repo"),
+            "harness/abcd1234",
+            "Add the seed rule",
+        )
+        .unwrap();
+        removed_by(&mut record, Path::new("/work/repo"), "scripts/seed.sh").unwrap();
+
+        let guarded = [
+            "GIT_TERMINAL_PROMPT=0",
+            "git",
+            "-c",
+            "credential.helper=",
+            "-c",
+            "credential.helper=!gh auth git-credential",
+        ];
+        let (network, local): (Vec<_>, Vec<_>) = calls.iter().partition(|(cmd, _)| cmd == "env");
+        let after_guard: Vec<String> = network
+            .iter()
+            .map(|(_, args)| {
+                assert_eq!(args[..6], guarded);
+                args[6..].join(" ")
+            })
+            .collect();
+        assert_eq!(
+            after_guard,
+            [
+                "clone --quiet --filter=blob:none --single-branch -- https://github.com/acme/shop.git /work/repo",
+                "-C /work/repo ls-remote origin refs/heads/harness/abcd1234",
+                "-C /work/repo push --quiet origin --delete refs/heads/harness/abcd1234",
+                "-C /work/repo push --quiet origin refs/heads/harness/abcd1234",
+            ]
+        );
+        let local: Vec<String> = local
+            .iter()
+            .map(|(cmd, args)| {
+                assert_eq!(cmd, "git");
+                assert!(!args.iter().any(|a| a.contains("credential")), "{args:?}");
+                args[2..4].join(" ")
+            })
+            .collect();
+        assert_eq!(
+            local,
+            [
+                "checkout --quiet",
+                "add -A",
+                "commit --quiet",
+                "log --diff-filter=D"
+            ]
+        );
     }
 
     #[test]
