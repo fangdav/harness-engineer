@@ -6,9 +6,12 @@ use crate::{
     settings::{self, Home},
 };
 use chrono::{DateTime, NaiveDate, Utc};
+use harness_core::text::cut;
 
 const TRIPWIRE_WINDOW: usize = 10;
 const NIGHTLY_ACTIONS: usize = 5;
+/// A model's reply and a nightly log line are as long as their writer made them.
+const LINE_CHARS: usize = 200;
 const TRIPWIRE_WARNING: &str = "condensed output is far smaller than usual; run `harness doctor`";
 
 /// What `harness status` shows. Counts, costs and memory names only (rule 2).
@@ -63,11 +66,19 @@ pub fn gather(home: &Home, now: DateTime<Utc>, run: &mut Runner<'_>) -> anyhow::
                 (Some(why), None) => why.to_string(),
                 (None, _) => r.engine.result.replace('\n', "; "),
             };
-            (r.at, r.project.clone(), r.engine.ok(), said)
+            (
+                r.at,
+                r.project.clone(),
+                r.engine.ok(),
+                cut(&said, LINE_CHARS),
+            )
         }),
         tripwire: runs.iter().rev().take(TRIPWIRE_WINDOW).any(|r| r.tripwire),
         nightly_last: state::nightly_last(home),
-        nightly_actions: slow::recent_actions(home, NIGHTLY_ACTIONS),
+        nightly_actions: slow::recent_actions(home, NIGHTLY_ACTIONS)
+            .iter()
+            .map(|line| cut(line, LINE_CHARS))
+            .collect(),
     })
 }
 
@@ -454,6 +465,41 @@ mod tests {
                 nightly_last: Some("2026-12-01".parse().unwrap()),
                 nightly_actions: vec!["acme-shop skipped: no eligible kind".into()],
             }
+        );
+    }
+
+    #[test]
+    fn a_long_reply_or_nightly_line_is_cut_and_loses_its_control_characters() {
+        let (_dir, home) = temp_home();
+        let now: DateTime<Utc> = "2026-12-02T20:00:00Z".parse().unwrap();
+        state::append_run(
+            &home,
+            &state::RunRecord {
+                at: now,
+                project: "acme-shop".into(),
+                sessions: vec!["00000000-0000".into()],
+                raw_bytes: 200_000,
+                condensed_bytes: 300,
+                tripwire: false,
+                engine: EngineResult {
+                    exit_ok: true,
+                    subtype: "success".into(),
+                    result: format!("filed: \u{1b}[31ma{}", "x".repeat(5000)),
+                    ..EngineResult::default()
+                },
+            },
+        )
+        .unwrap();
+        let line = serde_json::json!({"project": "acme-shop", "what": "skipped",
+            "detail": format!("\u{1b}]0;title\u{7}{}", "y".repeat(5000))});
+        std::fs::write(home.logs_dir().join("nightly.jsonl"), format!("{line}\n")).unwrap();
+        let mut loaded = |_: &str, _: &[String]| Ok(String::new());
+        let got = gather(&home, now, &mut loaded).unwrap();
+        let said = got.last_run.unwrap().3;
+        assert_eq!(said, format!("filed:  [31ma{}", "x".repeat(187)));
+        assert_eq!(
+            got.nightly_actions,
+            [format!("acme-shop skipped:  ]0;title {}", "y".repeat(171))]
         );
     }
 }

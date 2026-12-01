@@ -3,7 +3,10 @@
 use crate::process::Runner;
 use anyhow::Context;
 use chrono::{DateTime, Utc};
-use harness_core::change::{self, ChangeKind, PastPr, PrState};
+use harness_core::{
+    change::{self, ChangeKind, PastPr, PrState},
+    text::cut,
+};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -55,10 +58,6 @@ struct Named {
 #[derive(Deserialize)]
 struct Comment {
     body: String,
-}
-
-fn cut(text: &str, chars: usize) -> String {
-    text.chars().take(chars).collect()
 }
 
 /// The repo's last 100 `harness` pull requests in any state. Titles and comments are text anyone

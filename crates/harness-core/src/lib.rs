@@ -10,5 +10,6 @@ pub mod rrf;
 pub mod secrets;
 pub mod signals;
 pub mod stale;
+pub mod text;
 pub mod types;
 pub mod wakeup;

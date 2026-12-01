@@ -7,9 +7,13 @@ use crate::{
     settings::{self, Home},
     slow_lane::repo_slug,
 };
+use harness_core::text::cut;
 use serde::Serialize;
+use std::collections::HashSet;
 
 const NO_REPOS: &str = "no repo is listed under [slow_lane] repos in ~/.config/harness/config.toml";
+const NOT_GITHUB: &str = "not a checkout with a GitHub remote";
+const DETAIL_CHARS: usize = 300;
 
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Problem {
@@ -28,37 +32,77 @@ pub struct Proposals {
     pub note: Option<String>,
 }
 
-/// It never fails: a repo that cannot be read is a problem, so the next one still lists.
+/// A problem's detail is often another program's error text: it is cut short and loses its
+/// control characters here, so every reader gets one clean line.
+fn problem(repo: &str, detail: &str) -> Problem {
+    Problem {
+        repo: repo.to_string(),
+        detail: cut(detail, DETAIL_CHARS),
+    }
+}
+
+/// Why git could not read a checkout. An app started from Finder is refused folders such as
+/// `~/Documents` until the person allows it, and git reports that as one of these two errors.
+fn unreadable(error: &str) -> String {
+    let refused = ["Operation not permitted", "Permission denied"]
+        .iter()
+        .any(|sign| error.contains(sign));
+    match refused {
+        true => format!("macOS has not allowed Harness to read this folder. git said: {error}"),
+        false => format!("git could not read this checkout: {error}"),
+    }
+}
+
+/// It never fails: a repo that cannot be read is a problem, so the next one still lists. A repo
+/// listed twice, or listed again through a worktree, is asked about once.
 pub fn gather(home: &Home, run: &mut Runner) -> Proposals {
     let mut found = Proposals::default();
     let repos = match settings::load_slow_lane(home) {
         Ok(lane) => lane.repos,
         Err(e) => {
-            found.problems.push(Problem {
-                repo: String::new(),
-                detail: format!("{e:#}"),
-            });
+            found.problems.push(problem("", &format!("{e:#}")));
             return found;
         }
     };
     if repos.is_empty() {
         found.note = Some(NO_REPOS.into());
     }
+    let mut seen = HashSet::new();
     for checkout in repos {
-        let origin = git::origin_url(run, &checkout).unwrap_or_default();
-        let Some(slug) = repo_slug(&origin) else {
-            found.problems.push(Problem {
-                repo: checkout.display().to_string(),
-                detail: "not a checkout with a GitHub remote".into(),
-            });
-            continue;
+        let path = checkout.display().to_string();
+        let (name, slug) = match git::origin_url(run, &checkout) {
+            Err(e) => (path, Err(unreadable(&format!("{e:#}")))),
+            Ok(origin) => match repo_slug(&origin) {
+                Some(slug) => (slug.clone(), Ok(slug)),
+                None => (path, Err(NOT_GITHUB.to_string())),
+            },
         };
-        match github::open_prs(run, &slug) {
-            Ok(open) => found.proposals.extend(open),
-            Err(e) => found.problems.push(Problem {
-                repo: slug,
-                detail: format!("gh pr list: {e:#}"),
-            }),
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        let listed = slug.and_then(|slug| {
+            github::open_prs(run, &slug).map_err(|e| format!("gh pr list: {e:#}"))
+        });
+        match listed {
+            Ok(open) => {
+                // The app opens this link on a click, so only the pull request's own page passes.
+                let page = format!("https://github.com/{name}/pull/");
+                let (ours, other): (Vec<_>, Vec<_>) = open
+                    .into_iter()
+                    .partition(|p| p.url.eq_ignore_ascii_case(&format!("{page}{}", p.number)));
+                found.proposals.extend(ours);
+                if !other.is_empty() {
+                    let count = match other.len() {
+                        1 => "1 pull request".to_string(),
+                        n => format!("{n} pull requests"),
+                    };
+                    found.problems.push(problem(
+                        &name,
+                        &format!("{count} left out: gh gave a link that is not {page}<number>"),
+                    ));
+                }
+            }
+            Err(detail) => found.problems.push(problem(&name, &detail)),
         }
     }
     found
@@ -181,5 +225,89 @@ mod tests {
         let broken = gather(&home, &mut run);
         assert_eq!(broken.problems.len(), 1, "{broken:?}");
         assert_eq!(broken.note, None);
+    }
+
+    #[test]
+    fn a_repo_listed_twice_or_through_a_worktree_is_asked_about_once() {
+        let (_dir, home) = home_listing(
+            r#"["/tmp/acme-shop", "/tmp/acme-shop", "/tmp/worktrees/acme-shop-2",
+                "/tmp/acme-docs", "/tmp/acme-docs", "/tmp/acme-notes", "/tmp/acme-notes"]"#,
+        );
+        let mut run = world;
+        let found = gather(&home, &mut run);
+        let numbers: Vec<u64> = found.proposals.iter().map(|p| p.number).collect();
+        assert_eq!(numbers, [14]);
+        let about: Vec<&str> = found.problems.iter().map(|p| p.repo.as_str()).collect();
+        assert_eq!(about, ["acme/docs", "/tmp/acme-notes"]);
+    }
+
+    #[test]
+    fn a_pull_request_whose_link_is_not_its_page_on_github_is_left_out_and_said() {
+        let listed = |number: u64, url: &str| {
+            serde_json::json!({"number": number, "title": "t", "state": "OPEN",
+                "headRefName": "harness/x", "mergedAt": null, "mergeCommit": null, "labels": [],
+                "body": "", "comments": [], "url": url})
+        };
+        let prs = serde_json::Value::Array(vec![
+            listed(1, ""),
+            listed(2, "http://github.com/acme/shop/pull/2"),
+            listed(3, "https://github.com.evil.example/acme/shop/pull/3"),
+            listed(4, "file:///Applications/Calculator.app"),
+            listed(5, "https://github.com/acme/shop/pull/5\u{1b}[31m"),
+            listed(6, "https://github.com/Acme/Shop/pull/6"),
+        ])
+        .to_string();
+        let (_dir, home) = home_listing(r#"["/tmp/acme-shop"]"#);
+        let mut run = |cmd: &str, _: &[String]| -> anyhow::Result<String> {
+            Ok(match cmd {
+                "git" => "git@github.com:acme/shop.git\n".into(),
+                _ => prs.clone(),
+            })
+        };
+        let found = gather(&home, &mut run);
+        let urls: Vec<&str> = found.proposals.iter().map(|p| p.url.as_str()).collect();
+        assert_eq!(urls, ["https://github.com/Acme/Shop/pull/6"]);
+        assert_eq!(
+            found.problems,
+            [Problem {
+                repo: "acme/shop".into(),
+                detail: "5 pull requests left out: gh gave a link that is not \
+                         https://github.com/acme/shop/pull/<number>"
+                    .into()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_checkout_git_cannot_read_says_why_in_a_short_clean_line() {
+        let (_dir, home) = home_listing(r#"["/tmp/acme-shop", "/tmp/acme-docs"]"#);
+        let mut run = |_: &str, args: &[String]| -> anyhow::Result<String> {
+            match args.iter().any(|a| a.contains("acme-shop")) {
+                true => anyhow::bail!(
+                    "git remote get-url origin failed: fatal: cannot change to '/tmp/acme-shop': Operation not permitted"
+                ),
+                false => anyhow::bail!("fatal: \u{1b}[31mnot a git repository{}", "!".repeat(900)),
+            }
+        };
+        let found = gather(&home, &mut run);
+        assert_eq!(
+            found.problems,
+            [
+                Problem {
+                    repo: "/tmp/acme-shop".into(),
+                    detail: "macOS has not allowed Harness to read this folder. git said: git \
+                             remote get-url origin failed: fatal: cannot change to \
+                             '/tmp/acme-shop': Operation not permitted"
+                        .into()
+                },
+                Problem {
+                    repo: "/tmp/acme-docs".into(),
+                    detail: format!(
+                        "git could not read this checkout: fatal:  [31mnot a git repository{}",
+                        "!".repeat(234)
+                    )
+                },
+            ]
+        );
     }
 }
