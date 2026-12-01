@@ -66,13 +66,33 @@ pub struct Condensed {
     pub user_prompts: usize,
 }
 
-enum Line {
-    Plain(String),
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolResult {
+    pub is_error: bool,
+    pub text: String,
+}
+
+/// One thing that happened in a session, before any cutting.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Entry {
+    You(String),
+    Claude(String),
+    Thinking(String),
     Tool {
-        call: String,
-        outcome: Option<String>,
+        name: String,
+        input: Value,
+        result: Option<ToolResult>,
     },
+    /// An `enqueue` operation. `render` drops it if the same text arrived as a prompt.
     Queued(String),
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Parsed {
+    pub entries: Vec<Entry>,
+    /// Bytes of `raw` covered, ending at the last newline.
+    pub consumed: usize,
+    pub user_prompts: usize,
 }
 
 fn block_text(content: &Value) -> String {
@@ -88,16 +108,20 @@ fn block_text(content: &Value) -> String {
 }
 
 pub fn condense(raw: &[u8], cfg: &CondenserConfig) -> Condensed {
+    let parsed = parse(raw);
+    Condensed {
+        text: render(&parsed, cfg),
+        consumed: parsed.consumed,
+        user_prompts: parsed.user_prompts,
+    }
+}
+
+/// Everything the transcript holds that any config could keep, uncut.
+pub fn parse(raw: &[u8]) -> Parsed {
     let consumed = raw.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
-    let mut lines: Vec<Line> = Vec::new();
-    let mut tool_line: HashMap<String, usize> = HashMap::new();
-    let mut prompts: HashSet<String> = HashSet::new();
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut tool_entry: HashMap<String, usize> = HashMap::new();
     let mut user_prompts = 0;
-    let mut prompt = |lines: &mut Vec<Line>, text: &str| {
-        prompts.insert(text.trim().to_string());
-        user_prompts += 1;
-        lines.push(Line::Plain(format!("[you] {text}")));
-    };
 
     for entry in raw[..consumed]
         .split(|&b| b == b'\n')
@@ -110,30 +134,28 @@ pub fn condense(raw: &[u8], cfg: &CondenserConfig) -> Condensed {
         match entry["type"].as_str() {
             Some("user") => {
                 if let Some(text) = content.as_str() {
-                    prompt(&mut lines, text);
+                    user_prompts += 1;
+                    entries.push(Entry::You(text.to_string()));
                 }
                 for block in content.as_array().into_iter().flatten() {
                     match block["type"].as_str() {
                         Some("text") => {
-                            prompt(&mut lines, block["text"].as_str().unwrap_or_default())
+                            user_prompts += 1;
+                            entries.push(Entry::You(
+                                block["text"].as_str().unwrap_or_default().to_string(),
+                            ));
                         }
                         Some("tool_result") => {
-                            let text = block_text(&block["content"]);
-                            let outcome = if block["is_error"] == true {
-                                let cut: String = text.chars().take(ERROR_CHARS).collect();
-                                format!("ERROR: {cut}")
-                            } else {
-                                cfg.ok_output
-                                    .apply(&text)
-                                    .map_or("ok".to_string(), |t| format!("ok: {t}"))
-                            };
                             let at = block["tool_use_id"]
                                 .as_str()
-                                .and_then(|id| tool_line.get(id));
-                            if let Some(Line::Tool { outcome: slot, .. }) =
-                                at.and_then(|&i| lines.get_mut(i))
+                                .and_then(|id| tool_entry.get(id));
+                            if let Some(Entry::Tool { result, .. }) =
+                                at.and_then(|&i| entries.get_mut(i))
                             {
-                                *slot = Some(outcome);
+                                *result = Some(ToolResult {
+                                    is_error: block["is_error"] == true,
+                                    text: block_text(&block["content"]),
+                                });
                             }
                         }
                         _ => {}
@@ -143,69 +165,102 @@ pub fn condense(raw: &[u8], cfg: &CondenserConfig) -> Condensed {
             Some("assistant") => {
                 for block in content.as_array().into_iter().flatten() {
                     match block["type"].as_str() {
-                        Some("text") => lines.push(Line::Plain(format!(
-                            "[claude] {}",
-                            block["text"].as_str().unwrap_or_default()
-                        ))),
+                        Some("text") => entries.push(Entry::Claude(
+                            block["text"].as_str().unwrap_or_default().to_string(),
+                        )),
                         Some("thinking") => {
                             let text = block["thinking"].as_str().unwrap_or_default();
-                            if let Some(kept) = cfg.thinking.apply(text).filter(|t| !t.is_empty()) {
-                                lines.push(Line::Plain(format!("[thinking] {kept}")));
+                            if !text.is_empty() {
+                                entries.push(Entry::Thinking(text.to_string()));
                             }
                         }
                         Some("tool_use") => {
-                            let args: String = block["input"]
-                                .to_string()
-                                .chars()
-                                .take(ARGS_CHARS)
-                                .collect();
                             if let Some(id) = block["id"].as_str() {
-                                tool_line.insert(id.to_string(), lines.len());
+                                tool_entry.insert(id.to_string(), entries.len());
                             }
-                            lines.push(Line::Tool {
-                                call: format!(
-                                    "[tool] {} {args}",
-                                    block["name"].as_str().unwrap_or("?")
-                                ),
-                                outcome: None,
+                            entries.push(Entry::Tool {
+                                name: block["name"].as_str().unwrap_or("?").to_string(),
+                                input: block["input"].clone(),
+                                result: None,
                             });
                         }
                         _ => {}
                     }
                 }
             }
-            Some("queue-operation") if cfg.queue && entry["operation"] == "enqueue" => {
+            Some("queue-operation") if entry["operation"] == "enqueue" => {
                 if let Some(text) = entry["content"].as_str() {
-                    lines.push(Line::Queued(text.to_string()));
+                    entries.push(Entry::Queued(text.to_string()));
                 }
             }
             _ => {}
         }
     }
+    Parsed {
+        entries,
+        consumed,
+        user_prompts,
+    }
+}
 
+/// The text the fast-lane engine reads: `parsed` with `cfg`'s cuts applied.
+pub fn render(parsed: &Parsed, cfg: &CondenserConfig) -> String {
+    let prompts: HashSet<&str> = parsed
+        .entries
+        .iter()
+        .filter_map(|e| match e {
+            Entry::You(text) => Some(text.trim()),
+            _ => None,
+        })
+        .collect();
     let mut text = String::new();
-    for line in &lines {
-        match line {
-            Line::Plain(s) => text.push_str(s),
-            Line::Tool { call, outcome } => {
-                text.push_str(call);
-                text.push_str(" → ");
-                text.push_str(outcome.as_deref().unwrap_or("(no result yet)"));
+    for entry in &parsed.entries {
+        match entry {
+            Entry::You(s) => {
+                text.push_str("[you] ");
+                text.push_str(s);
+            }
+            Entry::Claude(s) => {
+                text.push_str("[claude] ");
+                text.push_str(s);
+            }
+            Entry::Thinking(s) => match cfg.thinking.apply(s).filter(|t| !t.is_empty()) {
+                Some(kept) => {
+                    text.push_str("[thinking] ");
+                    text.push_str(&kept);
+                }
+                None => continue,
+            },
+            Entry::Tool {
+                name,
+                input,
+                result,
+            } => {
+                let args: String = input.to_string().chars().take(ARGS_CHARS).collect();
+                text.push_str(&format!("[tool] {name} {args} → "));
+                match result {
+                    None => text.push_str("(no result yet)"),
+                    Some(r) if r.is_error => {
+                        let cut: String = r.text.chars().take(ERROR_CHARS).collect();
+                        text.push_str(&format!("ERROR: {cut}"));
+                    }
+                    Some(r) => text.push_str(
+                        &cfg.ok_output
+                            .apply(&r.text)
+                            .map_or("ok".to_string(), |t| format!("ok: {t}")),
+                    ),
+                }
             }
             // A queued prompt that was later delivered already appears as a `[you]` line.
-            Line::Queued(s) if prompts.contains(s.trim()) => continue,
-            Line::Queued(s) => {
+            Entry::Queued(s) if !cfg.queue || prompts.contains(s.trim()) => continue,
+            Entry::Queued(s) => {
                 text.push_str("[queued] ");
                 text.push_str(s);
             }
         }
         text.push('\n');
     }
-    Condensed {
-        text,
-        consumed,
-        user_prompts,
-    }
+    text
 }
 
 #[cfg(test)]
@@ -431,6 +486,46 @@ mod tests {
         );
         let orphan = jsonl(&[result("t0", json!("from an earlier slice"), Some(true))]);
         assert_eq!(condense(&orphan, &BASE).text, "");
+    }
+
+    #[test]
+    fn parse_keeps_what_render_cuts() {
+        let long = "x".repeat(400);
+        let raw = jsonl(&[
+            user("run the tests"),
+            calls(
+                "t1",
+                "Bash",
+                json!({"command": format!("cargo test {long}")}),
+            ),
+            result(
+                "t1",
+                json!(format!("Exit code 101\nerror: {long}")),
+                Some(true),
+            ),
+        ]);
+        let parsed = parse(&raw);
+        assert_eq!(parsed.user_prompts, 1);
+        assert_eq!(parsed.consumed, raw.len());
+        let Entry::Tool {
+            name,
+            input,
+            result: Some(r),
+        } = &parsed.entries[1]
+        else {
+            panic!("the second entry is the tool call");
+        };
+        assert_eq!(name, "Bash");
+        assert_eq!(
+            input["command"].as_str().unwrap().len(),
+            "cargo test ".len() + 400
+        );
+        assert!(r.is_error);
+        assert_eq!(r.text.len(), "Exit code 101\nerror: ".len() + 400);
+        assert_eq!(
+            render(&parsed, &CondenserConfig::default()),
+            condense(&raw, &CondenserConfig::default()).text
+        );
     }
 
     #[test]
