@@ -5,9 +5,46 @@ use crate::{
 };
 use anyhow::Context;
 use chrono::{DateTime, Utc};
-use harness_core::condenser::condense;
+use harness_core::condenser::{CondenserConfig, condense};
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// What `harness condense` prints.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Sizes {
+    pub raw_bytes: usize,
+    pub condensed_bytes: usize,
+    pub user_prompts: usize,
+}
+
+/// Condenses one whole transcript and reports its sizes. The text itself goes only to `out`,
+/// a private file the caller asked for and deletes (the ablation's judge reads it).
+pub fn condense_file(
+    transcript: &Path,
+    cfg: &CondenserConfig,
+    out: Option<&Path>,
+) -> anyhow::Result<Sizes> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let raw = std::fs::read(transcript)
+        .with_context(|| format!("could not read {}", transcript.display()))?;
+    let condensed = condense(&raw, cfg);
+    if let Some(path) = out {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
+            .with_context(|| format!("could not write {}", path.display()))?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        std::io::Write::write_all(&mut file, condensed.text.as_bytes())?;
+    }
+    Ok(Sizes {
+        raw_bytes: condensed.consumed,
+        condensed_bytes: condensed.text.len(),
+        user_prompts: condensed.user_prompts,
+    })
+}
 
 /// What `harness engine-run` prints: sizes and the engine's record, never transcript text (rule 2).
 #[derive(Debug, Serialize)]
@@ -55,7 +92,7 @@ pub fn engine_run(
 mod tests {
     use super::*;
     use crate::adapters::engine::fake::fake_claude;
-    use harness_core::condenser::CondenserConfig;
+    use harness_core::condenser::Keep;
 
     const SMOKE: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -78,6 +115,60 @@ mod tests {
         for dropped in ["turn-bookkeeping", "local-command-caveat", "c3ludGhldGlj"] {
             assert!(!out.text.contains(dropped), "{dropped}");
         }
+    }
+
+    /// The harness's own checks (run matrix, grading, gate, decision rule) are Python; this
+    /// keeps them in the gate. No model, server or database is used.
+    #[test]
+    fn the_ablation_harness_passes_its_own_tests() {
+        let script = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../evals/condenser/test_ablation.py"
+        );
+        let out = std::process::Command::new("python3")
+            .args(["-I", script])
+            .output()
+            .expect("python3 runs the ablation harness, so it must be installed");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[test]
+    fn condense_file_reports_sizes_and_writes_the_text_only_where_asked() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let raw_len = std::fs::metadata(SMOKE).unwrap().len() as usize;
+        let base = condense_file(Path::new(SMOKE), &CondenserConfig::default(), None).unwrap();
+        assert_eq!((base.raw_bytes, base.user_prompts), (raw_len, 3));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        assert_eq!(
+            serde_json::to_value(&base).unwrap(),
+            serde_json::json!({"raw_bytes": raw_len, "condensed_bytes": base.condensed_bytes, "user_prompts": 3})
+        );
+
+        let out = dir.path().join("session.md");
+        std::fs::write(&out, "x".repeat(100_000)).unwrap();
+        std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let rich = CondenserConfig {
+            thinking: Keep::Full,
+            ..CondenserConfig::default()
+        };
+        let sizes = condense_file(Path::new(SMOKE), &rich, Some(&out)).unwrap();
+        assert!(sizes.condensed_bytes > base.condensed_bytes);
+        let text = std::fs::read_to_string(&out).unwrap();
+        assert_eq!(text.len(), sizes.condensed_bytes);
+        assert!(text.contains("[thinking] The orders crate has integration tests"));
+        let mode = std::fs::metadata(&out).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        let err = condense_file(&dir.path().join("gone.jsonl"), &rich, None).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!("could not read {}", dir.path().join("gone.jsonl").display())
+        );
     }
 
     #[test]

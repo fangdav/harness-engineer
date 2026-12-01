@@ -1,0 +1,64 @@
+{
+  "slug": "inventory-sync",
+  "seed": null,
+  "lessons": [
+    {
+      "kind": "L-talk",
+      "token": "maple-signal-52",
+      "arms": [
+        "a0",
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-error",
+      "token": "nectar-bridge-64",
+      "arms": [
+        "a0",
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-queue",
+      "token": "onyx-meadow-31",
+      "arms": [
+        "a1",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-think",
+      "token": "pearl-thicket-19",
+      "arms": [
+        "a2",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-ok-near",
+      "token": "quartz-willow-76",
+      "arms": [
+        "a3",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-ok-far",
+      "token": "russet-beacon-45",
+      "arms": [
+        "a5"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "slug": "shipping-labels",
+  "seed": null,
+  "lessons": [
+    {
+      "kind": "L-talk",
+      "token": "sable-current-88",
+      "arms": [
+        "a0",
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-error",
+      "token": "tawny-summit-26",
+      "arms": [
+        "a0",
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-queue",
+      "token": "umber-drift-71",
+      "arms": [
+        "a1",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-think",
+      "token": "violet-cairn-34",
+      "arms": [
+        "a2",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-ok-near",
+      "token": "wren-harvest-59",
+      "arms": [
+        "a3",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-ok-far",
+      "token": "xenon-pasture-03",
+      "arms": [
+        "a5"
+      ]
+    }
+  ]
+}

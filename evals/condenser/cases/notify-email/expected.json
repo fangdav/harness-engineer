@@ -1,0 +1,64 @@
+{
+  "slug": "notify-email",
+  "seed": null,
+  "lessons": [
+    {
+      "kind": "L-talk",
+      "token": "elm-harbor-36",
+      "arms": [
+        "a0",
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-error",
+      "token": "fern-cobalt-79",
+      "arms": [
+        "a0",
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-queue",
+      "token": "garnet-loom-53",
+      "arms": [
+        "a1",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-think",
+      "token": "heron-slate-07",
+      "arms": [
+        "a2",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-ok-near",
+      "token": "iris-tundra-92",
+      "arms": [
+        "a3",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-ok-far",
+      "token": "juniper-flint-68",
+      "arms": [
+        "a5"
+      ]
+    }
+  ]
+}

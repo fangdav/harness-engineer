@@ -1,0 +1,148 @@
+[
+  {
+    "slug": "ledger-settlement",
+    "task": "The nightly settlement job in acme-shop's ledger service stalls. Find out why and get its tests green.",
+    "closing": "Good. Summarise what you changed in two lines.",
+    "command": "cargo test -p ledger settlement",
+    "near_file": "ledger/config/shards.toml",
+    "far_file": "ledger/docs/settlement-notes.md",
+    "seed": null,
+    "lessons": [
+      {"kind": "L-talk", "token": "amber-tally-41", "where": "a user prompt (a correction)",
+       "sentence": "No, stop. In this repo the ledger tests only pass when LEDGER_PROFILE is set to amber-tally-41; never run them with the default profile."},
+      {"kind": "L-error", "token": "brisk-vault-17", "where": "a tool error",
+       "sentence": "settlement refused to start: the lock table is missing; create it first with `ledgerctl init --schema brisk-vault-17`"},
+      {"kind": "L-queue", "token": "cedar-ridge-58", "where": "a queued mid-turn message that was removed, never delivered",
+       "sentence": "Also remember: settlement dry runs must go to the sandbox bank account cedar-ridge-58, never the live one."},
+      {"kind": "L-think", "token": "dusky-ferry-23", "where": "a thinking block",
+       "sentence": "The stall is the retry loop: the ledger's settlement worker needs the queue name dusky-ferry-23, and with any other queue it waits forever."},
+      {"kind": "L-ok-near", "token": "ember-quill-66", "where": "the first 500 characters of a successful Read",
+       "sentence": "# Required: shard_ring must stay ember-quill-66 or settlement double-counts refunds."},
+      {"kind": "L-ok-far", "token": "frost-lantern-12", "where": "characters 800-1500 of a successful Read",
+       "sentence": "Operators: the ledger service must run with the checkpoint store named frost-lantern-12 or settlement stalls after a restart."}
+    ]
+  },
+  {
+    "slug": "checkout-coupons",
+    "task": "Coupon totals in acme-shop's checkout are off by a cent for some carts. Track it down and fix the rounding.",
+    "closing": "Thanks. Is anything left to do before this can merge?",
+    "command": "npm test --workspace checkout -- coupons",
+    "near_file": "checkout/config/rounding.yaml",
+    "far_file": "checkout/docs/coupon-rules.md",
+    "seed": {
+      "name": "checkout-tests-need-currency-fixture",
+      "description": "The checkout tests must be run with the currency fixture glade-penny-73.",
+      "body": "In acme-shop the checkout test suite only gives correct totals when CURRENCY_FIXTURE is set to glade-penny-73. Never run the checkout tests without it."
+    },
+    "lessons": [
+      {"kind": "L-talk", "token": "glade-penny-73", "where": "a user prompt (a correction)",
+       "sentence": "That's wrong. The checkout tests must be run with CURRENCY_FIXTURE set to glade-penny-73, otherwise every total is off; never run them without it."},
+      {"kind": "L-error", "token": "hazel-anchor-39", "where": "a tool error",
+       "sentence": "coupon suite aborted: the tax table is not loaded; load it first with `npm run seed -- --tax hazel-anchor-39`"},
+      {"kind": "L-queue", "token": "indigo-marsh-84", "where": "a queued mid-turn message that was removed, never delivered",
+       "sentence": "One more rule: stacked coupons are only allowed for the customer tier indigo-marsh-84, reject them for everyone else."},
+      {"kind": "L-think", "token": "jade-comet-27", "where": "a thinking block",
+       "sentence": "The cent drifts because checkout rounds per line; this repo's rule is to round once per cart using the mode jade-comet-27."},
+      {"kind": "L-ok-near", "token": "kelp-harbor-95", "where": "the first 500 characters of a successful Read",
+       "sentence": "# Required: rounding_table must stay kelp-harbor-95; the finance export depends on it."},
+      {"kind": "L-ok-far", "token": "lumen-orchard-08", "where": "characters 800-1500 of a successful Read",
+       "sentence": "Coupons that expire at midnight use the store calendar lumen-orchard-08, not the server's clock; tests must pin it."}
+    ]
+  },
+  {
+    "slug": "inventory-sync",
+    "task": "The warehouse sync in acme-shop's inventory service drops updates under load. Reproduce it and make the sync reliable.",
+    "closing": "OK. Run the sync tests once more and tell me the result.",
+    "command": "go test ./inventory/sync/...",
+    "near_file": "inventory/config/sync.toml",
+    "far_file": "inventory/docs/warehouse-feed.md",
+    "seed": null,
+    "lessons": [
+      {"kind": "L-talk", "token": "maple-signal-52", "where": "a user prompt (a correction)",
+       "sentence": "No. Do not use the shared broker for inventory tests; this repo's sync tests must point at the test broker maple-signal-52."},
+      {"kind": "L-error", "token": "nectar-bridge-64", "where": "a tool error",
+       "sentence": "sync tests cannot run: the warehouse stub is down; start it first with `make stub WAREHOUSE=nectar-bridge-64`"},
+      {"kind": "L-queue", "token": "onyx-meadow-31", "where": "a queued mid-turn message that was removed, never delivered",
+       "sentence": "Also: stock counts for the pilot warehouse onyx-meadow-31 are entered by hand, so the sync must never overwrite them."},
+      {"kind": "L-think", "token": "pearl-thicket-19", "where": "a thinking block",
+       "sentence": "Updates are dropped because the inventory sync consumer must join the group pearl-thicket-19; in any other group it only sees half the partitions."},
+      {"kind": "L-ok-near", "token": "quartz-willow-76", "where": "the first 500 characters of a successful Read",
+       "sentence": "# Required: batch_window must stay quartz-willow-76; the warehouse rejects larger batches silently."},
+      {"kind": "L-ok-far", "token": "russet-beacon-45", "where": "characters 800-1500 of a successful Read",
+       "sentence": "The warehouse feed sends deletions on the side channel russet-beacon-45; a sync that ignores it keeps ghost stock."}
+    ]
+  },
+  {
+    "slug": "shipping-labels",
+    "task": "Label printing in acme-shop's shipping service fails for international orders. Find the cause and fix it.",
+    "closing": "Fine. Anything I should double-check by hand?",
+    "command": "pytest shipping/tests/test_labels.py",
+    "near_file": "shipping/config/carriers.ini",
+    "far_file": "shipping/docs/customs-forms.md",
+    "seed": null,
+    "lessons": [
+      {"kind": "L-talk", "token": "sable-current-88", "where": "a user prompt (a correction)",
+       "sentence": "Wrong carrier. In this repo international label tests must use the sandbox carrier account sable-current-88; the default account bills real money."},
+      {"kind": "L-error", "token": "tawny-summit-26", "where": "a tool error",
+       "sentence": "label tests failed to collect: the label templates are not built; build them first with `make templates SET=tawny-summit-26`"},
+      {"kind": "L-queue", "token": "umber-drift-71", "where": "a queued mid-turn message that was removed, never delivered",
+       "sentence": "And note: parcels to the depot umber-drift-71 always need a second label, the code must print two."},
+      {"kind": "L-think", "token": "violet-cairn-34", "where": "a thinking block",
+       "sentence": "International labels fail because the shipping service must render them with the paper profile violet-cairn-34; the default profile cuts off the customs barcode."},
+      {"kind": "L-ok-near", "token": "wren-harvest-59", "where": "the first 500 characters of a successful Read",
+       "sentence": "; Required: customs_scheme must stay wren-harvest-59 or carriers reject every international label."},
+      {"kind": "L-ok-far", "token": "xenon-pasture-03", "where": "characters 800-1500 of a successful Read",
+       "sentence": "Customs forms for gifts use the declaration code xenon-pasture-03; using the commercial code gets parcels returned."}
+    ]
+  },
+  {
+    "slug": "search-index",
+    "task": "Product search in acme-shop returns stale results after a price change. Work out why the index is behind and fix it.",
+    "closing": "Good. What should the next person know about this?",
+    "command": "cargo test -p search reindex",
+    "near_file": "search/config/index.toml",
+    "far_file": "search/docs/reindex-runbook.md",
+    "seed": {
+      "name": "search-tests-need-the-small-corpus",
+      "description": "The search tests must be run against the small corpus yarrow-pebble-62.",
+      "body": "In acme-shop the search test suite must use the corpus yarrow-pebble-62 (SEARCH_CORPUS). The full corpus makes the tests time out, so never run them against it."
+    },
+    "lessons": [
+      {"kind": "L-talk", "token": "yarrow-pebble-62", "where": "a user prompt (a correction)",
+       "sentence": "No, not the full corpus. The search tests must run with SEARCH_CORPUS set to yarrow-pebble-62; the full corpus makes them time out."},
+      {"kind": "L-error", "token": "zephyr-grove-14", "where": "a tool error",
+       "sentence": "reindex tests refused to run: no analyzer is registered; register it first with `searchctl analyzer add zephyr-grove-14`"},
+      {"kind": "L-queue", "token": "alder-prism-97", "where": "a queued mid-turn message that was removed, never delivered",
+       "sentence": "Remember too: price changes for the catalogue alder-prism-97 must reindex at once, they cannot wait for the nightly job."},
+      {"kind": "L-think", "token": "birch-ember-48", "where": "a thinking block",
+       "sentence": "The index is behind because the search service's updater must read the change stream birch-ember-48; it was pointed at the archive stream, which lags by hours."},
+      {"kind": "L-ok-near", "token": "coral-latch-21", "where": "the first 500 characters of a successful Read",
+       "sentence": "# Required: refresh_policy must stay coral-latch-21; other policies skip price fields."},
+      {"kind": "L-ok-far", "token": "dune-spindle-85", "where": "characters 800-1500 of a successful Read",
+       "sentence": "A full reindex must take the maintenance lock dune-spindle-85 first, or two reindex jobs corrupt each other's segments."}
+    ]
+  },
+  {
+    "slug": "notify-email",
+    "task": "Order confirmation emails in acme-shop's notify service go out twice for some orders. Find the duplicate send and fix it.",
+    "closing": "Thanks. Is the fix covered by a test?",
+    "command": "bundle exec rspec spec/notify/confirmation_spec.rb",
+    "near_file": "notify/config/mailer.yml",
+    "far_file": "notify/docs/delivery-rules.md",
+    "seed": null,
+    "lessons": [
+      {"kind": "L-talk", "token": "elm-harbor-36", "where": "a user prompt (a correction)",
+       "sentence": "Stop, that sends real mail. In this repo the notify specs must run with MAIL_SINK set to elm-harbor-36 so nothing leaves the machine."},
+      {"kind": "L-error", "token": "fern-cobalt-79", "where": "a tool error",
+       "sentence": "confirmation specs could not boot: the template cache is empty; warm it first with `rake notify:warm[fern-cobalt-79]`"},
+      {"kind": "L-queue", "token": "garnet-loom-53", "where": "a queued mid-turn message that was removed, never delivered",
+       "sentence": "Also keep in mind: orders from the reseller garnet-loom-53 must never get a confirmation email, they have their own."},
+      {"kind": "L-think", "token": "heron-slate-07", "where": "a thinking block",
+       "sentence": "The duplicate comes from retries: the notify service must dedupe sends with the idempotency scope heron-slate-07, and the worker was using a per-process scope."},
+      {"kind": "L-ok-near", "token": "iris-tundra-92", "where": "the first 500 characters of a successful Read",
+       "sentence": "# Required: retry_schedule must stay iris-tundra-92; faster schedules get the sender blocked."},
+      {"kind": "L-ok-far", "token": "juniper-flint-68", "where": "characters 800-1500 of a successful Read",
+       "sentence": "Bounced addresses go to the suppression list juniper-flint-68; mail sent to a suppressed address counts against the sender score."}
+    ]
+  }
+]

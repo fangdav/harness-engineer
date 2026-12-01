@@ -78,23 +78,50 @@ enum Cmd {
         /// Use this server and the key in HARNESS_API_KEY instead of the saved settings
         #[arg(long)]
         server: Option<String>,
-        #[arg(long)]
-        queue: bool,
-        #[arg(long, default_value = "off")]
-        thinking: Keep,
-        #[arg(long, default_value = "off")]
-        ok_output: Keep,
+        #[command(flatten)]
+        keep: CondenserFlags,
         /// Use this `claude` instead of the configured one (tests and the ablation's dry run)
         #[arg(long)]
         claude_path: Option<std::path::PathBuf>,
         #[arg(required = true)]
         transcripts: Vec<std::path::PathBuf>,
     },
+    /// Developer command: print the sizes of one condensed transcript, never its text
+    #[command(hide = true)]
+    Condense {
+        transcript: std::path::PathBuf,
+        #[command(flatten)]
+        keep: CondenserFlags,
+        /// Also write the condensed text to this file (mode 0600)
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
     /// Agent hook entry points (installed by `harness setup`)
     Hook {
         #[command(subcommand)]
         event: HookEvent,
     },
+}
+
+/// What the condenser keeps beyond the base format: the ablation's arms.
+#[derive(clap::Args)]
+struct CondenserFlags {
+    #[arg(long)]
+    queue: bool,
+    #[arg(long, default_value = "off")]
+    thinking: Keep,
+    #[arg(long, default_value = "off")]
+    ok_output: Keep,
+}
+
+impl From<CondenserFlags> for CondenserConfig {
+    fn from(flags: CondenserFlags) -> Self {
+        CondenserConfig {
+            queue: flags.queue,
+            thinking: flags.thinking,
+            ok_output: flags.ok_output,
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -230,18 +257,12 @@ async fn main() -> anyhow::Result<()> {
         Cmd::EngineRun {
             project,
             server,
-            queue,
-            thinking,
-            ok_output,
+            keep,
             claude_path,
             transcripts,
         } => {
             let mut lane = settings::load_fast_lane(&home)?;
-            lane.condenser = CondenserConfig {
-                queue,
-                thinking,
-                ok_output,
-            };
+            lane.condenser = keep.into();
             if let Some(path) = claude_path {
                 lane.claude_path = path;
             }
@@ -272,6 +293,15 @@ async fn main() -> anyhow::Result<()> {
             if !report.engine.ok() {
                 std::process::exit(1);
             }
+        }
+        Cmd::Condense {
+            transcript,
+            keep,
+            out,
+        } => {
+            let sizes =
+                commands::engine_run::condense_file(&transcript, &keep.into(), out.as_deref())?;
+            println!("{}", serde_json::to_string(&sizes)?);
         }
         Cmd::Hook { .. } => unreachable!("handled above"),
     }

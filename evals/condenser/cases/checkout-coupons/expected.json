@@ -1,0 +1,64 @@
+{
+  "slug": "checkout-coupons",
+  "seed": "checkout-tests-need-currency-fixture",
+  "lessons": [
+    {
+      "kind": "L-talk",
+      "token": "glade-penny-73",
+      "arms": [
+        "a0",
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-error",
+      "token": "hazel-anchor-39",
+      "arms": [
+        "a0",
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-queue",
+      "token": "indigo-marsh-84",
+      "arms": [
+        "a1",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-think",
+      "token": "jade-comet-27",
+      "arms": [
+        "a2",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-ok-near",
+      "token": "kelp-harbor-95",
+      "arms": [
+        "a3",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-ok-far",
+      "token": "lumen-orchard-08",
+      "arms": [
+        "a5"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "slug": "ledger-settlement",
+  "seed": null,
+  "lessons": [
+    {
+      "kind": "L-talk",
+      "token": "amber-tally-41",
+      "arms": [
+        "a0",
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-error",
+      "token": "brisk-vault-17",
+      "arms": [
+        "a0",
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-queue",
+      "token": "cedar-ridge-58",
+      "arms": [
+        "a1",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-think",
+      "token": "dusky-ferry-23",
+      "arms": [
+        "a2",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-ok-near",
+      "token": "ember-quill-66",
+      "arms": [
+        "a3",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-ok-far",
+      "token": "frost-lantern-12",
+      "arms": [
+        "a5"
+      ]
+    }
+  ]
+}

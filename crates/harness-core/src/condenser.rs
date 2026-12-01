@@ -440,4 +440,56 @@ mod tests {
         assert_eq!("500".parse::<Keep>(), Ok(Keep::Chars(500)));
         assert!("lots".parse::<Keep>().is_err());
     }
+
+    /// The ablation's synthetic set means what `condenser-ablation.md` says only if this holds.
+    /// The arms here are the ones in that file and in `evals/condenser/ablation.py`.
+    #[test]
+    fn synthetic_cases_expose_each_lesson_only_to_its_arms() {
+        let arm = |queue, thinking, ok_output| CondenserConfig {
+            queue,
+            thinking,
+            ok_output,
+        };
+        let arms = [
+            ("a0", BASE),
+            ("a1", arm(true, Keep::Off, Keep::Off)),
+            ("a2", arm(false, Keep::Full, Keep::Off)),
+            ("a3", arm(false, Keep::Off, Keep::Chars(500))),
+            ("a4", arm(true, Keep::Full, Keep::Chars(500))),
+            ("a5", arm(true, Keep::Full, Keep::Chars(2000))),
+        ];
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../evals/condenser/cases");
+        let mut seen = Vec::new();
+        for entry in std::fs::read_dir(root).unwrap() {
+            let dir = entry.unwrap().path();
+            let raw = std::fs::read(dir.join("transcript.jsonl")).unwrap();
+            let expected: Value =
+                serde_json::from_slice(&std::fs::read(dir.join("expected.json")).unwrap()).unwrap();
+            let slug = expected["slug"].as_str().unwrap();
+            let lessons = expected["lessons"].as_array().unwrap();
+            assert_eq!(lessons.len(), 6, "{slug}");
+            for (name, cfg) in &arms {
+                let out = condense(&raw, cfg);
+                assert_eq!((out.user_prompts, out.consumed), (3, raw.len()), "{slug}");
+                for lesson in lessons {
+                    let token = lesson["token"].as_str().unwrap();
+                    let visible = lesson["arms"].as_array().unwrap().iter().any(|a| a == name);
+                    assert_eq!(
+                        out.text.contains(token),
+                        visible,
+                        "{slug}: {} under {name}",
+                        lesson["kind"]
+                    );
+                    seen.push(token.to_string());
+                }
+            }
+        }
+        seen.sort();
+        seen.dedup();
+        assert_eq!(
+            seen.len(),
+            36,
+            "6 sessions of 6 lessons, every token unique"
+        );
+    }
 }

@@ -1,0 +1,64 @@
+{
+  "slug": "search-index",
+  "seed": "search-tests-need-the-small-corpus",
+  "lessons": [
+    {
+      "kind": "L-talk",
+      "token": "yarrow-pebble-62",
+      "arms": [
+        "a0",
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-error",
+      "token": "zephyr-grove-14",
+      "arms": [
+        "a0",
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-queue",
+      "token": "alder-prism-97",
+      "arms": [
+        "a1",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-think",
+      "token": "birch-ember-48",
+      "arms": [
+        "a2",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-ok-near",
+      "token": "coral-latch-21",
+      "arms": [
+        "a3",
+        "a4",
+        "a5"
+      ]
+    },
+    {
+      "kind": "L-ok-far",
+      "token": "dune-spindle-85",
+      "arms": [
+        "a5"
+      ]
+    }
+  ]
+}
