@@ -75,3 +75,15 @@ async fn schema_constraints_hold(db: PgPool) {
     .unwrap();
     assert_eq!((tables, with_rls), (8, 8));
 }
+
+#[sqlx::test(migrations = false)]
+async fn migrate_twice_is_a_no_op(db: PgPool) {
+    harness_server::admin::migrate(&db).await.unwrap();
+    harness_server::admin::migrate(&db).await.unwrap();
+    let applied: i64 =
+        sqlx::query_scalar("select count(*) from public._sqlx_migrations where success")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(applied, 1);
+}

@@ -154,7 +154,11 @@ pub async fn list(db: &PgPool) -> anyhow::Result<String> {
 }
 
 pub async fn migrate(db: &PgPool) -> anyhow::Result<()> {
-    sqlx::migrate!("../../migrations").run(db).await?;
+    let mut migrator = sqlx::migrate!("../../migrations");
+    // Unqualified, the table lands in `public` on the first run but in `harness` on later runs
+    // when the role is named `harness` (`search_path` starts with "$user"), so 0001 re-runs.
+    migrator.dangerous_set_table_name("public._sqlx_migrations");
+    migrator.run(db).await?;
     Ok(())
 }
 
