@@ -1,29 +1,305 @@
 # 04 — Menu-bar UI
 
-**Status:** Outline. Goals and constraints only, with no design yet. · **Date:** 2026-09-30 · **Depends on:** 02 (03 for proposals) · **Architecture:** `../00-architecture/spec.md`
+**Status:** Approved 2026-12-02 (owner pre-approved finished specs on 2026-12-01) · **Date:** 2026-12-02 · **Depends on:** 02 (status), 03 (proposals) · **Architecture:** `../00-architecture/spec.md` · **Plan:** [`plan.md`](plan.md)
+
+Claims are marked ✅ (verified in this session, with a `path:line`, a URL or a probe from §11), 📄 (cited by research) or ❓ (unverified, listed in §12), per rule 6. Line numbers are as of commit `0d60045`.
 
 ## 1. Goal
 
-Give each teammate a **small macOS menu-bar app** to see what the harness engineer is doing and act on it, without reading logs or markdown reports:
+**A small macOS menu-bar app that shows what harness is doing on this laptop and which harness pull requests wait for review.** The owner's "done" for this part is: "the menu-bar app shows status and proposals".
 
-- **Status:** queue depth, runs today, last error, paused or running.
-- **Review:** "3 agents hit the same schema trap this week. Review the proposed fix?" The card shows the evidence (sessions, signals), the proposed change, and **Approve** (open or merge the PR) or **Reject** (close it with a reason, which becomes rejection memory for 03).
-- **Control:** pause and resume, and open the latest digest.
+v1 shows, and nothing more:
 
-## 2. Decided and known constraints
+- **Status.** Whether the daemon is running, paused or not running. Queue size. Today's runs and their reported cost. The last run and what it said. Warnings. When the nightly run last started and the last few things it did.
+- **Proposals.** Every open `harness` pull request on the repos this laptop has opted in to the nightly run: evidence count, title, kind, repo and number. A click opens it on GitHub.
+- **Control.** Pause and Resume.
 
-- **Built with Tauri 2** (Rust-native). 📄 Tray icon, launch at login via a LaunchAgent, notifications and a signed updater are first-party plugins (research §3a).
-- **It wraps the existing daemon.** No logic moves into the UI, which talks to the daemon and the server.
-- 📄 **Distribution needs Apple notarization**, which requires the $99/yr Apple Developer Program. Without it, macOS shows an "unverified developer" warning.
-- **UI principles are in `.agent/rules/design.md`:** evidence before claims, visible undo, plain language, quiet by default. Its functional invariants are still *proposed*, pending the product-principles negotiation (rule 7).
+The app is a **thin view**. It holds no rules of its own. Everything it shows is printed by the `harness` CLI as JSON, and every action it takes is a `harness` command.
 
-## 3. When to build it
+## 2. What the person sees
 
-When the volume of 03's proposals makes reviewing PRs and digests by hand tedious. Not before (rule 13).
+### In the menu bar (without opening anything)
 
-## 4. Open questions
+One icon, and a number beside it when proposals wait.
 
-1. Approve means merge the PR, or only mark it ready for human merge?
-2. Does the UI show team-wide activity or only the local teammate's?
-3. Notifications: which events interrupt, versus a daily digest.
-4. An Apple Developer account: whose, and when.
+| Icon | When |
+|---|---|
+| `checkmark.circle` | Running, nothing wrong |
+| `pause.circle` | Paused, nothing wrong |
+| `exclamationmark.triangle.fill` | The daemon is not running, the last run failed, there is a warning, a repo could not be read, or `harness` itself could not be run |
+| `circle.dotted` | Not checked yet (the first moment after launch) |
+
+### In the panel (after a click)
+
+| Line | Example | Comes from |
+|---|---|---|
+| Daemon | "Running" · "Paused. No runs start until you resume. Sessions keep queuing." · "Not running. Run `harness setup` in a terminal to start it." (red) | `daemon`, §4 |
+| Queue | "Queue: 2 waiting (1 due now, 1 retrying after a failure)" | `waiting`, `due`, `retrying` |
+| Today | "Today: 3 of 20 runs, reported cost $0.42" | `runs_today`, `daily_cap`, `cost_today_usd` |
+| Last run | "Last run: 2 Dec 2026 at 10:14, acme-shop, ok" then "filed: orders-tests-need-db-feature". Red when it failed. | `last_run` |
+| Warnings | "condensed output is far smaller than usual; run `harness doctor`" (orange) | `warnings` |
+| Nightly | "Nightly: last started by the daemon on 2026-12-02", then up to five small grey lines such as "acme-shop skipped: in PR #12 (closed)". Left out when there has been no nightly run. | `nightly_last`, `nightly_actions` |
+| Proposals | Heading "Proposals waiting for review (1)" or "No proposals waiting". One row each: "Seen in 2 sessions · acme/shop #14", then the title, then the kind. | `harness proposals --json`, §4 |
+| Problems | "acme/docs: gh pr list: …" (red) | `problems` |
+| Buttons | **Pause** or **Resume**, and **Quit** | `harness pause`, `harness resume` |
+
+The wording of the status lines follows `harness status` (✅ `crates/harness-cli/src/commands/status.rs:73`), so the terminal and the app say the same thing (`design.md` principle 5, ✅ `.agent/rules/design.md:15`).
+
+## 3. How it is built
+
+```
+┌──────────────── Harness.app (Swift, about 340 lines) ───────────────┐
+│  icon + count  ◄── Glance ◄── Model ◄── Harness.run(["status","--json"])     every 30 s
+│  panel                                ◄── Harness.run(["proposals","--json"]) every 10 min, and on open
+│  Pause / Resume ─────────────────────► Harness.run(["pause"]) / (["resume"])
+└──────────────────────────────┬──────────────────────────────────────┘
+                               │ runs the `harness` binary, reads its stdout
+┌──────────────────────────────▼──────────────── harness CLI (Rust) ──┐
+│  status --json     → the queue, runs.jsonl, nightly.jsonl, the paused marker, launchctl
+│  proposals --json  → [slow_lane] repos → git remote → gh pr list --label harness --state open
+│  pause / resume    → ~/.harness/state/paused
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+- **Two new CLI outputs, one new adapter function.** `harness status` gains `--json`. `harness proposals` is new, with `--json`. Both live in `harness-cli`. Nothing changes in `harness-core` or `harness-server`, and there is no new table or endpoint (rule 13, ✅ `AGENTS.md:45`).
+- **The app talks to nothing but the `harness` binary.** It makes no network call, reads no file under `~/.harness`, and never sees the API key.
+- **GitHub stays behind its one adapter** (rule 11, ✅ `AGENTS.md:40`). `gh` is run only by `crates/harness-cli/src/adapters/github.rs` (✅ `:1`). The new `open_prs` goes there.
+- **The app's code lives in `menubar/`**, a SwiftPM package at the repo root, beside `crates/`. It is not a Cargo crate, so rule 9 (✅ `AGENTS.md:38`) is not touched: the app depends on no crate and no crate depends on it.
+
+### Where the data already is
+
+| Shown | Already computed at |
+|---|---|
+| Running, paused or not running | ✅ `status.rs:39`–`46` (the paused marker and `launchctl print`); the three-way choice is at ✅ `status.rs:74`–`80` |
+| Queue counts | ✅ `status.rs:47`–`52` |
+| Today's runs and reported cost | ✅ `status.rs:53`–`58`, from `runs.jsonl` (✅ `crates/harness-cli/src/daemon/state.rs:152`, `:175`) |
+| Last run | ✅ `status.rs:59`–`66` |
+| Tripwire warning | ✅ `status.rs:67`, text at ✅ `status.rs:101` |
+| Nightly lines | ✅ `status.rs:68`–`69`: the day from `state::nightly_last` (✅ `state.rs:47`) and the last five actions from `slow::recent_actions` (✅ `crates/harness-cli/src/commands/slow.rs:206`), which reads `~/.harness/logs/nightly.jsonl` (✅ `slow.rs:133`) and leaves fingerprints out. Printed at ✅ `status.rs:104`–`112` |
+| Pause, resume | ✅ `status.rs:117`, `:122`; commands at ✅ `crates/harness-cli/src/main.rs:308`, `:312`. Pause also stops the nightly run (✅ `slow.rs:147`) |
+| Opted-in repos | ✅ `crates/harness-cli/src/settings.rs:304`, read by `load_slow_lane` at `:310` (`[slow_lane] repos`) |
+| A checkout's GitHub name | ✅ `crates/harness-cli/src/adapters/git.rs:40` (`origin_url`), ✅ `crates/harness-cli/src/slow_lane/mod.rs:141` (`repo_slug`) |
+| Harness PRs | ✅ `github.rs:64` lists them by the `harness` label (✅ `github.rs:10`). The fields asked for already include `url` (✅ `github.rs:11`–`12`), but `ListedPr` does not keep it (✅ `github.rs:31`–`41`) |
+| Kind | The `harness:<kind>` label (✅ `github.rs:104`; 03 spec ✅ `../03-slow-lane-signals/spec.md:258`) |
+| Evidence count | The trailer's `sessions` list (✅ `crates/harness-core/src/change.rs:263`–`267`, parsed at `:287`) |
+
+**Known limit.** "Running" means launchd has the job loaded (✅ `status.rs:40`–`46`), which is what `harness status` already reports. It does not prove the process is alive this second. launchd restarts it (`KeepAlive`, ✅ `crates/harness-cli/src/launchd.rs:19`).
+
+## 4. The JSON contracts
+
+One fixture file per contract, kept in `menubar/Tests/HarnessMenuBarTests/Fixtures/`. **The Rust test and the Swift test both read the same file**, so the two sides cannot drift apart without a test failing.
+
+### `harness status --json`
+
+```json
+{
+  "daemon": "running",
+  "paused": false,
+  "waiting": 2,
+  "due": 1,
+  "retrying": 1,
+  "runs_today": 3,
+  "daily_cap": 20,
+  "cost_today_usd": 0.42,
+  "last_run": {
+    "at": "2026-12-02T10:14:00Z",
+    "project": "acme-shop",
+    "ok": true,
+    "said": "filed: orders-tests-need-db-feature"
+  },
+  "warnings": [],
+  "nightly_last": null,
+  "nightly_actions": []
+}
+```
+
+- `daemon` is `running`, `paused` or `not_running`, chosen exactly as `render` chooses its text (✅ `status.rs:74`–`80`): not loaded wins over paused.
+- `paused` is the marker alone, so the button says the right thing even when the daemon is not running.
+- `last_run` is `null` when there has been no run. `at` is RFC 3339 **with whole seconds**. ✅ The real run log writes fractions of a second (probe N1), and ✅ Swift's `.iso8601` date decoding read the whole-second form in the prototype's test (probe S2). Whether it reads fractions is ❓, so the CLI does not send them.
+- `warnings` is a list of ready-to-show sentences. Today it holds at most the tripwire sentence (✅ `status.rs:101`).
+- `nightly_last` is the local date of the last nightly run the daemon started, as `YYYY-MM-DD`, or `null`. `nightly_actions` is the same ready-made lines `harness status` prints, oldest first.
+- It carries counts, costs, a project slug and memory names only, the same as `harness status` (rule 2; ✅ `status.rs:13`).
+
+### `harness proposals --json`
+
+```json
+{
+  "proposals": [
+    {
+      "repo": "acme/shop",
+      "number": 14,
+      "title": "Add the db feature rule",
+      "kind": "agents-rule-add",
+      "sessions": 2,
+      "url": "https://github.com/acme/shop/pull/14"
+    }
+  ],
+  "problems": [
+    { "repo": "acme/docs", "detail": "gh pr list: gh failed: gh: boom" }
+  ],
+  "note": null
+}
+```
+
+- It reads the checkouts under `[slow_lane] repos`, the same list the nightly run uses (✅ `slow.rs:152`).
+- For each one it runs `gh pr list --repo <owner/name> --label harness --state open --limit 100 --json <the existing fields>`.
+- **It never fails because of one repo.** A repo that cannot be read becomes a `problems` entry and the rest still list, the way a nightly run treats a repo (✅ `crates/harness-cli/src/slow_lane/nightly.rs:230`). The command exits 0.
+- `kind` is the change kind named by the PR's `harness:<kind>` label, or `unlabelled`.
+- `sessions` is how many session ids the trailer holds, or 0 when there is no trailer. A `stale-removal` has none by design.
+- `title` is text anyone with push access can write. It is cut to 200 characters as `list_prs` already does (✅ `github.rs:13`, `:58`, `:89`), and the app shows it as plain text, never as markdown.
+- `note` is a sentence to show quietly, or `null`. Today it is set only when no repo is listed: "no repo is listed under [slow_lane] repos in ~/.config/harness/config.toml". That is not a failure, so it does not turn the icon into a warning.
+- Without `--json` the command prints one line per pull request, for people at a terminal.
+
+### Refresh
+
+- Status: at launch, every 30 seconds, when the panel opens, and after Pause or Resume.
+- Proposals: at launch, every 10 minutes, and when the panel opens. It is the only call that goes to the network.
+
+### Finding `harness` and `gh`
+
+An app started from Finder or Login Items gets a short `PATH`. This is the same trap the daemon has (✅ `.agent/rules/debugging.md:23`); the daemon now passes a widened `PATH` to its own nightly commands (✅ `crates/harness-cli/src/commands/daemon.rs:222`).
+
+- The app looks for `harness` in `~/.cargo/bin`, `/opt/homebrew/bin` and `/usr/local/bin`, in that order. `HARNESS_BIN` overrides this, for tests.
+- It puts the same three folders at the front of the child's `PATH`, because `harness` runs `gh` by name (✅ `github.rs:16`–`21`).
+- ✅ Probe S4: started with an empty environment, the prototype still ran its `harness` and gave it `PATH=~/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`.
+- If `harness` is not found, the panel says so and names the three folders.
+
+## 5. The UI shell
+
+**Decision: a native Swift `MenuBarExtra` app, built with SwiftPM, with no dependencies.**
+
+What is installed on this Mac (probe T1): Swift 6.4.2, Xcode 27.2, Node 24.5.0, cargo 1.100.0, gh 2.82.0. `cargo tauri` is **not** installed. No menu-bar host such as SwiftBar or xbar is in `/Applications`.
+
+| Option | New code | New dependencies | Builds here today | Why or why not |
+|---|---|---|---|---|
+| (a) Tauri 2 tray app | Rust commands, plus an HTML/CSS/JS front end, plus Tauri config | The Tauri CLI (not installed), the `tauri` crate tree, a web view | No, not without installing the CLI | The UI would be web code, a third language here. The owner would not be writing more Rust, only more glue. The heaviest build of the three. |
+| **(b) Swift `MenuBarExtra`** | ✅ 340 lines of Swift in the prototype (probe S1) | **None.** SwiftUI ships with macOS. | ✅ Yes (probes S1–S4) | The system's own API for exactly this. Light and dark mode, larger text and contrast come from system colours. All the rules stay in Rust. |
+| (c1) Rust `tray-icon` + `tao` inside the workspace | About the same amount, in Rust | ✅ 93 more crates in the tree (probe R1) | Not tried | Stays in Rust and inside the cargo gate. But it gives a plain native menu only, pulls a large Objective-C bridge into the workspace, and its event-loop code is the macro-heavy kind `conventions.md` steers away from (✅ `.agent/rules/conventions.md:7`). |
+| (c2) A SwiftBar or xbar plugin script | The least: a short script | A third-party app every teammate must install and trust | No, none installed | Fewest lines, but it adds a moving part we do not control, and its layout, colours and refresh are that app's, not ours. |
+
+Reasons for (b), in order:
+
+1. **Fewest moving parts that we own end to end** (rule 12, ✅ `AGENTS.md:44`). No dependency to install, pin or update.
+2. **It is verified on this Mac today.** It builds, its tests pass, the bundle launches, and it runs `harness` from an empty environment.
+3. **It does not compete with the owner learning Rust.** Every rule (what counts as running, what a proposal is, the wording of warnings) stays in Rust and is tested there. The Swift is a view over JSON. A Tauri app would add JavaScript and a Rust tray would add Objective-C bridging; neither teaches plain Rust.
+4. **`design.md` asks for light and dark from the start.** System colours give both with one table.
+
+The cost, stated plainly: a second language and a second build tool in the repo. The cargo gate does not see `menubar/`. So changes under `menubar/` have their own gate, `swift test --package-path menubar` (plan Task 5 adds it to `AGENTS.md`).
+
+This **reopens** the earlier line "Built with Tauri 2" (rule 8). See decision 5.
+
+### Requirements
+
+- macOS 13 or newer. ✅ The prototype compiled for `arm64-apple-macos13.0` with `MenuBarExtra` (probe S1).
+- ✅ Builds with Xcode 27.2 installed. Whether the Command Line Tools alone are enough is ❓.
+
+## 6. Design
+
+How v1 meets `.agent/rules/design.md`:
+
+| Principle | In v1 |
+|---|---|
+| Evidence before claims (✅ `design.md:11`) | Each proposal row puts "Seen in N sessions" above the title. The full evidence table is one click away in the PR body. |
+| Undo is visible (✅ `design.md:12`) | Pause turns into Resume in the same place. Every harness PR body has a "How to undo" section (✅ `change.rs:421`), and the row's tooltip says so. |
+| Plain language (✅ `design.md:13`) | The lines read as sentences. No ids except the PR number a person would search for. |
+| Quiet by default (✅ `design.md:14`) | No notifications, no sounds, no badge animation. One icon and one number. |
+| Same content in every channel (✅ `design.md:15`) | The status lines mirror `harness status`. A proposal row shows fields in the PR's own order: why, then what. |
+| Failures are shown (✅ `design.md:26`, a proposed invariant) | A stopped daemon, a failed run, a warning, an unreadable repo and a missing `harness` each turn the icon into a warning and say why in the panel, in red or orange. |
+
+### Tokens
+
+**All colours, text styles, distances and icon names are in one file: `menubar/Sources/HarnessMenuBar/Tokens.swift`.** No view names a colour, font or number directly.
+
+- Colours are system colours only (`primary`, `secondary`, `green`, `orange`, `red`). The system swaps them for dark mode and for increased contrast, so there is one table, not two.
+- Text styles are system styles (`headline`, `body`, `caption`), so they follow the person's text size.
+- Icons are SF Symbols, which draw as template images in the menu bar.
+
+Light and dark are both checked by screenshot in acceptance D7.
+
+## 7. Install and start at login
+
+- **Install.** `bash menubar/bundle.sh` builds a release binary and wraps it in `~/Applications/Harness.app`. The bundle exists for two reasons: `LSUIElement` hides the Dock icon, and Login Items accepts an app.
+- **Start.** `open ~/Applications/Harness.app`.
+- **Start at login: v1 adds no code for it.** A person who wants it adds `Harness.app` once under System Settings → General → Login Items. See decision 7.
+- **No Apple Developer account and no notarization in v1.** Each teammate builds the app on their own Mac from the repo. See decision 4.
+
+## 8. Not in v1
+
+Each of these waits for a named reason, not a date.
+
+| Left out | Until |
+|---|---|
+| Approve, merge or reject buttons | The owner wants to act without leaving the app. GitHub's page already does all three (decision 1). |
+| Notifications | A real case where the icon and the count were missed (decision 3). |
+| Team-wide fast-lane activity | A server endpoint exists for it. None does, and v1 adds none (decision 2). |
+| "Open the latest digest" | Never, as written: 03 decided there is no digest file (✅ `../03-slow-lane-signals/spec.md:334`). |
+| A signed, downloadable app with an updater | Sub-project "Distribute" (decision 4). |
+| Registering itself as a login item | The app is signed (decision 7). |
+
+## 9. Testing
+
+| Surface | Kind | Covers |
+|---|---|---|
+| `status::json` | Rust unit test against the shared fixture | The whole JSON; not loaded beats paused; the tripwire becomes a warning; no run gives `null`; the nightly day and lines; whole seconds |
+| `github::open_prs` | Rust test with the existing fake `gh` (✅ `github.rs:203`) | The exact `gh` arguments; kind from the label; sessions from the trailer; a PR with no label or trailer |
+| `proposals::gather` | Rust unit test with a fake runner, against the shared fixture | A repo that fails does not stop the others; no listed repo is a note; a checkout with no GitHub remote is a problem |
+| Swift decoding | `swift test` against the same two fixtures | Both contracts decode; JSON in another shape is one plain sentence |
+| Finding `harness` | `swift test` | Order of the three folders; the override; none found |
+| `Glance` | `swift test` | Each icon state and the count |
+| The panel itself | Manual acceptance D1–D8, with screenshots | Rule: a UI change is verified by looking at it |
+
+Fixtures are synthetic (rule 3): the invented `acme-shop` project and `acme/shop` repo.
+
+## 10. Decision log
+
+All dated 2026-12-02. The owner's instruction of 2026-12-01 was to resolve each open question with a recorded reason and treat the finished spec as approved.
+
+| # | Question | Decision | Reason |
+|---|---|---|---|
+| 1 | Does Approve mean merge the PR, or only mark it ready? (was open question 1) | **Neither. v1 has no Approve or Reject. A click opens the PR on GitHub.** This narrows the earlier "Review" goal and says so (rule 8). | "Done" is "shows status and proposals". Merging is a high-risk act that `design.md` wants confirmed, and GitHub's page already shows the diff and the evidence and has merge and close. A closed PR's last comment is already how 03 learns a rejection (✅ `../03-slow-lane-signals/spec.md:31`), so an in-app Reject would need its own reason box to do the same job. |
+| 2 | Team-wide activity or only this teammate's? (was 2) | **Status is this laptop's. Proposals are every open harness PR on the repos this laptop opted in, whoever's laptop opened them.** | Status comes from local files. Proposals come from GitHub by label, so they are team-wide for free. Team-wide run activity would need a server endpoint that nothing else needs (rule 13). |
+| 3 | Which events interrupt? (was 3) | **None. No notifications in v1.** The icon changes and a count appears. | Quiet by default (✅ `design.md:14`). The nightly run opens at most 2 PRs a night and none while 3 are open (✅ `../03-slow-lane-signals/spec.md:334`), and GitHub already notifies reviewers. Notifications also need a permission prompt and more code. |
+| 4 | An Apple Developer account: whose, and when? (was 4) | **None in v1. Each teammate builds the app locally with `bash menubar/bundle.sh`.** Revisit in "Distribute". | 📄 Notarization needs the $99/yr programme (`docs/research/2026-09-30-harness-engineer-forms.md:78`), and it only matters for an app people download. ✅ A locally built, unsigned bundle started here without being blocked (probe S3). Every teammate already builds `harness` with cargo, so building one more thing is no new kind of step. |
+| 5 | Which UI shell? Reopens "Built with Tauri 2" (rule 8). | **Swift `MenuBarExtra`, SwiftPM, no dependencies.** | §5. Tauri is not installed and would add a web front end; the Swift shell builds and runs here today with nothing to install. |
+| 6 | Where do the rules live? | **In the CLI. `harness status --json` and `harness proposals --json` print everything; the app only draws it.** One exception: choosing the icon (`Glance`) is in Swift, and tested there. | One source of truth for what "running" or "a proposal" means, tested in Rust. The icon also has to show that `harness` itself could not run, which only the app can know. |
+| 7 | Start at login? | **No code for it in v1. The person may add `Harness.app` to Login Items by hand.** | Zero code, visible and reversible in System Settings, and no second LaunchAgent to install, check in `doctor` and remove. `SMAppService` would be one line, but whether it works for an unsigned local build is ❓. |
+| 8 | When to build? Reopens "when proposal volume makes hand review tedious, not before" (rule 8). | **Now.** | The owner asked for it on 2026-12-01 as part of "done". Two real harness PRs are open (probe N2), so there is something real to show. |
+| 9 | One CLI call or two? | **Two: `status --json` (local, fast) and `proposals --json` (network).** | Status must refresh often and never wait on GitHub. Mixing them would make a slow network freeze the status line. |
+| 10 | Reuse `list_prs` or add a function? | **Add `github::open_prs`, sharing the `gh` call with `list_prs` through one private helper. `PastPr` is not changed.** | `PastPr` is built in many places (probe N3), and every one would need the new field for something only this command reads. Asking only for open PRs is also less to fetch. |
+| 11 | Which repos does `harness proposals` cover? | **`[slow_lane] repos`, nothing else, and no `--repo` flag.** | It is the list of repos this laptop opens PRs on (✅ `settings.rs:304`). The app passes no arguments, so a flag would have no caller (rule 13). |
+| 12 | How is the kind shown? | **As the slug on the PR's label, for example `agents-rule-add`.** | It is the same word the person sees on GitHub. A second, friendlier name would be one more table to keep in step. The title already says what the change is in plain words. |
+| 14 | Does the panel show the nightly run? | **Yes: the day it last started and the last five actions, exactly as `harness status` prints them.** | 03 added these lines to `harness status` on 2026-12-02 (✅ `status.rs:104`–`112`). They are already made, so showing them is two JSON fields and a few view lines, and the terminal and the app keep saying the same thing (✅ `design.md:15`). They are small and grey, so the panel stays quiet. |
+| 13 | Where does the app's code go? | **`menubar/` at the repo root.** | It is not a crate, so `crates/` would be wrong. Plan Task 5 adds the row to `architecture.md` and the folder to `conventions.md`. |
+
+## 11. Probes run for this spec
+
+On this Mac, 2026-12-02. The prototype lived in a scratch folder and is not committed; the plan carries its code.
+
+| # | Probe | Result |
+|---|---|---|
+| T1 | `cargo tauri --version`, `swift --version`, `xcodebuild -version`, `node --version`, `gh --version`, `cargo --version`; a look in `/Applications` for a menu-bar host | `error: no such command: tauri`. Swift 6.4.2. Xcode 27.2. Node v24.5.0. gh 2.82.0. cargo 1.100.0. No SwiftBar or xbar. |
+| S1 | A SwiftPM package (tools version 5.9, `platforms: [.macOS(.v13)]`) with the plan's three source files; `swift build -c release` | Builds. 340 lines of Swift. No dependency. The compiler ran with `-target arm64-apple-macos13.0`. |
+| S2 | `swift test` with the two fixture files as test resources | 5 tests, 0 failures: both contracts decode (the date too), wrong-shape JSON gives the plain sentence, the binary search order, every `Glance` state. `@testable import` of the executable target works. |
+| S3 | The plan's `bundle.sh`, then `open -n Harness.app` with `HARNESS_BIN` set to a script that prints the fixtures and logs its arguments | `plutil -lint` passes. The process started and stayed up, so nothing blocked the unsigned local build. The log shows `status --json` then `proposals --json`, so the icon's refresh loop runs without the panel being opened. |
+| S4 | The same, started as `env -i /usr/bin/open -n --env HARNESS_BIN=… Harness.app` | The child saw `PATH=~/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`. A plain `open` from a terminal passes the terminal's whole `PATH`, so it does **not** test this. |
+| S5 | `osascript -e 'tell application "System Events" to tell process "HarnessMenuBar" to click menu bar item 1 of menu bar 2'` | Returned the menu-bar item with no error, so the click was accepted. |
+| S6 | `screencapture -x` right after S5 | An all-black image. The display was asleep, or this terminal has no Screen Recording permission. **So no one has yet seen the panel drawn.** |
+| R1 | A scratch crate with `cargo add tray-icon tao`, then `cargo tree --prefix none --target aarch64-apple-darwin`, unique lines | 94 lines, so 93 crates besides the scratch crate. tray-icon 0.27.0, tao 0.38.0. Not built. |
+| N1 | The last lines of `~/.harness/logs/nightly.jsonl`; `harness status` | Times are written like `2026-12-01T20:36:46.039188Z`. Status printed `daemon running`, `queue 3 waiting (0 due now, 0 retrying after a failure)`, `today 5 of 20 runs, reported cost $0.10`, a `last run` line, then `nightly    last started by the daemon on 2026-12-02` and five action lines. |
+| N2 | `gh pr list --repo <the scratch repo> --label harness --state open --json number,title,labels,url,createdAt` | Two open PRs: number 1 with labels `harness` and `harness:agents-rule-add`, and number 2 with `harness` and `harness:stale-removal`. |
+| N3 | `grep -rn "PastPr {" crates` | 9 places built a `PastPr`, besides its definition, at commit `e0d58b1`. |
+| N4 | `grep slow_lane ~/.config/harness/config.toml` | `[slow_lane] repos` lists one checkout, the scratch repo's. So `harness proposals` will find the two PRs with no setup. |
+
+## 12. Unverified
+
+| Claim | Why unverified | Settled by |
+|---|---|---|
+| The panel looks right in light and dark mode | S6 gave a black image; nobody has seen it | Acceptance D2 and D7 |
+| A click on a proposal row opens the browser | The panel was never seen open | Acceptance D3 |
+| The Pause button changes the real marker file | The prototype ran a fake `harness` | Acceptance D4 |
+| The Rust code in the plan compiles as written | Docs-only task; no product code was written | Plan Tasks 1 and 2, each behind the cargo gate |
+| `gh` finds its login when `harness` is started by an app that Login Items started | Only an empty-environment `open` was tried, with a fake `harness` | Acceptance D1 starts the app with an empty environment and D3 lists a real PR through it. 03's own check for launchd is still open (✅ `../03-slow-lane-signals/spec.md:379`) |
+| Swift's `.iso8601` decoding rejects fractional seconds | From memory | Not needed: the CLI sends whole seconds (§4) |
+| The Command Line Tools alone can build the app | This Mac has full Xcode | A teammate without Xcode trying `bash menubar/bundle.sh` |
+| `SMAppService` works for an unsigned local build | Not tried | Only matters if decision 7 is reopened |
+| Tauri's tray, autostart, notification and updater plugins (📄 `docs/research/2026-09-30-harness-engineer-forms.md:113`) | Research claim, not re-checked | Not needed after decision 5 |
