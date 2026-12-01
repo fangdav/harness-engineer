@@ -82,6 +82,25 @@ final class HarnessMenuBarTests: XCTestCase {
         XCTAssertNil(Harness.binary([:]) { _ in false })
     }
 
+    func test_the_glance_shows_failure_pause_and_the_count() throws {
+        let ok = try status()
+        let none = Proposals(proposals: [], problems: [], note: nil)
+        let glance = { (s: Result<Status, Harness.Failed>?, p: Result<Proposals, Harness.Failed>?) in
+            Glance(status: s, proposals: p)
+        }
+        XCTAssertEqual(glance(nil, nil).icon, Tokens.Icon.unknown)
+        XCTAssertEqual(glance(.success(ok), .success(none)).icon, Tokens.Icon.ok)
+        XCTAssertEqual(glance(.success(ok), .success(try proposals())).waiting, 1)
+        XCTAssertEqual(glance(.success(ok), .success(try proposals())).icon, Tokens.Icon.failure, "a repo GitHub could not be asked about")
+        XCTAssertEqual(glance(.success(try status(with: ["daemon": "paused", "paused": true])), .success(none)).icon, Tokens.Icon.paused)
+        XCTAssertEqual(glance(.success(try status(with: ["daemon": "not_running", "paused": true])), .success(none)).icon, Tokens.Icon.failure)
+        XCTAssertEqual(glance(.success(try status(with: ["warnings": ["condensed output is far smaller than usual"]])), .success(none)).icon, Tokens.Icon.failure)
+        let failedRun: [String: Any] = ["at": "2026-12-02T10:14:00Z", "project": "acme-shop", "ok": false, "said": "HTTP 403"]
+        XCTAssertEqual(glance(.success(try status(with: ["last_run": failedRun])), .success(none)).icon, Tokens.Icon.failure)
+        XCTAssertEqual(glance(.failure(.init(message: "x")), .success(none)).icon, Tokens.Icon.failure)
+        XCTAssertEqual(glance(.success(ok), .failure(.init(message: "x"))).icon, Tokens.Icon.failure)
+    }
+
     func test_running_harness_returns_what_it_printed_or_says_why_it_failed() throws {
         let env = ["HARNESS_BIN": try fakeHarness(), "PATH": "/usr/bin:/bin"]
         XCTAssertEqual(try Harness.decode(Status.self, from: Harness.run(["status", "--json"], env: env)), try status())
