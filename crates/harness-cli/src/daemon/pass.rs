@@ -46,6 +46,27 @@ pub fn backoff(attempts: u32) -> Duration {
     Duration::minutes(10 * 2i64.saturating_pow(attempts.min(10))).min(Duration::hours(6))
 }
 
+pub const BATCH_BUDGET_BYTES: usize = 600_000;
+const TRIPWIRE_MIN_RAW: u64 = 100_000;
+const TRIPWIRE_RATIO: f64 = 0.002;
+
+/// How many of the sessions, in order, go into this run. Always at least one.
+pub fn plan_batch(sizes: &[usize], budget: usize) -> usize {
+    let mut total = 0;
+    for (i, size) in sizes.iter().enumerate() {
+        total += size;
+        if total > budget {
+            return i.max(1);
+        }
+    }
+    sizes.len()
+}
+
+/// True when a large slice condensed to almost nothing: the transcript format probably changed.
+pub fn tripwire(raw_bytes: u64, condensed_bytes: u64) -> bool {
+    raw_bytes >= TRIPWIRE_MIN_RAW && (condensed_bytes as f64) < raw_bytes as f64 * TRIPWIRE_RATIO
+}
+
 /// After a failed run the session waits longer each time. After `max_attempts` failures its item
 /// is dropped, so a session that can never succeed does not retry for ever.
 fn hold(
@@ -128,6 +149,10 @@ pub fn run_pass(
                         let _ = queue::remove_if_unchanged(&queue_dir, item);
                     }
                 }
+                // Too little to be worth a run. The offset stays, so a later turn reconsiders the whole part.
+                Ok(Some(p)) if p.user_prompts < lane.min_prompts => {
+                    let _ = queue::remove_if_unchanged(&queue_dir, item);
+                }
                 Ok(Some(p)) => ready.push(p),
                 Ok(None) => {
                     let _ = queue::remove_if_unchanged(&queue_dir, item);
@@ -151,21 +176,31 @@ pub fn run_pass(
             ready.truncate(1);
         } else {
             ready.retain(|p| p.item.attempts == 0);
+            let sizes: Vec<usize> = ready.iter().map(|p| p.text.len()).collect();
+            ready.truncate(plan_batch(&sizes, BATCH_BUDGET_BYTES));
+        }
+        if state::runs_today(home, now) >= lane.daily_cap as usize {
+            report
+                .notes
+                .push(format!("daily cap reached ({})", lane.daily_cap));
+            return report;
         }
         let result = engine(&batch.project, &ready).unwrap_or_else(|e| {
             report.notes.push(format!("engine did not start: {e}"));
             EngineResult::failed("spawn_failed")
         });
         report.runs += 1;
+        let raw_bytes = ready.iter().map(|p| p.raw_bytes).sum();
+        let condensed_bytes = ready.iter().map(|p| p.text.len() as u64).sum();
         let _ = state::append_run(
             home,
             &RunRecord {
                 at: now,
                 project: batch.project.clone(),
                 sessions: ready.iter().map(|p| p.item.session_id.clone()).collect(),
-                raw_bytes: ready.iter().map(|p| p.raw_bytes).sum(),
-                condensed_bytes: ready.iter().map(|p| p.text.len() as u64).sum(),
-                tripwire: false,
+                raw_bytes,
+                condensed_bytes,
+                tripwire: tripwire(raw_bytes, condensed_bytes),
                 engine: result.clone(),
             },
         );
@@ -616,6 +651,142 @@ mod tests {
             state::offset(&w.home, "11111111-aaaa"),
             0,
             "its offset goes with it"
+        );
+    }
+
+    #[test]
+    fn a_session_with_fewer_than_three_prompts_is_dropped_without_moving_its_offset() {
+        let w = world();
+        let item = w.session("11111111-aaaa", "acme-shop", 2, 60);
+        let mut seen = Vec::new();
+        let mut engine = |_: &str, batch: &[Prepared]| {
+            seen.push(batch[0].user_prompts);
+            reply("nothing to file")
+        };
+        assert_eq!(w.pass(MEMBER, &mut engine), PassReport::default());
+        assert!(w.queued().is_empty());
+        assert_eq!(state::offset(&w.home, "11111111-aaaa"), 0);
+
+        w.append(
+            "11111111-aaaa",
+            serde_json::json!({"type": "user", "message": {"content": "prompt 3 of 11111111-aaaa"}}),
+        );
+        queue::write(&w.home.queue_dir(), &item).unwrap();
+        w.pass(MEMBER, &mut engine);
+        assert_eq!(seen, [3], "the later turn reconsiders the whole part");
+        assert_eq!(
+            state::offset(&w.home, "11111111-aaaa"),
+            w.transcript_len("11111111-aaaa")
+        );
+    }
+
+    fn run_at(when: DateTime<Utc>) -> RunRecord {
+        RunRecord {
+            at: when,
+            project: "acme-shop".into(),
+            sessions: vec!["00000000-0000".into()],
+            raw_bytes: 9000,
+            condensed_bytes: 400,
+            tripwire: false,
+            engine: EngineResult::failed("timeout"),
+        }
+    }
+
+    #[test]
+    fn the_daily_cap_stops_new_runs_and_keeps_the_queue() {
+        let mut w = world();
+        w.lane.daily_cap = 2;
+        let item = w.session("11111111-aaaa", "acme-shop", 3, 60);
+        state::append_run(&w.home, &run_at(at(NOW) - Duration::hours(24))).unwrap();
+        state::append_run(&w.home, &run_at(at(NOW))).unwrap();
+        let mut calls = 0;
+        let mut engine = |_: &str, _: &[Prepared]| {
+            calls += 1;
+            Ok(EngineResult::failed("timeout"))
+        };
+        let first = w.pass(MEMBER, &mut engine);
+        assert_eq!(
+            first.runs, 1,
+            "yesterday's run does not count, so one is left today"
+        );
+        let second = w.session("22222222-bbbb", "acme-shop", 3, 30);
+        let capped = w.pass(MEMBER, &mut engine);
+        assert_eq!(calls, 1, "a failed run counts toward the cap");
+        assert_eq!(
+            capped,
+            PassReport {
+                runs: 0,
+                filed_sessions: 0,
+                notes: vec!["daily cap reached (2)".into()]
+            }
+        );
+        assert_eq!(
+            w.queued(),
+            vec![
+                QueueItem {
+                    attempts: 1,
+                    not_before: Some(at(NOW) + Duration::minutes(10)),
+                    ..item
+                },
+                second
+            ],
+            "the capped pass changed nothing"
+        );
+    }
+
+    #[test]
+    fn a_batch_stops_at_the_byte_budget_and_the_rest_wait() {
+        assert_eq!(plan_batch(&[250_000, 250_000, 250_000], 600_000), 2);
+        assert_eq!(plan_batch(&[700_000, 10], 600_000), 1);
+        assert_eq!(plan_batch(&[10], 600_000), 1);
+        assert_eq!(plan_batch(&[300_000, 300_000], 600_000), 2);
+
+        let w = world();
+        for (id, minutes_ago) in [
+            ("11111111-aaaa", 90),
+            ("22222222-bbbb", 80),
+            ("33333333-cccc", 70),
+        ] {
+            w.session(id, "acme-shop", 3, minutes_ago);
+            w.append(
+                id,
+                serde_json::json!({"type": "user", "message": {"content": "x".repeat(250_000)}}),
+            );
+        }
+        let mut batches: Vec<Vec<String>> = Vec::new();
+        for _ in 0..2 {
+            w.pass(MEMBER, &mut |_, batch| {
+                batches.push(batch.iter().map(|p| p.item.session_id.clone()).collect());
+                reply("nothing to file")
+            });
+        }
+        assert_eq!(
+            batches,
+            [
+                vec!["11111111-aaaa", "22222222-bbbb"],
+                vec!["33333333-cccc"]
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tiny_condensed_share_of_a_large_slice_trips_the_wire() {
+        assert!(tripwire(200_000, 300));
+        assert!(!tripwire(200_000, 4_000));
+        assert!(!tripwire(50_000, 10));
+
+        let w = world();
+        w.session("11111111-aaaa", "acme-shop", 3, 60);
+        w.append(
+            "11111111-aaaa",
+            serde_json::json!({"type": "new-bookkeeping", "blob": "x".repeat(200_000)}),
+        );
+        w.pass(MEMBER, &mut |_, _| reply("nothing to file"));
+        let runs = state::runs(&w.home);
+        assert!(
+            runs[0].tripwire,
+            "{} of {}",
+            runs[0].condensed_bytes, runs[0].raw_bytes
         );
     }
 

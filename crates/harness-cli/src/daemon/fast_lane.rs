@@ -13,10 +13,6 @@ pub struct Prepared {
     pub text: String,
     pub raw_bytes: u64,
     pub new_offset: u64,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "read by the min_prompts control in Task 6")
-    )]
     pub user_prompts: usize,
 }
 

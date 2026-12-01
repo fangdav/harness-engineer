@@ -109,19 +109,25 @@ pub fn append_run(home: &Home, record: &RunRecord) -> std::io::Result<()> {
 }
 
 /// Every run on record, oldest first. Unreadable lines are skipped.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "read by the daily cap in Task 6 and `harness status` in Task 8"
-    )
-)]
 pub fn runs(home: &Home) -> Vec<RunRecord> {
     std::fs::read_to_string(home.logs_dir().join(RUNS_FILE))
         .unwrap_or_default()
         .lines()
         .filter_map(|l| serde_json::from_str(l).ok())
         .collect()
+}
+
+fn local_day(at: DateTime<Utc>) -> chrono::NaiveDate {
+    at.with_timezone(&chrono::Local).date_naive()
+}
+
+/// Engine runs started on `now`'s local day, failed ones included.
+pub fn runs_today(home: &Home, now: DateTime<Utc>) -> usize {
+    let today = local_day(now);
+    runs(home)
+        .iter()
+        .filter(|r| local_day(r.at) == today)
+        .count()
 }
 
 #[cfg(test)]
@@ -155,6 +161,20 @@ mod tests {
                 ..EngineResult::default()
             },
         }
+    }
+
+    #[test]
+    fn runs_today_counts_only_the_local_day_of_now() {
+        let (_dir, home) = temp_home();
+        let now: DateTime<Utc> = "2026-12-02T20:00:00Z".parse().unwrap();
+        for hours_ago in [0, 0, 24, 48] {
+            let mut r = record("11111111-aaaa");
+            r.at = now - chrono::Duration::hours(hours_ago);
+            append_run(&home, &r).unwrap();
+        }
+        assert_eq!(runs_today(&home, now), 2);
+        assert_eq!(runs_today(&home, now - chrono::Duration::hours(24)), 1);
+        assert_eq!(runs_today(&home, now + chrono::Duration::hours(24)), 0);
     }
 
     #[test]
