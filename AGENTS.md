@@ -4,11 +4,12 @@ harness-engineer: a background app on each teammate's laptop plus a thin shared 
 
 ## Codebase Map
 
-**Stack** (planned): Rust Cargo workspace (`tokio`, `axum`, `rmcp`, `sqlx`, `serde`, `reqwest`, `clap`, `notify`); Postgres + pgvector (Supabase Cloud Pro by default); Voyage embeddings; a laptop engine that runs headless Claude Code (`claude -p`) on the user's subscription, launched by a macOS LaunchAgent; client agents are Claude Code and Codex.
+**Stack** (planned): Rust Cargo workspace (`tokio`, `axum`, `rmcp`, `sqlx`, `serde`, `reqwest`, `clap`, `notify`); Postgres + pgvector (Supabase Cloud Pro by default); Voyage embeddings; a laptop engine that runs headless Claude Code (`claude -p`) on the user's subscription, launched by a macOS LaunchAgent; a macOS menu-bar app in Swift and SwiftUI (SwiftPM, no dependencies); client agents are Claude Code and Codex.
 
 **Key directories:**
 
 - `.agent/rules/` — convention detail files (`conventions.md`, `testing.md`, `debugging.md`, `architecture.md`, `change-logs.md`, `api.md`, `agent-evals.md`, `design.md`); **read the matching file before working in that area**
+- `menubar/` — the menu-bar app, a SwiftPM package; it only draws what `harness status --json` and `harness proposals --json` print, so every rule stays in Rust
 - `docs/plans/` — one folder per sub-project (`NN-feature/spec.md` plus its plans), roadmap in `docs/plans/README.md`; **read the relevant spec before building**; completed autonomous/large work gets a dated change log in `docs/plans/change_logs/`
 - `docs/error_log/` — debugging investigation logs (check before investigating any bug)
 - `docs/research/` — dated research reports that feed design decisions (read before proposing a product direction)
@@ -53,7 +54,7 @@ Non-negotiable for every change.
 
 ## Verification
 
-**IMPORTANT: Always run `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --workspace` before claiming work is complete.** The gate becomes active once the Cargo workspace lands; `cargo sqlx prepare --check` joins it once `sqlx` is in use. Until then, docs-only changes are verified by checking every link and every cited `path:line`.
+**IMPORTANT: Always run `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --workspace` before claiming work is complete.** The gate becomes active once the Cargo workspace lands; `cargo sqlx prepare --check` joins it once `sqlx` is in use. Until then, docs-only changes are verified by checking every link and every cited `path:line`. Changes under `menubar/` also run `swift test --package-path menubar`, and are checked by eye in the running app.
 
 ## Git Safety
 

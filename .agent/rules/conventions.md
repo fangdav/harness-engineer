@@ -30,6 +30,7 @@ crates/
 ├── harness-core/     # shared types (Memory, Visibility, MemoryType, Scope), secret scanner, link parser
 ├── harness-server/   # axum + rmcp server, sqlx queries, embeddings backfill, `harness-server admin …` (no LLM calls)
 └── harness-cli/      # `harness` binary: setup, init, doctor, search, import, status, hook subcommands, `harness daemon`
+menubar/              # SwiftPM package: the menu-bar app; draws the CLI's `--json` output (bundle.sh builds Harness.app)
 migrations/           # sqlx migrations (private `harness` schema)
 .sqlx/                # committed sqlx offline query cache
 evals/                # synthetic eval sets + dated results (see agent-evals.md)
@@ -69,4 +70,5 @@ docs/plans/
 - **Errors**: `thiserror` enums in `harness-core` and the server's domain layer; `anyhow` only in binary `main`s and CLI command handlers.
 - **SQL**: `sqlx::query!` / `query_as!` macros for compile-time checking; commit the `.sqlx/` cache.
 - **No `unwrap()`/`expect()`** outside tests, unless an invariant makes failure impossible and a comment names that invariant.
+- **Swift** only under `menubar/`: a SwiftPM package with no dependencies, tools version 5.9 (Swift 5 language mode), macOS 13 or newer. It decodes the CLI's JSON and draws it; rules stay in Rust.
 - **Serde** for every wire type; MCP tool arguments are structs deriving `Deserialize` + `JsonSchema`, and their doc comments become the agent-facing parameter descriptions.

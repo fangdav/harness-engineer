@@ -24,6 +24,7 @@ How the Rust workspace is tested and what must have tests. AGENTS.md is the exec
 | Agent config merging (`settings.json`, `hooks.json`, Codex `config.toml`) | Unit with fixtures | Preserves existing entries, idempotent on re-run, writes a backup |
 | `Scope` visibility | `#[sqlx::test]` | Private memories hidden from others, non-members rejected, archived and superseded rows hidden, stale `base_revision` rejected, duplicate names rejected, `supersedes` atomic |
 | MCP tools | End-to-end | Every tool, success and error text |
+| **Menu-bar app** (sub-project 04) | `swift test --package-path menubar` + manual acceptance | The two JSON contracts, each one fixture file in `menubar/Tests/HarnessMenuBarTests/Fixtures/` read by both the Rust test and the Swift test; `Glance` (every icon state and the count); running a stand-in `harness`. The panel itself: looked at in the running app, with screenshots |
 | Real agents | Manual acceptance | Claude Code and Codex both see the wake-up block and can search, write and supersede |
 | **Transcript condenser** (sub-project 02) | Unit with synthetic JSONL fixtures | Every config flag; **unknown fields and unknown entry types are ignored, not errors**; truncation limits; the size-ratio tripwire; resumed sessions (processing from a byte offset) |
 | **Daemon queue** (02) | Unit + temp-dir integration | At-least-once delivery (an item is deleted only after the engine exits 0), 10-minute debounce, per-repo batching, daily cap, `HARNESS_ENGINE=1` makes hooks do nothing |

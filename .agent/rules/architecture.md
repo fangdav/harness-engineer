@@ -76,13 +76,17 @@ These came out of design discussion. The user explicitly deferred them, so they 
 ```
 harness-cli (laptop)                         harness-server (AWS)
  ├─ commands/  setup, init, doctor, search,   ├─ http/v1/ + mcp/   (thin, async)
- │             import, status, pause          ├─ domain/           (use cases; take Scope)
+ │             import, status, pause,         ├─ domain/           (use cases; take Scope)
+ │             proposals                      │
  ├─ hooks/     session-start, end (shim)      └─ adapters/         (db, embed)
  ├─ daemon/    queue, debounce, scheduler
  └─ adapters/  engine, server_client, github
             └──────────────┬──────────────────────┘
                      harness-core   types, condenser, secret scanner, link parser,
                                     RRF merge, wake-up packer, config merge (sync, no I/O)
+
+menubar/ (Swift, laptop)   draws `harness status --json` and `harness proposals --json`, runs
+                           `harness pause` / `resume`; depends on no crate and holds no rules
 ```
 
 Decision/IO split: every parser, ranker, scanner, merger and the **transcript condenser** are pure functions in `harness-core` (rule 10). Handlers orchestrate and adapters perform I/O.
@@ -99,6 +103,7 @@ Decision/IO split: every parser, ranker, scanner, merger and the **transcript co
 | A schema change | a new file in `migrations/`; never edit an applied migration |
 | A teammate-facing command | `crates/harness-cli/src/commands/` |
 | Daemon behavior (queue, scheduling, engine runs) | `crates/harness-cli/src/daemon/` |
+| A menu-bar view | `menubar/Sources/HarnessMenuBar/`; anything it needs to know → a `--json` output of the CLI, never logic in Swift |
 | A design for a sub-project | `docs/plans/NN-feature/spec.md` |
 | An experiment plan (e.g. an ablation) | `docs/plans/NN-feature/<name>.md` |
 | A research finding | `docs/research/YYYY-MM-DD-slug.md` |

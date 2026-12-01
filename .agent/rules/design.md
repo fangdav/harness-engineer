@@ -16,7 +16,9 @@ The person looking at harness-engineer's output is a developer deciding whether 
 
 ## Tokens
 
-No UI exists yet, so there are no tokens to define. The first planned UI is the Tauri menu-bar app (`docs/plans/04-menubar-ui/spec.md`). When it is built, define color, type and spacing tokens in a single source file, with light and dark modes from the start, and record its path here.
+Every colour, text style, distance and icon name of the menu-bar app (`docs/plans/04-menubar-ui/spec.md`) is in one file: `menubar/Sources/HarnessMenuBar/Tokens.swift`. No view names a colour, font, distance or icon directly.
+
+The tokens are system colours, system text styles and SF Symbols only. The system swaps them for dark mode, increased contrast and larger text, so light and dark share one table.
 
 ## Functional Invariants
 
