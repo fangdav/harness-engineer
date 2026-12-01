@@ -15,16 +15,25 @@ fn session_start(doc: &Value) -> Option<&Vec<Value>> {
     doc.get("hooks")?.get("SessionStart")?.as_array()
 }
 
-pub fn has_session_start_hook(doc: &Value, command: &str) -> bool {
+/// Setup writes an absolute binary path, so our hook is any command ending in `hook session-start`.
+fn is_harness_hook(hook: &Value) -> bool {
+    hook["command"]
+        .as_str()
+        .is_some_and(|c| c.ends_with("hook session-start"))
+}
+
+pub fn has_harness_hook(doc: &Value) -> bool {
     session_start(doc).is_some_and(|groups| {
         groups.iter().any(|g| {
             g.get("hooks")
                 .and_then(Value::as_array)
-                .is_some_and(|hs| hs.iter().any(|h| h["command"] == command))
+                .is_some_and(|hs| hs.iter().any(is_harness_hook))
         })
     })
 }
 
+/// Installs `command` as our SessionStart hook. An existing harness hook with another binary path is
+/// rewritten in place (and any further copies removed) instead of getting a second entry.
 pub fn add_session_start_hook(doc: &mut Value, command: &str) -> Result<bool, String> {
     // Validate the whole shape before mutating, so an error leaves the doc untouched.
     let obj = doc
@@ -36,24 +45,50 @@ pub fn add_session_start_hook(doc: &mut Value, command: &str) -> Result<bool, St
             s.as_array().ok_or("`hooks.SessionStart` is not an array")?;
         }
     }
-    if has_session_start_hook(doc, command) {
-        return Ok(false);
+    if !has_harness_hook(doc) {
+        let hooks = doc
+            .as_object_mut()
+            .expect("shape validated above")
+            .entry("hooks")
+            .or_insert_with(|| json!({}));
+        let groups = hooks
+            .as_object_mut()
+            .expect("shape validated above")
+            .entry("SessionStart")
+            .or_insert_with(|| json!([]));
+        groups
+            .as_array_mut()
+            .expect("shape validated above")
+            .push(json!({"hooks": [{"type": "command", "command": command, "timeout": 5}]}));
+        return Ok(true);
     }
-    let hooks = doc
-        .as_object_mut()
-        .expect("shape validated above")
-        .entry("hooks")
-        .or_insert_with(|| json!({}));
-    let groups = hooks
-        .as_object_mut()
-        .expect("shape validated above")
-        .entry("SessionStart")
-        .or_insert_with(|| json!([]));
-    groups
+    let before = doc.clone();
+    let groups = doc["hooks"]["SessionStart"]
         .as_array_mut()
-        .expect("shape validated above")
-        .push(json!({"hooks": [{"type": "command", "command": command, "timeout": 5}]}));
-    Ok(true)
+        .expect("has_harness_hook found the array");
+    let mut seen = false;
+    for group in groups.iter_mut() {
+        let Some(hs) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        hs.retain_mut(|h| {
+            if !is_harness_hook(h) {
+                return true;
+            }
+            let keep = !seen;
+            seen = true;
+            if keep {
+                h["command"] = json!(command);
+            }
+            keep
+        });
+    }
+    groups.retain(|g| {
+        g.get("hooks")
+            .and_then(Value::as_array)
+            .is_none_or(|hs| !hs.is_empty())
+    });
+    Ok(*doc != before)
 }
 
 pub fn has_codex_mcp_server(doc: &toml_edit::DocumentMut) -> bool {
@@ -62,22 +97,21 @@ pub fn has_codex_mcp_server(doc: &toml_edit::DocumentMut) -> bool {
         .is_some()
 }
 
+/// Replaces `[mcp_servers.harness]` as a whole, so a stale `command`/`args` from a stdio entry cannot linger.
 pub fn add_codex_mcp_server(doc: &mut toml_edit::DocumentMut, url: &str) -> Result<bool, String> {
     if doc.get("mcp_servers").is_some_and(|s| !s.is_table()) {
         return Err("`mcp_servers` is not a table".into());
     }
-    let current = doc
+    let up_to_date = doc
         .get("mcp_servers")
         .and_then(|t| t.get("harness"))
-        .map(|h| {
-            (
-                h.get("url").and_then(|v| v.as_str()).map(str::to_string),
-                h.get("bearer_token_env_var")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_string),
-            )
+        .and_then(|h| h.as_table_like())
+        .is_some_and(|h| {
+            h.len() == 2
+                && h.get("url").and_then(|v| v.as_str()) == Some(url)
+                && h.get("bearer_token_env_var").and_then(|v| v.as_str()) == Some("HARNESS_API_KEY")
         });
-    if current == Some((Some(url.to_string()), Some("HARNESS_API_KEY".to_string()))) {
+    if up_to_date {
         return Ok(false);
     }
     let servers = doc.entry("mcp_servers").or_insert(toml_edit::table());
@@ -85,9 +119,7 @@ pub fn add_codex_mcp_server(doc: &mut toml_edit::DocumentMut, url: &str) -> Resu
         t.set_implicit(true);
     }
     // toml_edit 0.25 would otherwise create `harness` as an inline table, not `[mcp_servers.harness]`.
-    if !servers.get("harness").is_some_and(|h| h.is_table()) {
-        servers["harness"] = toml_edit::table();
-    }
+    servers["harness"] = toml_edit::table();
     servers["harness"]["url"] = toml_edit::value(url);
     servers["harness"]["bearer_token_env_var"] = toml_edit::value("HARNESS_API_KEY");
     Ok(true)
@@ -143,7 +175,27 @@ mod tests {
         assert!(add_session_start_hook(&mut doc, CMD).unwrap());
         assert!(!add_session_start_hook(&mut doc, CMD).unwrap());
         assert_eq!(doc["hooks"]["SessionStart"].as_array().unwrap().len(), 1);
-        assert!(has_session_start_hook(&doc, CMD));
+        assert!(has_harness_hook(&doc));
+    }
+
+    #[test]
+    fn a_moved_binary_replaces_our_hook_in_place_and_leaves_others_alone() {
+        let mut doc = parse_json_config(
+            r#"{"hooks":{"SessionStart":[
+                {"hooks":[{"type":"command","command":"/old/harness hook session-start","timeout":5}]},
+                {"hooks":[{"type":"command","command":"theirs --on-start"}]},
+                {"hooks":[{"type":"command","command":"/older/harness hook session-start"}]}]}}"#,
+        )
+        .unwrap();
+        assert!(add_session_start_hook(&mut doc, CMD).unwrap());
+        assert_eq!(
+            doc["hooks"]["SessionStart"],
+            json!([
+                {"hooks":[{"type":"command","command":CMD,"timeout":5}]},
+                {"hooks":[{"type":"command","command":"theirs --on-start"}]}
+            ])
+        );
+        assert!(!add_session_start_hook(&mut doc, CMD).unwrap());
     }
 
     #[test]
@@ -171,6 +223,19 @@ mod tests {
         assert!(s.contains("[mcp_servers.harness]"));
         assert!(s.contains("bearer_token_env_var = \"HARNESS_API_KEY\""));
         assert!(has_codex_mcp_server(&doc));
+    }
+
+    #[test]
+    fn a_stale_stdio_entry_is_replaced_not_merged() {
+        let mut doc: toml_edit::DocumentMut =
+            "[mcp_servers.harness]\ncommand = \"old\"\nargs = [\"x\"]\n\n[mcp_servers.other]\ncommand = \"keep\"\n"
+                .parse()
+                .unwrap();
+        assert!(add_codex_mcp_server(&mut doc, "https://h.example/mcp").unwrap());
+        assert_eq!(
+            doc.to_string(),
+            "[mcp_servers.harness]\nurl = \"https://h.example/mcp\"\nbearer_token_env_var = \"HARNESS_API_KEY\"\n\n[mcp_servers.other]\ncommand = \"keep\"\n"
+        );
     }
 
     #[test]

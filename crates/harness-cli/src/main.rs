@@ -1,10 +1,13 @@
 mod client;
 mod commands;
+mod process;
 mod settings;
 
+use anyhow::Context;
 use clap::{Parser, Subcommand};
+use commands::doctor::{self, Check};
 use settings::Home;
-use std::io::Read;
+use std::time::Duration;
 
 #[derive(Parser)]
 #[command(name = "harness", about = "Team memory for Claude Code and Codex")]
@@ -36,8 +39,9 @@ enum Cmd {
     Setup {
         #[arg(long)]
         server: String,
+        /// Your API key. Leave it out to be asked for it, so it stays out of shell history and `ps`.
         #[arg(long)]
-        key: String,
+        key: Option<String>,
     },
     /// Check this machine's harness setup
     Doctor,
@@ -61,25 +65,45 @@ enum HookEvent {
     SessionStart,
 }
 
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn key_in_env() -> bool {
+    std::env::var_os("HARNESS_API_KEY").is_some_and(|v| !v.is_empty())
+}
+
+/// Prints one line per check; true when all passed.
+fn print_checks(checks: &[Check]) -> bool {
+    for c in checks {
+        println!(
+            "{} {:<12} {}",
+            if c.ok { "PASS" } else { "FAIL" },
+            c.name,
+            c.detail
+        );
+    }
+    checks.iter().all(|c| c.ok)
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    let cwd = std::env::current_dir()?;
     if let Cmd::Hook {
         event: HookEvent::SessionStart,
     } = cli.cmd
     {
-        let mut stdin = String::new();
-        let _ = std::io::stdin().take(1 << 20).read_to_string(&mut stdin);
+        // The process cwd may have been deleted; that must not fail the hook.
+        let cwd = std::env::current_dir().ok();
         let engine = std::env::var("HARNESS_ENGINE").is_ok_and(|v| v == "1");
         if let Ok(home) = Home::from_env()
-            && let Some(line) = commands::hook::session_start(&home, &stdin, engine, &cwd).await
+            && let Some(line) = commands::hook::run(&home, engine, cwd.as_deref()).await
         {
             println!("{line}");
         }
         std::process::exit(0); // a hook must never fail the session
     }
     let home = Home::from_env()?;
+    let cwd = std::env::current_dir().context("could not read the current directory")?;
+    let mut run = |cmd: &str, args: &[String]| process::run(cmd, args, COMMAND_TIMEOUT);
     match cli.cmd {
         Cmd::Init { project } => {
             let path = commands::init::init(&home, &cwd, &project).await?;
@@ -93,45 +117,42 @@ async fn main() -> anyhow::Result<()> {
         }
         Cmd::Get { name, project } => commands::search::get(&home, &cwd, project, &name).await?,
         Cmd::Setup { server, key } => {
+            let key = match key {
+                Some(key) => key,
+                None => {
+                    eprint!("Paste your harness API key: ");
+                    commands::setup::read_key(&mut std::io::stdin().lock())?
+                }
+            };
             let opts = commands::setup::SetupOpts {
                 server,
                 key,
                 shell: std::env::var("SHELL").unwrap_or_default(),
                 harness_bin: std::env::current_exe()?,
+                cwd,
+                key_in_env: key_in_env(),
             };
-            let mut run = |cmd: &str, args: &[String]| -> anyhow::Result<()> {
-                let out = std::process::Command::new(cmd).args(args).output()?;
-                anyhow::ensure!(
-                    out.status.success(),
-                    "{cmd} {} failed: {}",
-                    args.join(" "),
-                    String::from_utf8_lossy(&out.stderr).trim()
-                );
-                Ok(())
-            };
-            for line in commands::setup::setup(&home, &opts, &mut run).await? {
+            let mut done = Vec::new();
+            let result = commands::setup::setup(&home, &opts, &mut run, &mut done).await;
+            for line in &done {
                 println!("✓ {line}");
             }
+            let all_ok = print_checks(&result?);
             println!(
                 "Next: `harness init --project <slug>` in each repo, then restart your shell."
             );
+            if !all_ok {
+                std::process::exit(1);
+            }
         }
         Cmd::Doctor => {
-            let claude_ok = std::process::Command::new("claude")
-                .args(["mcp", "get", "harness"])
-                .output()
-                .map(|o| o.status.success())
-                .unwrap_or(false);
-            let checks = commands::doctor::doctor(&home, &cwd, claude_ok).await;
-            for c in &checks {
-                println!(
-                    "{} {:<12} {}",
-                    if c.ok { "PASS" } else { "FAIL" },
-                    c.name,
-                    c.detail
-                );
-            }
-            if checks.iter().any(|c| !c.ok) {
+            let shell = std::env::var("SHELL").unwrap_or_default();
+            let env = doctor::Env {
+                shell: &shell,
+                key_in_env: key_in_env(),
+                just_set_up: false,
+            };
+            if !print_checks(&doctor::doctor(&home, &cwd, &env, &mut run).await) {
                 std::process::exit(1);
             }
         }
@@ -141,15 +162,9 @@ async fn main() -> anyhow::Result<()> {
             dry_run,
         } => {
             let s = commands::import::import(&home, &dir, &project, dry_run).await?;
-            println!(
-                "imported {}  skipped (already existed) {}  rejected {}  type defaulted to project {}",
-                s.imported,
-                s.skipped,
-                s.rejected.len(),
-                s.defaulted_type.len()
-            );
-            for (file, why) in &s.rejected {
-                println!("  rejected {file}: {why}");
+            print!("{}", s.report(dry_run));
+            if let Some(e) = s.error {
+                anyhow::bail!("import stopped at a failed batch (counts above): {e}");
             }
         }
         Cmd::Hook { .. } => unreachable!("handled above"),

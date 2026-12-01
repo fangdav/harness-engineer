@@ -215,9 +215,9 @@ Request body limit: 256 KB, or 8 MB for `/v1/import`.
 
 ## 12. Teammate CLI (`harness`)
 
-### `harness setup --server URL --key KEY`
+### `harness setup --server URL [--key KEY]`
 
-It is idempotent, and it makes a **timestamped backup of every file before merging into it**.
+It is idempotent, and it makes a **timestamped backup of every agent or shell file before merging into it** (not of harness's own `config.toml` and `credentials`; see §18). Without `--key`, it asks for the key on stdin, so the key stays out of shell history and `ps`.
 
 1. Write `~/.config/harness/config.toml` (`server_url`) and `~/.config/harness/credentials` (mode 0600).
 2. Add a marked block to the shell profile (`~/.zshrc` for zsh, `~/.bashrc` for bash) that exports `HARNESS_API_KEY` from the credentials file. If the block already exists, replace it.
@@ -333,3 +333,4 @@ Writing the plan against the real libraries and the real fight-stack pool change
 | §5 supersedes | A `private` write may supersede only a `private` memory; `memory_get` names the superseding memory only if the caller can see it (2026-12-02, added during implementation). | A private memory that supersedes a project memory would hide a shared fact from everyone else and leak its own name through `superseded_by`. |
 | §5 tool annotations | Each tool carries honest MCP annotations (2026-12-02, added during implementation): `memory_search` and `memory_get` are `readOnlyHint: true`; `memory_write` and `memory_update` are `destructiveHint: false, openWorldHint: false` (additive, and every edit keeps a revision); `memory_archive` is `destructiveHint: true, openWorldHint: false` (it hides a memory from the whole team and only an admin restores it, so clients should keep asking). | ✅ Found live: Codex 0.169 in its default `auto` approval mode asks about every unannotated MCP tool and skips the prompt only for `readOnlyHint: true`, or `destructiveHint: false` with `openWorldHint: false` (`codex-rs/core/src/mcp_tool_call.rs:2757-2770` at rust-v0.169.0). |
 | §13 MCP sessions | **Reopens** the `LocalSessionManager` row above (2026-12-02, rule 8). The MCP service runs with `legacy_session_mode: false`, so every client is served statelessly and an `initialize` reply carries no `mcp-session-id`. `LocalSessionManager` stays only because the service type requires one; it holds nothing. | ✅ With the default `legacy_session_mode: true`, clients older than protocol `2026-07-28` get server-side sessions that rmcp drops after 300 s idle (`rmcp-3.12.0/src/transport/streamable_http_server/session/local.rs:1292`), and every deploy drops all of them, so those clients fail with "Session not found". The five tools are request/response and keep no per-session state, so sessions buy nothing. The one-process constraint no longer comes from sessions. |
+| §12 setup backups | `harness setup` no longer promises a backup of harness's own `~/.config/harness/config.toml` and `credentials` (2026-12-02, rule 8). It still backs up every agent and shell file it merges into. | A backup of `credentials` is a second copy of the key, and harness owns both files, so there is nothing of the user's to lose. Setup instead sets `credentials` to mode 0600 before it writes the key. |

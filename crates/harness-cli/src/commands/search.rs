@@ -7,9 +7,11 @@ use std::{path::Path, time::Duration};
 
 fn resolve(home: &Home, project: Option<String>, cwd: &Path) -> anyhow::Result<(Client, String)> {
     let (cfg, key) = settings::load(home)?;
-    let project = project
-        .or_else(|| settings::find_project(cwd))
-        .context("no project: pass --project or run `harness init`")?;
+    let project = match project {
+        Some(p) => p,
+        None => settings::find_project(cwd)?
+            .context("no project: pass --project or run `harness init`")?,
+    };
     Ok((
         Client::new(&cfg.server_url, &key, Duration::from_secs(10)),
         project,

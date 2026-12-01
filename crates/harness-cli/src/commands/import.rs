@@ -10,12 +10,66 @@ use harness_core::{
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 
+/// The server rejects an import body over 8 MiB (`http/v1.rs:28`); stay under it with headroom.
+const MAX_BATCH_BYTES: usize = 7 << 20;
+const MAX_BATCH_ITEMS: usize = 100;
+
 #[derive(Debug, Default)]
 pub struct Summary {
     pub imported: usize,
     pub skipped: usize,
     pub rejected: Vec<(String, String)>,
     pub defaulted_type: Vec<String>,
+    pub index_files: usize,
+    pub non_md_files: usize,
+    pub subdirs: usize,
+    /// Set when a batch failed; the counts above cover the batches before it.
+    pub error: Option<String>,
+}
+
+impl Summary {
+    pub fn report(&self, dry_run: bool) -> String {
+        let verb = if dry_run { "would import" } else { "imported" };
+        let mut out = format!(
+            "{verb} {}  skipped (already existed) {}  rejected {}  type defaulted to project {}\n",
+            self.imported,
+            self.skipped,
+            self.rejected.len(),
+            self.defaulted_type.len()
+        );
+        out += &format!(
+            "ignored: {} MEMORY.md index files (skipped by design), {} non-.md files, {} subdirectories\n",
+            self.index_files, self.non_md_files, self.subdirs
+        );
+        for (file, why) in &self.rejected {
+            out += &format!("  rejected {file}: {why}\n");
+        }
+        if !self.defaulted_type.is_empty() {
+            out += &format!(
+                "  type missing, defaulted to project: {}\n",
+                self.defaulted_type.join(", ")
+            );
+        }
+        out
+    }
+}
+
+/// Greedy split by item count and by serialized size, so no request outgrows the server's body limit.
+fn batches(items: &[Value]) -> Vec<&[Value]> {
+    let mut out = Vec::new();
+    let (mut start, mut bytes) = (0, 0);
+    for (i, item) in items.iter().enumerate() {
+        let size = item.to_string().len() + 1;
+        if i > start && (i - start == MAX_BATCH_ITEMS || bytes + size > MAX_BATCH_BYTES) {
+            out.push(&items[start..i]);
+            (start, bytes) = (i, 0);
+        }
+        bytes += size;
+    }
+    if start < items.len() {
+        out.push(&items[start..]);
+    }
+    out
 }
 
 /// The server rejects a whole batch if one item is invalid, so every item is checked here first.
@@ -34,16 +88,23 @@ fn check(m: &ParsedMemory) -> Result<(), String> {
 
 pub fn collect(dir: &Path) -> (Vec<Value>, Summary) {
     let mut summary = Summary::default();
-    let mut files: Vec<_> = std::fs::read_dir(dir)
+    let mut files = Vec::new();
+    for path in std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| {
-            p.extension().is_some_and(|e| e == "md")
-                && p.file_name().is_some_and(|n| n != "MEMORY.md")
-        })
-        .collect();
+    {
+        if path.is_dir() {
+            summary.subdirs += 1;
+        } else if path.file_name().is_some_and(|n| n == "MEMORY.md") {
+            summary.index_files += 1;
+        } else if path.extension().is_some_and(|e| e == "md") {
+            files.push(path);
+        } else {
+            summary.non_md_files += 1;
+        }
+    }
     files.sort();
     let mut items = Vec::new();
     for path in files {
@@ -85,10 +146,17 @@ pub async fn import(
         summary.imported = items.len();
         return Ok(summary);
     }
+
     let (cfg, key) = settings::load(home)?;
     let client = Client::new(&cfg.server_url, &key, Duration::from_secs(60));
-    for batch in items.chunks(100) {
-        let report = client.import(project, batch).await?;
+    for batch in batches(&items) {
+        let report = match client.import(project, batch).await {
+            Ok(report) => report,
+            Err(e) => {
+                summary.error = Some(e.to_string());
+                break;
+            }
+        };
         summary.imported += report["imported"].as_array().map_or(0, Vec::len);
         summary.skipped += report["skipped"].as_array().map_or(0, Vec::len);
         for r in report["rejected"].as_array().into_iter().flatten() {
@@ -165,6 +233,10 @@ mod tests {
             "non-RFC-3339 dates are dropped"
         );
         assert_eq!(summary.defaulted_type, ["no-type", "old-date"]);
+        assert_eq!(
+            (summary.index_files, summary.non_md_files, summary.subdirs),
+            (1, 0, 0)
+        );
         let rejected: Vec<_> = summary.rejected.iter().map(|(f, _)| f.as_str()).collect();
         assert_eq!(
             rejected,
@@ -176,6 +248,92 @@ mod tests {
                 .iter()
                 .all(|(_, why)| !why.contains("ghp_")),
             "never echoes secrets"
+        );
+    }
+
+    #[test]
+    fn dry_run_report_says_would_import_and_lists_defaulted_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        write(d, "MEMORY.md", "# index");
+        write(d, "notes.txt", "x");
+        std::fs::create_dir(d.join("old")).unwrap();
+        write(d, "a.md", "---\nname: no-type\ndescription: d\n---\nb\n");
+        let (items, mut summary) = collect(d);
+        summary.imported = items.len();
+        assert_eq!(
+            summary.report(true),
+            "would import 1  skipped (already existed) 0  rejected 0  type defaulted to project 1\n\
+             ignored: 1 MEMORY.md index files (skipped by design), 1 non-.md files, 1 subdirectories\n\
+             \x20 type missing, defaulted to project: no-type\n"
+        );
+    }
+
+    #[test]
+    fn batches_split_by_count_and_by_serialized_size() {
+        let tiny: Vec<Value> = (0..250).map(|i| json!({"name": i})).collect();
+        let sizes: Vec<_> = batches(&tiny).iter().map(|b| b.len()).collect();
+        assert_eq!(sizes, [100, 100, 50]);
+
+        let big = |n: usize| json!({"body": "x".repeat(n)});
+        let items = vec![big(3 << 20), big(3 << 20), big(3 << 20), big(1 << 20)];
+        let sizes: Vec<_> = batches(&items).iter().map(|b| b.len()).collect();
+        assert_eq!(
+            sizes,
+            [2, 2],
+            "3+3 MB fit under 7 MB, a third 3 MB item does not"
+        );
+        assert!(batches(&[]).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_failing_batch_keeps_the_counts_from_the_ones_before() {
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = calls.clone();
+        let app = Router::new().route(
+            "/v1/import",
+            post(move || {
+                let n = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                async move {
+                    if n == 0 {
+                        (
+                            axum::http::StatusCode::OK,
+                            Json(json!({"imported": ["a", "b", "c"], "skipped": ["d"], "rejected": []})),
+                        )
+                    } else {
+                        (
+                            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(json!({"error": "db down"})),
+                        )
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let tmp = tempfile::tempdir().unwrap();
+        let home = Home {
+            root: tmp.path().to_path_buf(),
+        };
+        settings::save(&home, &settings::Config { server_url: url }, "hk_x").unwrap();
+        let pool = tempfile::tempdir().unwrap();
+        for i in 0..101 {
+            write(
+                pool.path(),
+                &format!("m{i:03}.md"),
+                &format!("---\nname: mem-{i:03}\ndescription: d\n---\nb\n"),
+            );
+        }
+        let s = import(&home, pool.path(), "p", false).await.unwrap();
+        assert_eq!((s.imported, s.skipped), (3, 1));
+        assert_eq!(
+            s.error.as_deref(),
+            Some("500 Internal Server Error: db down")
+        );
+        assert!(
+            s.report(false)
+                .starts_with("imported 3  skipped (already existed) 1")
         );
     }
 

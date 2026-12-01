@@ -50,16 +50,17 @@ pub fn save(home: &Home, config: &Config, key: &str) -> anyhow::Result<()> {
     let mut doc = toml_edit::DocumentMut::new();
     doc["server_url"] = toml_edit::value(config.server_url.trim_end_matches('/'));
     std::fs::write(home.config_file(), doc.to_string())?;
-    // Created at 0600 so the key is never briefly world-readable; set_permissions covers a pre-existing file.
+    // Tighten the mode before the key is written, so a pre-existing looser file never holds it.
     let cred = home.credentials_file();
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
-        .truncate(true)
+        .truncate(false)
         .mode(0o600)
         .open(&cred)?;
-    file.write_all(key.as_bytes())?;
     std::fs::set_permissions(&cred, std::fs::Permissions::from_mode(0o600))?;
+    file.set_len(0)?;
+    file.write_all(key.as_bytes())?;
     Ok(())
 }
 
@@ -81,11 +82,27 @@ pub fn load(home: &Home) -> anyhow::Result<(Config, String)> {
 }
 
 /// Walks up from `start` to the nearest `.harness/config.toml`. Worktrees contain the committed file.
-pub fn find_project(start: &Path) -> Option<String> {
-    start.ancestors().find_map(|dir| {
-        let text = std::fs::read_to_string(dir.join(".harness/config.toml")).ok()?;
-        harness_core::frontmatter::parse_project_config(&text).ok()
-    })
+/// A nearest file that exists but is unreadable or malformed is an error, never a silent fall-through to a parent project.
+pub fn find_project(start: &Path) -> anyhow::Result<Option<String>> {
+    for dir in start.ancestors() {
+        let path = dir.join(".harness/config.toml");
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                continue;
+            }
+            Err(e) => bail!("{} is unreadable: {e}", path.display()),
+        };
+        return harness_core::frontmatter::parse_project_config(&text)
+            .map(Some)
+            .map_err(|e| anyhow::anyhow!("{} is invalid: {e}", path.display()));
+    }
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -131,7 +148,54 @@ mod tests {
         .unwrap();
         let deep = dir.path().join(".claude/worktrees/feature-x/src");
         std::fs::create_dir_all(&deep).unwrap();
-        assert_eq!(find_project(&deep).as_deref(), Some("fight-stack"));
-        assert_eq!(find_project(Path::new("/nonexistent/path")), None);
+        assert_eq!(find_project(&deep).unwrap().as_deref(), Some("fight-stack"));
+        assert_eq!(find_project(Path::new("/nonexistent/path")).unwrap(), None);
+    }
+
+    #[test]
+    fn a_malformed_nearest_config_is_an_error_naming_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".harness")).unwrap();
+        std::fs::write(
+            dir.path().join(".harness/config.toml"),
+            "project = \"parent\"\n",
+        )
+        .unwrap();
+        let child = dir.path().join("sub");
+        std::fs::create_dir_all(child.join(".harness")).unwrap();
+        std::fs::write(child.join(".harness/config.toml"), "project = [oops").unwrap();
+        let err = find_project(&child).unwrap_err().to_string();
+        assert!(
+            err.starts_with(&format!(
+                "{} is invalid: bad .harness/config.toml",
+                child.join(".harness/config.toml").display()
+            )),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn save_tightens_a_loose_credentials_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home {
+            root: dir.path().to_path_buf(),
+        };
+        std::fs::create_dir_all(home.config_dir()).unwrap();
+        std::fs::write(home.credentials_file(), "old-longer-key-value").unwrap();
+        std::fs::set_permissions(
+            home.credentials_file(),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        let cfg = Config {
+            server_url: "https://h.example".into(),
+        };
+        save(&home, &cfg, "hk_new").unwrap();
+        let meta = std::fs::metadata(home.credentials_file()).unwrap();
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::read_to_string(home.credentials_file()).unwrap(),
+            "hk_new"
+        );
     }
 }

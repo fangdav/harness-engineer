@@ -4,16 +4,51 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
+    io::Read,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+/// Everything the hook does, stdin read included, must finish inside this.
+pub const BUDGET: Duration = Duration::from_secs(3);
+
+/// Reads at most 1 MiB from `reader`; empty if it has not finished within `limit`.
+/// The reader thread is abandoned on timeout, and the process exits right after.
+pub fn read_within(mut reader: impl Read + Send + 'static, limit: Duration) -> String {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = (&mut reader).take(1 << 20).read_to_string(&mut text);
+        let _ = tx.send(text);
+    });
+    rx.recv_timeout(limit).unwrap_or_default()
+}
+
+pub async fn run(home: &Home, engine: bool, fallback_cwd: Option<&Path>) -> Option<String> {
+    let started = Instant::now();
+    let stdin = read_within(std::io::stdin(), BUDGET);
+    session_start(
+        home,
+        &stdin,
+        engine,
+        fallback_cwd,
+        BUDGET.saturating_sub(started.elapsed()),
+    )
+    .await
+}
+
+fn context_line(note: &str) -> String {
+    json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": note}})
+        .to_string()
+}
 
 /// Returns the JSON line to print, or None for silence. Never errors: a hook must not break a session.
 pub async fn session_start(
     home: &Home,
     stdin: &str,
     engine: bool,
-    fallback_cwd: &Path,
+    fallback_cwd: Option<&Path>,
+    budget: Duration,
 ) -> Option<String> {
     if engine {
         return None;
@@ -23,22 +58,22 @@ pub async fn session_start(
         .get("cwd")
         .and_then(Value::as_str)
         .map(PathBuf::from)
-        .unwrap_or_else(|| fallback_cwd.to_path_buf());
-    let project = settings::find_project(&cwd)?;
+        .or_else(|| fallback_cwd.map(Path::to_path_buf))?;
+    let project = match settings::find_project(&cwd) {
+        Ok(project) => project?,
+        Err(_) => return Some(context_line("harness: .harness/config.toml is invalid")),
+    };
     let note = match settings::load(home) {
         Err(_) => "harness: not set up on this machine (run `harness setup`)".to_string(),
         Ok((cfg, key)) => {
-            let client = Client::new(&cfg.server_url, &key, Duration::from_secs(3));
-            match tokio::time::timeout(Duration::from_secs(3), client.wakeup(&project)).await {
+            let client = Client::new(&cfg.server_url, &key, budget);
+            match tokio::time::timeout(budget, client.wakeup(&project)).await {
                 Ok(Ok(text)) => text,
                 _ => "harness: team memory unreachable".to_string(),
             }
         }
     };
-    Some(
-        json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": note}})
-            .to_string(),
-    )
+    Some(context_line(&note))
 }
 
 #[cfg(test)]
@@ -71,7 +106,14 @@ mod tests {
         };
         let no_project = tempfile::tempdir().unwrap();
         assert_eq!(
-            session_start(&home, "not json at all", false, no_project.path()).await,
+            session_start(
+                &home,
+                "not json at all",
+                false,
+                Some(no_project.path()),
+                BUDGET
+            )
+            .await,
             None
         );
         assert_eq!(
@@ -79,13 +121,14 @@ mod tests {
                 &home,
                 r#"{"cwd": "/nonexistent/path"}"#,
                 false,
-                no_project.path()
+                Some(no_project.path()),
+                BUDGET
             )
             .await,
             None
         );
         assert_eq!(
-            session_start(&home, "", false, no_project.path()).await,
+            session_start(&home, "", false, Some(no_project.path()), BUDGET).await,
             None
         );
     }
@@ -97,10 +140,56 @@ mod tests {
         let home = Home {
             root: tmp.path().to_path_buf(),
         };
-        let out = session_start(&home, "{}", false, repo.path())
+        let out = session_start(&home, "{}", false, Some(repo.path()), BUDGET)
             .await
             .unwrap();
         assert!(out.contains("run `harness setup`"));
+    }
+
+    #[tokio::test]
+    async fn no_cwd_anywhere_is_silent_not_a_failure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = Home {
+            root: tmp.path().to_path_buf(),
+        };
+        assert_eq!(session_start(&home, "{}", false, None, BUDGET).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_malformed_project_config_gets_a_one_line_note() {
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(repo.path().join(".harness")).unwrap();
+        std::fs::write(repo.path().join(".harness/config.toml"), "project = [oops").unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let home = Home {
+            root: tmp.path().to_path_buf(),
+        };
+        let out: Value = serde_json::from_str(
+            &session_start(&home, &stdin_for(repo.path()), false, None, BUDGET)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            out["hookSpecificOutput"]["additionalContext"],
+            "harness: .harness/config.toml is invalid"
+        );
+    }
+
+    struct Stuck;
+    impl Read for Stuck {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            std::thread::sleep(Duration::from_secs(30));
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn a_stdin_that_never_closes_is_treated_as_empty() {
+        let started = Instant::now();
+        assert_eq!(read_within(Stuck, Duration::from_millis(100)), "");
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(read_within("abc".as_bytes(), Duration::from_secs(1)), "abc");
     }
 
     #[tokio::test]
@@ -111,7 +200,14 @@ mod tests {
             root: tmp.path().to_path_buf(),
         };
         assert_eq!(
-            session_start(&home, &stdin_for(repo.path()), true, repo.path()).await,
+            session_start(
+                &home,
+                &stdin_for(repo.path()),
+                true,
+                Some(repo.path()),
+                BUDGET
+            )
+            .await,
             None
         );
     }
@@ -123,9 +219,15 @@ mod tests {
         let home = Home {
             root: tmp.path().to_path_buf(),
         };
-        let out = session_start(&home, &stdin_for(repo.path()), false, repo.path())
-            .await
-            .unwrap();
+        let out = session_start(
+            &home,
+            &stdin_for(repo.path()),
+            false,
+            Some(repo.path()),
+            BUDGET,
+        )
+        .await
+        .unwrap();
         assert!(out.contains("run `harness setup`"));
         save(
             &home,
@@ -136,9 +238,15 @@ mod tests {
         )
         .unwrap();
         let started = std::time::Instant::now();
-        let out = session_start(&home, &stdin_for(repo.path()), false, repo.path())
-            .await
-            .unwrap();
+        let out = session_start(
+            &home,
+            &stdin_for(repo.path()),
+            false,
+            Some(repo.path()),
+            BUDGET,
+        )
+        .await
+        .unwrap();
         assert!(out.contains("team memory unreachable"));
         assert!(started.elapsed() < std::time::Duration::from_secs(4));
     }
@@ -159,9 +267,15 @@ mod tests {
         };
         save(&home, &Config { server_url: url }, "hk_x").unwrap();
         let out: serde_json::Value = serde_json::from_str(
-            &session_start(&home, &stdin_for(repo.path()), false, repo.path())
-                .await
-                .unwrap(),
+            &session_start(
+                &home,
+                &stdin_for(repo.path()),
+                false,
+                Some(repo.path()),
+                BUDGET,
+            )
+            .await
+            .unwrap(),
         )
         .unwrap();
         assert_eq!(out["hookSpecificOutput"]["hookEventName"], "SessionStart");
