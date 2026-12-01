@@ -14,10 +14,11 @@ serde.workspace = true
 serde_json.workspace = true
 toml_edit.workspace = true
 tokio.workspace = true
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["query"] }
 clap.workspace = true
 chrono.workspace = true
 dirs.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+axum.workspace = true
