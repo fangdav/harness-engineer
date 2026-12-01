@@ -118,6 +118,14 @@ fn listed(run: &mut Runner, repo: &str, state: &str) -> anyhow::Result<Vec<Liste
 
 /// True when any open pull request, labelled or not, has `branch` as its head.
 pub fn has_open_pr(run: &mut Runner, repo: &str, branch: &str) -> anyhow::Result<bool> {
+    Ok(open_pr_number(run, repo, branch)?.is_some())
+}
+
+fn open_pr_number(run: &mut Runner, repo: &str, branch: &str) -> anyhow::Result<Option<u64>> {
+    #[derive(Deserialize)]
+    struct Numbered {
+        number: u64,
+    }
     let out = gh(
         run,
         &[
@@ -125,9 +133,9 @@ pub fn has_open_pr(run: &mut Runner, repo: &str, branch: &str) -> anyhow::Result
             "--json", "number",
         ],
     )?;
-    let open: Vec<serde_json::Value> =
+    let open: Vec<Numbered> =
         serde_json::from_str(&out).context("gh pr list printed JSON in an unexpected shape")?;
-    Ok(!open.is_empty())
+    Ok(open.first().map(|pr| pr.number))
 }
 
 /// One open harness pull request, as `harness proposals` lists it (04 spec §4).
@@ -199,9 +207,11 @@ pub struct NewPr<'a> {
     pub label: &'a str,
 }
 
-/// Opens the pull request and returns its URL.
+/// Opens the pull request and returns its URL. `gh` opens it and labels it in two requests, so
+/// a failure can leave it open with no labels, where no later night would see it: a pull request
+/// found on the head after a failure is labelled and counted as opened.
 pub fn create_pr(run: &mut Runner, repo: &str, pr: &NewPr) -> anyhow::Result<String> {
-    let out = gh(
+    let created = gh(
         run,
         &[
             "pr",
@@ -221,7 +231,18 @@ pub fn create_pr(run: &mut Runner, repo: &str, pr: &NewPr) -> anyhow::Result<Str
             "--label",
             pr.label,
         ],
-    )?;
+    );
+    let out = match created {
+        Ok(out) => out,
+        Err(failed) => {
+            let Ok(Some(number)) = open_pr_number(run, repo, pr.head) else {
+                return Err(failed);
+            };
+            add_label(run, repo, number, LABEL)?;
+            add_label(run, repo, number, pr.label)?;
+            return Ok(format!("https://github.com/{repo}/pull/{number}"));
+        }
+    };
     out.lines()
         .rev()
         .map(str::trim)
@@ -558,6 +579,43 @@ mod tests {
         assert_eq!(pr_number("https://github.com/acme/shop/pulls"), None);
         let err = merge_auto(&mut fake_gh(dir.path(), "", 1), "acme/shop", 15, "4c1d").unwrap_err();
         assert_eq!(err.to_string(), "gh failed: gh: boom");
+    }
+
+    #[test]
+    fn a_pull_request_opened_by_a_create_that_then_failed_is_labelled_and_kept() {
+        let mut calls = Vec::new();
+        let mut run = |_: &str, args: &[String]| {
+            calls.push(args.join(" "));
+            match args[1].as_str() {
+                "create" => anyhow::bail!("gh failed: Post graphql: unexpected EOF"),
+                "list" => Ok(r#"[{"number":3}]"#.to_string()),
+                _ => Ok(String::new()),
+            }
+        };
+        let new = NewPr {
+            base: "main",
+            head: "harness/29679c7e",
+            title: "Remove a dead instruction",
+            body_file: Path::new("/work/pr-body.md"),
+            label: "harness:stale-removal",
+        };
+        let url = create_pr(&mut run, "acme/shop", &new).unwrap();
+        assert_eq!(url, "https://github.com/acme/shop/pull/3");
+        assert_eq!(
+            calls[1..],
+            [
+                "pr list --repo acme/shop --head harness/29679c7e --state open --limit 1 --json number",
+                "pr edit 3 --repo acme/shop --add-label harness",
+                "pr edit 3 --repo acme/shop --add-label harness:stale-removal",
+            ]
+        );
+
+        let mut nothing_opened = |_: &str, args: &[String]| match args[1].as_str() {
+            "create" => anyhow::bail!("gh failed: no route"),
+            _ => Ok("[]".to_string()),
+        };
+        let err = create_pr(&mut nothing_opened, "acme/shop", &new).unwrap_err();
+        assert_eq!(err.to_string(), "gh failed: no route");
     }
 
     #[test]

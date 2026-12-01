@@ -8,7 +8,8 @@ Builds sub-projects 03 and 05 together from `docs/plans/03-slow-lane-signals/pla
 - **The `no-change` suite failed its held-out run (15 of 18, needs 17).** One case, a proposal a person had already rejected, was proposed again in all three runs. So the three kinds that add something (`agents-rule-add`, `path-rule-add`, `skill-add`) are not eligible. Only `stale-removal` is.
 - **PR #1 on the scratch repo was opened with `--allow-unpassed`** and is titled `[eval not passed]`. PR #2 needed no override.
 - **The eval run of record ran on the owner's laptop**, not in the AWS eval container the spec requires (03 spec; `.agent/rules/agent-evals.md`). The container needs a `claude setup-token` login only the owner can create.
-- **Not run live:** the agent-merge path and the policy PR after a revert (plan acceptance (b)); the `did-not-help` verdict (needs 14 days and 10 sessions after a merge, covered by tests only).
+- **Run live after the review fixes:** the agent merge (PR #4) and the policy PR after a person's revert (PR #5); see the last Decisions rows and the second live table. **Still not run live:** the `did-not-help` verdict (needs 14 days and 10 sessions after a merge, covered by tests only), and `gh pr merge --disable-auto`.
+- **The scratch repo now has agent merges switched on** (`auto_merge = ["stale-removal"]` on `main`, and GitHub's "allow auto-merge" setting). PR #5, which switches them off, is open and waits for a person. The line PR #4 removed is back on `main` through the test revert `264818c`.
 - **Not run:** plan Task 2 step 6, measuring how often real sessions carry a usable fingerprint. It needs reading real transcripts, which the builder was told not to do.
 - **Changes on the owner's accounts and machine:** a private GitHub repo `harness-scratch` with two open PRs; a checkout at `~/harness-scratch`; `[slow_lane] repos` and `hour` in `~/.config/harness/config.toml`, so the daemon runs the nightly lane on that repo once a day.
 - The held-out cases have now been seen. Fixing the skill properly needs a new dev case of the failed shape and fresh held-out cases.
@@ -44,6 +45,9 @@ Builds sub-projects 03 and 05 together from `docs/plans/03-slow-lane-signals/pla
 | 12-02 | Correction: `--allow-unpassed` was used for the dry run and the real run of PR #1, not once | The row above says "Used once" | Verification table: both `harness nightly` commands for PR #1 carry the flag | Corrected here; the earlier row is left as written |
 | 12-02 | Correction: Tasks 5–8 product code that runs a skill was committed before the dev and held-out results existed (`bb556e1` before `175f0da`/`b4e9702`), which departs from spec decision 12 and agent-evals.md; no PR was opened without the override until the stale-removal pass was recorded | The order of the commits | `git log` | Recorded as a departure |
 | 12-02 | Correction: "With no shell, injected text has nothing to run" was overstated; see review R1 and R9 and their fixes | File tools can write a skill with inline commands, hidden characters, or files that git reads | 03 spec decisions 23 and 27 | Narrowed by the fixes |
+| 12-02 | Live agent merge, first try: the pull request was opened with no labels and the run said `failed` | `gh pr create` opens and labels in two requests; the connection dropped between them (`unexpected EOF`). An unlabelled pull request is invisible to every later night | `nightly.jsonl` line `failed … Post "https://api.github.com/graphql": unexpected EOF`; scratch PR #3 (closed by hand) | Bug found by the live test |
+| 12-02 | After a failed create, a pull request found open on the head is labelled and counted as opened | Fix at the adapter, where the two requests are | the commit that adds this row; test `a_pull_request_opened_by_a_create_that_then_failed_is_labelled_and_kept`; `cargo test -p harness-cli`: 261 pass | Rerun opened and merged PR #4. Not covered: a connection that stays down through the lookup still leaves an unlabelled pull request (follow-up) |
+| 12-02 | Agent merge and policy PR run live on the scratch repo | Plan acceptance (b) | second live table below | Both worked; `--match-head-commit` with `--auto` is accepted by `gh` on a repo with no required checks, and merges at once |
 
 ## Where it runs
 
@@ -75,17 +79,29 @@ Live, run by the lead on 2026-12-01 (PT) on the private repo `harness-scratch`:
 | Daily schedule under launchd | `[slow_lane] repos`, `hour` set to the current hour; `nightly-last` removed; `harness setup` | `daemon.log`: `nightly: 5 actions (2 counts, 1 scanned, 2 skipped)`; one `nightly:` line after a further 70 s; `harness status` shows the nightly lines; doctor passes `gh login` and `nightly repo` |
 | After-merge counts | `nightly.jsonl` | `counts` lines per kind (`1 open, 0 merged, 0 closed unmerged, 0 reverted`) |
 
+Live, run by the lead on 2026-12-01 (PT) after the review fixes, with `harness` built from the fix commits:
+
+| Check | Command or observation | Result |
+|---|---|---|
+| Opt in | `gh api -X PATCH repos/…/harness-scratch -F allow_auto_merge=true`; `[slow_lane] auto_merge = ["stale-removal"]` pushed to `main` (`9b7bb2f`); a file removed in a commit dated 2026-11-18 (`73ae871`) and still named in `AGENTS.md` | Candidate `stale:AGENTS.md:tools/warm-cache.sh:612c373d` |
+| Agent merge (05) | `harness nightly --repo ~/harness-scratch`, no override | `opened: …/pull/4`, then `merged: #4 merges once GitHub's own requirements are met`; `gh pr list`: #4 `MERGED`, labels `harness`, `harness:stale-removal`, `harness:auto-merged`, squash commit `9d4cf6f` |
+| A person undoes it | `git revert --no-edit 9d4cf6f` pushed to `main` (`264818c`) | — |
+| Policy PR (05) | `harness nightly --repo ~/harness-scratch` | `opened: …/pull/5 [policy:stale-removal:#4]`, title "Stop agent merges of stale-removal: #4 was reverted", labels `harness`, `harness:policy`; its diff changes `auto_merge = ["stale-removal"]` to `auto_merge = []`; counts line `stale-removal: 1 open, 1 merged, 0 closed unmerged, 1 reverted` |
+| No repeat | same run and a later dry run | `skipped: in PR #4 (merged)`; no second policy PR |
+| Open-PR cap | same runs | `skipped: 3 harness PRs already open` |
+
 Not run: see Attention.
 
 ## Follow-ups
 
 - From the review, not fixed: R7, a label is trusted to say which pull requests are the agent's and which kind they are, and anyone who can label can set it; R10, examples in the evidence table are cut and scanned for secrets but not otherwise redacted; R11, some loops over pull requests and signals are quadratic; R13; and commit hashes in engine text still become links.
 - Pin the model id the evals and the nightly run use, instead of the `opus` alias (03 decision 28).
-- Live-check `gh pr merge --disable-auto` on a pull request with no pending merge, and `--match-head-commit` with `--auto`.
+- Live-check `gh pr merge --disable-auto` on a pull request with no pending merge. (`--match-head-commit` with `--auto` was checked live on PR #4.)
+- A create whose connection stays down through the lookup still leaves an unlabelled pull request that later nights skip; adopt it by its trailer on the next night.
+- On a repo with no required checks, `--auto` merges at once, so the log line "merges once GitHub's own requirements are met" reads as later than it is.
 - Running `run.py record` again needs fresh runs: the local run records have no hashes.
 - Add a dev case for a softly worded rejection, revise the `propose` skill, write fresh held-out cases, and re-run.
 - Run the suites in the AWS eval container once the owner has created its login token.
-- Live-check the agent merge and the policy PR; confirm GitHub's squash sha is the one a revert names.
 - Measure fingerprint frequency on real sessions (plan Task 2 step 6).
 - `.agent/rules/architecture.md`, `api.md` and `agent-evals.md` still describe signal uploads and "before any 03 product code".
 - Update the 03 and 05 rows in `docs/plans/README.md`.
