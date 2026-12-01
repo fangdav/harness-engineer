@@ -12,23 +12,23 @@ static PATTERNS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     [
         ("private key block", r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
         ("Anthropic API key", r"sk-ant-[A-Za-z0-9_-]{20,}"),
-        ("API key (sk-)", r"\bsk-[A-Za-z0-9]{20,}"),
+        ("API key (sk-)", r"\bsk-[A-Za-z0-9_-]{20,}"),
         ("AWS access key id", r"\bAKIA[0-9A-Z]{16}\b"),
         ("GitHub token", r"\b(?:ghp_|gho_|ghu_|ghs_|github_pat_)[A-Za-z0-9_]{20,}"),
         ("Slack token", r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
         ("harness API key", r"\bhk_[0-9a-f]{64}\b"),
         ("database URL with password", r"postgres(?:ql)?://[^:\s/]+:[^@\s]+@"),
-        ("credential assignment", r#"(?i)\b(?:api[_-]?key|secret|token|password|passwd)\b\s*[:=]\s*['"]?[A-Za-z0-9/+_\-]{24,}"#),
+        ("credential assignment", r#"(?i)(?:api[_-]?key|secret|token|passw(?:or)?d)[A-Za-z0-9_-]*['"]?\s*[:=]\s*['"]?[A-Za-z0-9/+_\-]{24,}"#),
     ]
     .into_iter()
-    .map(|(kind, re)| (kind, Regex::new(re).expect("valid secret pattern")))
+    .map(|(kind, re)| (kind, Regex::new(re).expect("pattern literal is a valid regex")))
     .collect()
 });
 
 static HEX64: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b0x[0-9a-fA-F]{64}\b").expect("valid"));
+    LazyLock::new(|| Regex::new(r"\b0x[0-9a-fA-F]{64}\b").expect("regex literal is valid"));
 static KEY_WORDS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)private|secret|\bkey\b").expect("valid"));
+    LazyLock::new(|| Regex::new(r"(?i)private|secret|key").expect("regex literal is valid"));
 
 pub fn scan(text: &str) -> Vec<Finding> {
     text.lines()
@@ -113,6 +113,55 @@ mod tests {
             kinds(&format!("wallet private key {hex}")),
             ["private key (hex)"]
         );
+    }
+
+    #[test]
+    fn hex64_context_words_match_inside_identifiers() {
+        let hex = format!("0x{}", "ab".repeat(32));
+        assert_eq!(kinds(&format!("signer_key = {hex}")), ["private key (hex)"]);
+        assert!(scan(&hex).is_empty(), "bare hash passes");
+        assert!(
+            scan(&format!("0x{} private key", "a".repeat(65))).is_empty(),
+            "65 hex digits is not a 64-digit key"
+        );
+    }
+
+    #[test]
+    fn sk_keys_with_hyphens_are_found() {
+        assert_eq!(
+            kinds("sk-proj-abcdefghijklmnopqrstuvwxyzABCDEFGH"),
+            ["API key (sk-)"]
+        );
+        assert_eq!(
+            kinds("sk-svcacct-abcdefghijklmnopqrstuvwxyzABCDEFGH"),
+            ["API key (sk-)"]
+        );
+    }
+
+    #[test]
+    fn credential_assignments_in_real_formats() {
+        let v = "Zx9Qw8Er7Ty6Ui5Op4As3Df2Gh1Jk0Lm";
+        assert_eq!(v.len(), 32);
+        for text in [
+            format!("OPENAI_API_KEY={v}"),
+            format!("GITHUB_TOKEN={v}"),
+            format!("DB_PASSWORD={v}"),
+            format!("secret_key={v}"),
+            format!("client_secret: {v}"),
+            format!("STRIPE_SECRET_KEY={v}"),
+            format!(r#"{{"password": "{v}"}}"#),
+            format!(r#"{{"api_key": "{v}"}}"#),
+        ] {
+            assert_eq!(
+                scan(&format!("ok\n{text}")),
+                vec![Finding {
+                    kind: "credential assignment",
+                    line: 2
+                }],
+                "{text}"
+            );
+        }
+        assert!(scan("token=abc").is_empty(), "short values pass");
     }
 
     #[test]
