@@ -1,0 +1,21 @@
+services:
+  server:
+    image: ${HARNESS_IMAGE}
+    env_file: .env
+    environment:
+      PORT: "8080"
+      HARNESS_EMBED_MODEL: voyage-4
+      HARNESS_ALLOWED_HOSTS: ${HARNESS_DOMAIN}
+    restart: always
+  caddy:
+    image: caddy:2
+    ports: ["80:80", "443:443"]
+    environment:
+      HARNESS_DOMAIN: ${HARNESS_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data   # keeps certificates across restarts
+    depends_on: [server]
+    restart: always
+volumes:
+  caddy_data: {}
