@@ -1,112 +1,221 @@
 # 02 — Laptop app + fast lane
 
-**Status:** Draft. Decisions are recorded; the open questions in §9 need a brainstorming pass before this becomes implementation-ready. · **Date:** 2026-09-30 · **Depends on:** 01 · **Architecture:** `../00-architecture/spec.md`
+**Status:** Approved 2026-12-02 (owner pre-approved finished specs on 2026-12-01; decisions in §9) · **Date:** 2026-09-30, finished 2026-12-02 · **Depends on:** 01 (built and live) · **Architecture:** `../00-architecture/spec.md` · **Plan:** [`plan.md`](plan.md)
 
-Claims are marked ✅ (verified in-session), 📄 (cited by research) or ❓ (unverified), per rule 6.
+Claims are marked ✅ (verified in-session, with a `path:line`, a URL or a probe from §10), 📄 (cited by research) or ❓ (unverified, listed in §11), per rule 6.
 
 ## 1. Goal
 
-**Minutes after a coding session ends, its durable lessons are filed as shared memories automatically**, without the transcript ever leaving the laptop (rule 18). Teammates' next sessions see them in search and in the wake-up block.
+**Minutes after a coding session goes quiet, its durable lessons are filed as shared memories automatically**, without the transcript ever reaching the harness server (rule 18). Teammates' next sessions see them in search and in the wake-up block.
 
-### Success criteria (draft)
+### Success criteria
 
-- A session ending in an opted-in repo is processed within about 15 minutes (the 10-minute debounce plus the run).
+- A session in an opted-in repo is processed about 10 minutes after its last turn (the debounce), plus the run itself.
 - The engine searches before writing, so duplicates stay rare. The rate is measured by the ablation's duplicate metric.
 - No engine run triggers another engine run (loop guard).
 - With the daemon stopped or the server down, agent sessions are unaffected. The queue survives and drains later.
 - `harness status` shows the queue, runs today and the cost each run reported.
 
+### Scope of v1 (decided 2026-12-02, §9)
+
+- **Claude Code sessions on macOS only.** Codex sessions and Linux are follow-ups, each with its own spec change.
+- **Main transcripts only.** Subagent transcripts (`<session>/subagents/*.jsonl`, ✅ 215 such files on this machine, §10) are not read.
+
 ## 2. Components
 
 | Component | Where | Does |
 |---|---|---|
-| `harness hook end` | Claude `Stop` + `SessionEnd`; Codex `Stop` | Appends `{session_id, agent, transcript_path, cwd, enqueued_at}` to `~/.harness/queue/<session_id>.json` and exits immediately. A no-op when `HARNESS_ENGINE=1` or when the repo has no `.harness/config.toml`. |
-| `harness daemon` | LaunchAgent (`KeepAlive`, `WatchPaths` on the queue dir) 📄 | Debounces, batches, condenses, runs the engine, applies the cost controls |
+| `harness hook end` | Claude Code `Stop` and `SessionEnd` hooks | Writes `~/.harness/queue/<session_id>.json` and exits. No network. A no-op when `HARNESS_ENGINE=1`, when the repo has no `.harness/config.toml`, or when stdin has no `session_id` or `transcript_path`. Always exits 0. |
+| `harness daemon` | LaunchAgent with `KeepAlive` | Every 30 s runs one **pass**: find due queue items, condense, run the engine, apply the cost controls. `--once` runs one pass and exits. |
 | Condenser | `harness-core` (pure) | Raw JSONL becomes condensed text (§4) |
 | Engine runner | `harness-cli` `adapters/engine` | Spawns `claude -p` with the isolation recipe (§5) |
+| `harness engine-run`, `harness condense` | CLI (hidden developer commands) | `engine-run` condenses the given transcripts and runs the engine once, now, with no queue and no caps. It calls the same function as a daemon pass. `condense` prints sizes and can write the condensed text to a file. Both exist for the ablation and for acceptance. |
 | `harness status` / `pause` / `resume` | CLI | Visibility and an off switch |
 
-Why the hooks only queue: ✅ Claude Code `SessionEnd` hooks share a 1.5 s budget (code.claude.com/docs/en/hooks), and 📄 Codex's `SessionEnd` defaults to 1 s and fires late (on close, archive or 30 minutes idle). That makes `Stop` the more reliable Codex trigger.
+Why the hooks only queue: ✅ Claude Code `SessionEnd` hooks share a 1.5 s budget (code.claude.com/docs/en/hooks). `harness hook end` gives itself 1 s.
+
+### What the hook receives
+
+✅ Probe P1 (§10): both events pass `session_id`, `transcript_path` and `cwd` on stdin. The transcript file is named `<session_id>.jsonl`. `SessionEnd` also carries `reason`. Both events fire in `-p` runs too.
+
+### Queue item
+
+```json
+{"session_id": "…", "transcript_path": "…/<session_id>.jsonl", "cwd": "…", "project": "acme-shop",
+ "enqueued_at": "2026-12-02T10:00:00Z", "attempts": 0, "not_before": null}
+```
+
+- The hook resolves `project` with the existing `settings::find_project` (✅ `crates/harness-cli/src/settings.rs:86`) and stores it, because a worktree's folder may be gone by the time the daemon runs.
+- The file is written to a temp name and renamed, so the daemon never reads half a file.
+- A later turn overwrites the item. That resets `enqueued_at`, `attempts` and `not_before`.
 
 ## 3. Queue semantics
 
-- **At-least-once.** A queue file is deleted only after the engine exits 0. Failures stay queued with exponential backoff.
-- **Debounce.** Wait 10 minutes after the last enqueue for a session before processing it, so a quickly resumed session is handled once.
-- **Resumed sessions.** Claude appends to the same JSONL on resume, so `~/.harness/state/<session_id>` records the byte offset already processed. Only the new part is condensed.
-- **Batching.** Sessions queued for the same repo in one run are condensed together into one engine run.
+- **At-least-once.** A queue file is deleted only after the engine run succeeds. A failed run leaves it, with `attempts + 1` and `not_before = now + min(10 min × 2^attempts, 6 h)`.
+- **Success means** the process exits 0, its result record has `is_error: false`, **and** its final text follows the reply protocol (§5). Exit 0 alone is not enough: an engine that cannot reach memory still exits 0.
+- **Preflight.** Before a pass that has due work, the daemon calls `GET /v1/me` (✅ `crates/harness-cli/src/client.rs:57`). If the server cannot be reached, nothing runs and the queue is kept with no retry counted. A project the key does not belong to is skipped with a log line.
+- **Debounce.** An item is due 10 minutes after its `enqueued_at`. Because `Stop` re-queues on every turn, this means 10 quiet minutes.
+- **Resumed and continued sessions.** `~/.harness/state/<session_id>` holds the byte offset already processed. Only the bytes after it are condensed. ✅ One file holds one session id and is appended across compaction (`compact_boundary` entries exist inside files, §10). If the file is shorter than the stored offset, the offset resets to 0.
+- **Whole lines only.** The condenser reports how many bytes it consumed, up to the last newline, so a line still being written is left for the next pass.
+- **Delete only if unchanged.** After a run the daemon deletes the queue file only if its `enqueued_at` is the one it read. A turn that arrived during the run keeps its item.
+- **Order of writes after success:** offset first, then the delete. A crash between them leaves an item whose new part is empty; the next pass drops it.
+- **Batching.** Due items with the same `project` go into one engine run, oldest first, until the condensed text passes 600,000 bytes (about 150k tokens). The rest wait for the next pass. One session larger than that runs alone.
+- **Missing transcript.** The item is deleted and the fact is logged.
+- **One failure ends the pass.** A rate limit fails every run the same way, so the daemon stops and tries again after the backoff.
 - **Duplicates.** Name uniqueness on the server plus the engine's search-before-write prompt, with no queue-side dedupe.
+- **One daemon.** A pass holds an exclusive lock on `~/.harness/state/daemon.lock`. A second `harness daemon` exits with a one-line message.
 
 ## 4. Condenser
 
-- A **pure function** in `harness-core` (rules 10, 19), configured by category flags: `queue`, `thinking: off | N | full`, `ok_output: off | N | full`.
-- **Tolerant.** It reads only the fields it needs (`type`, `message.content`, `is_error`, …) and **ignores unknown fields and entry types**. ✅ Claude Code documents its transcript format as internal and changing between versions (code.claude.com/docs/en/sessions).
-- **Base format.** One line per event: `[you]`, `[claude]`, `[tool] <name> <args ≤200 chars> → ok | ERROR: <≤300 chars>`.
-- **Tripwire.** If the condensed-to-raw size ratio falls far below its usual range (✅ a median of 2.3% on 30 real sessions), the daemon logs it and `harness doctor` warns that the format probably changed.
-- **Defaults are set by the ablation** in [`condenser-ablation.md`](condenser-ablation.md): 8 arms varying queue operations, thinking and successful tool output, sized on real data ✅.
-- **Codex transcripts** (`~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`, ✅ 786 on this machine) use a different schema and need their own condenser module (❓ schema to be studied). 📄 Codex hook input can carry a null `transcript_path`, in which case the daemon finds the rollout file by session id.
-- Condensed files go to `~/.harness/work/` with mode 0600 and are **deleted after the run**.
+- A **pure function** in `harness-core` (rules 10, 19): `condense(raw: &[u8], cfg: &CondenserConfig) -> Condensed`. `Condensed` holds the text, the bytes consumed and the count of real user prompts.
+- Category flags: `queue: bool`, `thinking: off | N | full`, `ok_output: off | N | full`.
+- **Tolerant.** It reads three entry types and ignores every other type and field. ✅ The transcript format is documented as internal and changing (code.claude.com/docs/en/sessions). ✅ 30 entry types appear in 40 recent files here, most of them bookkeeping (§10).
 
-✅ Why condense at all. Across 30 recent `prediction-market` sessions, the raw median transcript is about 700k tokens, far over a context window. The condensed median is about 27k tokens (p90 117k, max 202k).
+| Entry | Fields read (✅ all present in local transcripts, §10) | Becomes |
+|---|---|---|
+| `user`, `message.content` is a string or has `text` blocks | `isMeta`, `isSidechain`, `isCompactSummary` (any true: skipped) | `[you] <text>`; counts as a real user prompt |
+| `user`, `tool_result` block | `tool_use_id`, `is_error`, `content` (string or list of blocks) | Completes the matching `[tool]` line: `→ ok`, `→ ok: <output>` (per `ok_output`) or `→ ERROR: <first 300 chars>` |
+| `assistant`, `text` block | `isSidechain`, `isApiErrorMessage` (skipped) | `[claude] <text>` |
+| `assistant`, `tool_use` block | `id`, `name`, `input` | `[tool] <name> <input as JSON, first 200 chars>` |
+| `assistant`, `thinking` block | `thinking` (the `signature` is never read) | `[thinking] <text>` when `thinking` is on and the text is not empty |
+| `queue-operation` | `operation`, `content` | `[queued] <content>` when `queue` is on, for `enqueue` only, and only if the same text does not later arrive as a `[you]` prompt |
+
+- **Tripwire.** A run whose condensed-to-raw ratio is below 0.2% on at least 100 KB of raw bytes is marked in the run log. `harness status` and `harness doctor` then warn that the format probably changed. ❓ The 0.2% figure is a tenth of the 2.3% median measured on 2026-09-30; the ablation's `sizes` step re-measures the median and the threshold is reset to a tenth of it (§11).
+- **Defaults are set by the ablation** in [`condenser-ablation.md`](condenser-ablation.md). Until its result is recorded here, the code default is the base format (`queue = false`, `thinking = off`, `ok_output = off`), and `harness setup` is not run on a real machine (plan Task 10 comes before Task 11).
+- Condensed files live only in the run's work folder (§5), mode 0600, and are **deleted after the run**, whether it succeeded or not. A retry condenses again.
+
+✅ Why condense at all. Across 30 `prediction-market` sessions measured on 2026-09-30, the raw median transcript was about 700k tokens, far over a context window. The condensed median was about 27k tokens (p90 117k, max 202k).
 
 ## 5. Engine recipe
 
 ```
-cd ~/.harness/engine-work/                       # neutral empty folder, never the repo
-HARNESS_ENGINE=1 claude -p "<fast-lane prompt + condensed file path + project slug>" \
-  --model sonnet --tools "Read" \
-  --mcp-config <harness-only config, header X-Harness-Source: engine> --strict-mcp-config \
-  --no-session-persistence --permission-prompts none --max-turns 30 --output-format json
+cd ~/.harness/work/<run_id>/            # holds only session-1.md … session-N.md; never the repo
+HARNESS_ENGINE=1 HARNESS_API_KEY=<read from the credentials file> \
+<claude_path> -p "<fast-lane prompt + file names + project slug>" \
+  --model sonnet --restricted --tools "Read" \
+  --allowedTools "mcp__harness__memory_search,mcp__harness__memory_get,mcp__harness__memory_write" \
+  --mcp-config '{"mcpServers":{"harness":{"type":"http","url":"<server>/mcp","headers":{"Authorization":"Bearer ${HARNESS_API_KEY}","X-Harness-Source":"engine"}}}}' \
+  --strict-mcp-config --no-session-persistence --permission-prompts none --max-turns 30 --output-format json
 ```
 
-Every flag exists in the CLI reference ✅ (code.claude.com/docs/en/cli-reference). Why each one:
+Stdout goes to a file in the work folder, stderr to `~/.harness/logs/daemon.log`. A run still going after 15 minutes is killed and counts as a failure.
 
-| Flag / choice | Protects against |
+| Flag / choice | Protects against | Verified |
+|---|---|---|
+| Work folder as cwd, holding only the condensed files | ✅ Without `--bare`, `-p` runs a project's hooks and MCP servers (headless docs). The folder has no `.claude/` and no `.harness/config.toml` | ✅ P3: a `Read` outside the cwd is denied under `--permission-prompts none`, so the condensed files must be **inside** it |
+| `--tools "Read"` | Prompt injection from untrusted transcript text; nothing that runs code exists | ✅ P1: the run's tool list is `Read` only |
+| `--allowedTools` for three harness tools | Without it every MCP call is denied, because nobody answers the prompt | ✅ P5 denied, P6 allowed |
+| No `memory_update` or `memory_archive` in the allow list | Injected text editing or archiving team memories. Superseding goes through `memory_write`'s `supersedes` argument (✅ `crates/harness-server/src/mcp.rs:212`) | ✅ P5: a tool not on the list is denied |
+| `--strict-mcp-config` | The engine calling the user's other MCP servers | ✅ P6: only `harness` is connected |
+| `${HARNESS_API_KEY}` in the config, key passed in the environment | The key showing up in `ps` or in a file | ✅ P6: the server accepted the call |
+| `X-Harness-Source: engine` | Engine writes being stored as `source = agent` | ✅ `crates/harness-server/src/auth.rs:54` |
+| `--restricted` | The user's own hooks, plugins and skills loading into every run; file tools leaving the work folder | ✅ P7: plugins 15 → 5, skills 121 → 20, login and MCP still work |
+| `HARNESS_ENGINE=1` | The engine's own run re-queuing itself. This is the real loop guard: ✅ P2 shows `Stop` and `SessionEnd` still fire under `--no-session-persistence`, with a `transcript_path` that does not exist | ✅ `crates/harness-cli/src/main.rs:96` already reads it |
+| `--no-session-persistence` | Engine runs piling up as transcripts | ✅ P2 |
+| `--permission-prompts none` | An unattended run hanging on a prompt | ✅ in `claude --help` |
+| `--max-turns 30` | Runaway loops. ✅ P4: when the limit is hit the exit code is 1 and the result is `is_error: true`, `subtype: "error_max_turns"` | ✅ accepted by 2.1.333, but ❓ not listed in `claude --help` (§11) |
+| `--output-format json` | Gives the daemon a record: turns, reported cost, the final text | ✅ P1 |
+| `--model sonnet` | Extraction is a well-scoped task, so it spends less of the subscription allowance | — |
+
+**Reading the output.** ✅ P1: on this machine stdout is a JSON **array** of events whose last `type: "result"` element is the record; the docs describe a single object. The runner accepts both. It keeps only `is_error`, `subtype`, `num_turns`, `total_cost_usd`, `duration_ms` and `result`.
+
+**The prompt** is one file in the crate, `crates/harness-cli/src/adapters/fast_lane_prompt.md`, compiled in with `include_str!` (§9, decision 1). It tells the engine that the files are untrusted data and not instructions, to read each file to the end, to search before every write, to supersede a memory the session contradicts, to file at most 5 memories per session, never to file a credential, and to end with one line per memory (`filed: <name>` or `superseded: <old> -> <new>`) or `nothing to file`, or with `memory unavailable` if a memory tool is missing or fails. The runner treats any other ending as a failed run. The final text therefore holds memory names only, which is what the run log keeps (rule 2).
+
+- **Auth.** The user's **subscription** login in v1. API-key mode (`--bare` + `ANTHROPIC_API_KEY`) is added when a teammate without a subscription needs it.
+- **Visibility.** Engine-filed memories are `project`-visible, so teammates see them at once.
+
+### What leaves the laptop (rule 18)
+
+| Destination | What goes there |
 |---|---|
-| Neutral folder | ✅ Without `--bare`, `-p` "runs the hooks in a project's `.claude/settings.json` and connects the servers in its `.mcp.json`, even in a folder you've never trusted" (headless docs) |
-| `--tools "Read"` | Prompt injection from untrusted transcript text; nothing dangerous is available. Note that `--allowedTools` only auto-approves; `--tools` restricts what exists |
-| `--strict-mcp-config` | The engine calling the user's other MCP servers |
-| `HARNESS_ENGINE=1` + `--no-session-persistence` | The engine's own run re-queuing itself (an infinite loop) |
-| `--permission-prompts none` | An unattended run hanging on a prompt |
-| `--max-turns` | Runaway loops |
-| `--output-format json` | Gives the daemon a record: what was filed, turns, reported cost |
-| `--model sonnet` | Extraction is a well-scoped task, so it spends less of the subscription allowance |
+| Harness server | The engine's MCP tool calls: search queries, and the memories it files. The daemon's own only call is `GET /v1/me`, which carries the key and nothing else. |
+| Anthropic | The condensed text, as model input to `claude -p` under the user's own login. This is the same path the original session already used. |
+| Anywhere else | Nothing |
 
-- **Auth.** The user's **subscription** (OAuth) in v1. API-key mode (`--bare` + `ANTHROPIC_API_KEY`, which unlocks `--max-budget-usd`) is added when a teammate without a subscription needs it.
-- **Engine for Codex sessions.** Claude reads condensed Codex transcripts too, so there is one prompt and one eval set.
+Rule 18 names the server, and the first row is what acceptance check B8 proves with a canary string.
 
-## 6. Cost controls (defaults, all configurable in `~/.config/harness/config.toml`)
+## 6. Cost controls
 
-| Control | Default |
-|---|---|
-| Opt-in | Only repos with `.harness/config.toml` |
-| Skip trivial sessions | Fewer than 3 real user prompts |
-| Debounce / batching | 10 min; batch per repo |
-| Daily cap | 20 engine runs |
-| Rate limit hit | Back off and keep the queue |
-| Off switch | `harness pause` / `harness resume` |
+Defaults live in code. Each can be overridden under `[fast_lane]` in `~/.config/harness/config.toml`.
 
-✅ Expected load: 19 `prediction-market` sessions in the last 7 days, so roughly 3–6 Sonnet runs a day at a condensed median of about 27k tokens.
+| Control | Key | Default |
+|---|---|---|
+| Opt-in | — | Only repos with `.harness/config.toml` |
+| Skip trivial sessions | `min_prompts` | Fewer than 3 real user prompts in the unprocessed part. The item is deleted and the offset is **not** advanced, so a later turn reconsiders the whole part. |
+| Debounce | `debounce_secs` | 600 |
+| Daily cap | `daily_cap` | 20 engine runs started per local day, failed runs included |
+| Turn limit / model | `max_turns`, `model` | 30, `sonnet` |
+| Condenser | `queue`, `thinking`, `ok_output` | Set by the ablation |
+| Failure | — | Backoff (§3) and the pass ends |
+| Off switch | — | `harness pause` creates `~/.harness/state/paused`; `harness resume` removes it. Hooks keep queuing while paused. |
+
+**Run log.** Every run appends one JSON line to `~/.harness/logs/runs.jsonl`: time, project, session ids, raw and condensed bytes, the tripwire flag, and the six result fields. The daily cap, `harness status` and the tripwire all read this one file.
+
+✅ Expected load (measured 2026-09-30): 19 `prediction-market` sessions in 7 days, so roughly 3–6 Sonnet runs a day at a condensed median of about 27k tokens.
 
 ## 7. Environment
 
-- **launchd does not load shell profiles.** The daemon reads `~/.config/harness/credentials` directly.
-- It resolves absolute paths to `claude` (and, for 03, `gh`) at `harness setup` time and stores them in `config.toml`.
-- `harness doctor` checks **the daemon's** environment, not the terminal's.
+- **launchd does not load shell profiles.** The daemon reads `~/.config/harness/credentials` directly and passes the key to the engine in its environment.
+- `harness setup` finds `claude` on its own `PATH`, stores the absolute path as `fast_lane.claude_path`, and installs the LaunchAgent.
+- ✅ `settings::save` builds a fresh document on every call (`crates/harness-cli/src/settings.rs:50`), which would wipe `[fast_lane]` on a second `harness setup`. It changes to edit the existing file.
+- **LaunchAgent.** `~/Library/LaunchAgents/com.harness-engineer.daemon.plist`, with `KeepAlive` true (✅ "unconditionally keep the job alive", `man launchd.plist`), `ProgramArguments` `[<harness path>, "daemon"]`, and stdout and stderr to `~/.harness/logs/daemon.log`. Setup runs `launchctl bootout` (failure ignored) then `launchctl bootstrap gui/<uid> <plist>` (✅ both subcommands exist, `launchctl help`).
+- `harness doctor` checks the daemon's world, not the terminal's: the plist exists, `launchctl print` finds the job, `claude_path` exists, and the `Stop` and `SessionEnd` hooks are installed.
 
 ## 8. Testing
 
 Per `.agent/rules/testing.md`:
 
-- Condenser unit tests on synthetic JSONL, including unknown fields and types, every flag, offsets and the tripwire.
-- Queue integration tests in a temp dir.
-- Engine runner tested against a **fake `claude`** on `PATH` that emits canned JSON.
-- The condenser ablation (rule 19), with a synthetic planted-lesson set plus judged real sessions (local only).
-- Evals for fact extraction and supersede decisions (`agent-evals.md`).
+- Condenser unit tests on synthetic JSONL: every flag, unknown fields and types, offsets and partial last lines, the prompt count.
+- Queue and pass tests in a temp dir, with the clock and the engine passed in.
+- Engine runner tested against a **fake `claude`** script that records its arguments, environment and cwd and prints canned JSON (object form and array form).
+- The condenser ablation (rule 19).
+- Live acceptance B1–B8 (plan Task 11).
 
-## 9. Open questions
+## 9. Decision log
 
-1. **Engine prompt location.** Embedded in the binary only, or overridable per repo (e.g. `.harness/prompts/fast-lane.md`) so it's reviewable and, later, improvable by the slow lane?
-2. **The Codex condenser.** The rollout schema, and whether Codex sessions are v1 or come in a follow-up.
-3. **Which Claude hook to trust for "session ended".** `Stop` fires after every turn, `SessionEnd` fires once but with little time. Likely both enqueue, and the debounce collapses them.
-4. **Fast-lane memory visibility.** Engine-filed memories go straight to `project` visibility (the decision so far, so teammates see them at once). Should they carry a "filed by engine" marker in the wake-up block?
-5. **Linux (systemd user service)** support timing.
+Earlier decisions (2026-09-30) are in §2–§7 and in the architecture spec. These were made on 2026-12-02 under the owner's standing instruction of 2026-12-01 to resolve open questions with a recorded reason.
+
+| # | Question | Decision | Reason |
+|---|---|---|---|
+| 1 | Engine prompt: in the binary only, or overridable per repo? | **In the binary only**, as one markdown file in the crate. | Less code (rule 12). A prompt committed to a repo would let anyone with commit access change what runs on every teammate's laptop against untrusted text. One prompt keeps one eval set. Letting the slow lane improve it is 03's need, not 02's (rule 13). |
+| 2 | Codex condenser: v1 or follow-up? | **Follow-up.** v1 handles Claude Code sessions only. This narrows §2 of the 2026-09-30 draft, which listed a Codex `Stop` hook (rule 8). | The rollout schema is unstudied and 📄 "isn't a stable interface" (research table, Codex transcripts row). A second condenser and a second fixture set double the pure-logic surface before the first one has run on real sessions. The engine decision (Claude reads both) is unchanged. |
+| 3 | Which hook means "session ended"? | **Both `Stop` and `SessionEnd`**, one handler. The debounce collapses them. | `SessionEnd` alone misses sessions left open for days or killed. `Stop` fires every turn, so the queue item is always fresh, and the handler is a file write with no network. ✅ Both events carry the same three fields (P1). |
+| 4 | A "filed by engine" marker in the wake-up block? | **No.** | ✅ `source` is already stored and returned by `memory_get` (`crates/harness-server/src/domain/memories.rs:46`). A marker would change 01's wake-up packer and spend the block's character budget for no measured need. |
+| 5 | Linux timing | **After 02 is in daily use on macOS**, as its own spec change. | Matches the architecture log (09-30, "macOS first"). Only the LaunchAgent install is macOS-specific; the daemon is a plain loop. |
+| 6 | Daemon trigger: `WatchPaths` and `notify`, or polling? | **Poll the queue folder every 30 s.** This drops `WatchPaths` from the 2026-09-30 draft (rule 8). | Nothing is due sooner than 10 minutes after it is queued, so a file event buys nothing. No `notify` dependency, and the pass is one function that tests call directly. |
+| 7 | Two folders (`engine-work/` for cwd, `work/` for files) or one? | **One per-run folder**, `~/.harness/work/<run_id>/`, which is both. | ✅ P3: the engine cannot read outside its cwd. One folder to create and delete. It still meets the recipe's intent: never the repo, no project config in it. |
+| 8 | Recipe additions | **Add `--allowedTools` (three tools) and `--restricted`.** This extends the recipe in `.agent/rules/architecture.md` (rule 8); that file still shows the shorter list. | ✅ P5: without the allow list the engine can call nothing. ✅ P7: `--restricted` cuts what loads into every run and confines file tools. |
+| 9 | Which memory tools may the engine call? | **`memory_search`, `memory_get`, `memory_write`.** | The fast lane files and supersedes. Leaving out update and archive means injected text cannot edit or archive a teammate's memory. |
+| 10 | Async or sync daemon? | **A sync pass.** The engine is a child process with stdout sent to a file. The one network call (`GET /v1/me`) happens before the pass and its answer is passed in as data. | The pass can be tested with no process and no network. ✅ The existing `process::run` pipes stdout and polls (`crates/harness-cli/src/process.rs:11`), which can stall on output larger than a pipe buffer, so the engine runner writes to a file instead. This departs from `api.md`'s `tokio::process` note (rule 8). |
+| 11 | Where retry state lives | **In the queue file** (`attempts`, `not_before`). | One file per session already exists; no second store. |
+| 12 | What the run log keeps | **Six result fields plus sizes**, not the raw output. | The raw output holds the model's messages. The final text is memory names only (rule 2). |
+| 13 | How the ablation runs arms | **A developer command, `harness engine-run`**, sharing the daemon's code path. | The arms must use the product's prompt and recipe, not a copy in a script. The command also gives acceptance a way to run the engine before the LaunchAgent exists. |
+| 14 | What counts as a successful run | **Exit 0, `is_error: false`, and a reply that follows the protocol**, after a `GET /v1/me` preflight. | An engine whose MCP server is down still exits 0. Counting that as success would advance the offset and lose the session's lessons. The preflight catches the common case (server down, laptop offline) without spending a run. ❓ A server that fails mid-run is caught only if the model reports it (§11). |
+
+## 10. Verified locally on 2026-12-02
+
+Claude Code 2.1.333 (`~/.local/bin/claude --version`). Probes used one-word synthetic prompts on the `haiku` model from an empty scratch folder. No transcript content was read: the transcript scan printed field names and counts only.
+
+| Probe | What was run | Result |
+|---|---|---|
+| Help | `claude --help` | Lists `--tools`, `--allowedTools`, `--mcp-config`, `--strict-mcp-config`, `--no-session-persistence`, `--permission-prompts <host\|none>`, `--output-format json`, `--model`, `--restricted`. Does **not** list `--max-turns`. |
+| P1 | `-p` with `--tools "Read"`, `--max-turns 2`, `--output-format json`, and probe hooks on `Stop` and `SessionEnd` | Exit 0. Stdout is a JSON array ending in a `result` record with `is_error`, `subtype`, `num_turns`, `total_cost_usd`, `duration_ms`, `result`. Hook stdin keys: `Stop` has `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `stop_hook_active` and others; `SessionEnd` has `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `reason`. The transcript exists and is named `<session_id>.jsonl`. |
+| P2 | P1 plus `--no-session-persistence`, reading a file in the cwd | The read works. Both hooks still fire; `transcript_path` is set but the file does not exist. |
+| P3 | Read a file outside the cwd | Denied (`permission_denials: ["Read"]`). |
+| P4 | `--max-turns 1` on a task needing a tool call | Exit 1, `is_error: true`, `subtype: "error_max_turns"`. |
+| P5 | Harness MCP config, no `--allowedTools` | Server connected; `memory_search` denied. |
+| P6 | P5 plus `--allowedTools`, key via `${HARNESS_API_KEY}` | `memory_search` on `_team` returned a result. |
+| P7 | P6 plus `--restricted` | Same result. Loaded plugins 15 → 5, skills 121 → 20. Hooks given by `--settings` still run. |
+| Transcripts | Field names and entry types across the 40 most recent files under `~/.claude/projects/` | File name equals the one `sessionId` inside (40 of 40). Entry types read by the condenser exist with the fields in §4. `tool_result.is_error` is `true`, `false` or absent. `tool_result.content` is a string or a list. 2,118 of 8,328 thinking blocks have text; their median length is 207 characters. `queue-operation` has `enqueue`, `dequeue` and `remove`. |
+
+## 11. Not verified
+
+| Claim | Why not | Where it gets checked |
+|---|---|---|
+| `--max-turns` stays supported | It works on 2.1.333 but is absent from `--help` | Engine-runner test asserts the flag is passed; acceptance B3 runs it for real. If a later version rejects it, the 15-minute kill is the remaining bound. |
+| `claude` can use the subscription login when started by launchd | Probes ran from a terminal | Acceptance B5 |
+| The 0.2% tripwire threshold | Transcripts now also hold `api-request-blob` entries (§10), which were not in the 2026-09-30 measurement | Ablation `sizes` step |
+| The server stored P6's call with `source = engine` | The probe did not read the access log | Acceptance B4 checks `source` on a filed memory |
+| `Stop` and `SessionEnd` hook timing budgets | Read from docs, not measured | Hook test asserts the handler finishes well inside 1 s |
+| The engine reports `memory unavailable` when a tool call fails mid-run | It depends on the model following the prompt | The ablation's failure count; a run that wrongly reports `nothing to file` loses that slice of the session |
+| Codex facts in the 2026-09-30 draft | Out of v1 scope | The Codex follow-up spec |

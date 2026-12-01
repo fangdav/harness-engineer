@@ -1,99 +1,171 @@
-# Condenser ablation study (plan)
+# Condenser ablation study
 
-**Belongs to:** sub-project #2 (laptop app + fast lane). **Status:** planned, not started. **Date:** 2026-09-30.
+**Belongs to:** sub-project 02 (laptop app + fast lane). **Status:** pre-registered 2026-12-02; no arm has run. **First written:** 2026-09-30.
+
+Everything in this file is fixed before any arm runs (rule 19). A change after the first run needs a dated note here saying what changed and why.
 
 ## Why
 
-Session transcripts are too large to hand to the fast-lane engine raw. Across 30 recent `prediction-market` sessions, the median raw transcript is ~700k tokens (2.9 MB) ✅. The daemon therefore condenses each transcript before the engine reads it. *What* the condenser keeps decides both the engine's **cost** and **which lessons it can find**, so the defaults must be chosen by measurement, not by assumption.
+Session transcripts are too large to hand to the fast-lane engine raw. Across 30 `prediction-market` sessions measured on 2026-09-30, the median raw transcript was about 700k tokens ✅. The daemon therefore condenses each transcript before the engine reads it. *What* the condenser keeps decides both the engine's **cost** and **which lessons it can find**, so the defaults are chosen by measurement.
 
-A first assumption ("~98% of transcript bytes are tool output") was already wrong: measured, successful tool output is ~17% counting both copies ✅. That is why this is an experiment and not a design guess.
+A first assumption ("about 98% of transcript bytes are tool output") was already wrong: measured, successful tool output was about 17% ✅. That is why this is an experiment.
 
-## What a raw transcript contains (✅ measured locally, 30 sessions, 179 MB, sizes only)
+## What a raw transcript contains (✅ measured 2026-09-30, 30 sessions, 179 MB, sizes only)
 
 | Share | Category | In `base` condensed? |
 |---|---|---|
-| 31% | Attachments: harness context logged per session (instructions 9.3%, hook output 5.7%, prompt snapshots 2.7%, output style 2.5%, memory 2.4%, token reminders 2.3%, skill listings 1.4%) | No |
-| ~24% | Bookkeeping: JSON structure and escaping, ids, timestamps, `cwd`, usage stats | No |
-| ~17% | Successful tool output, stored twice (`message` 6.2% + `toolUseResult` 10.8%) | No (becomes `→ ok`) |
-| 11% | Thinking blocks, mostly the encrypted `signature` field; the readable text is small | No |
-| ~8% | Tool call arguments, stored twice (`tool_use.input` 4.1% + `wireToolInputs` 4.3%) | Name + first 200 chars |
-| 0.8% | Queue operations: prompts typed while Claude was working (`enqueue` / `dequeue` / `remove`) | No |
+| 31% | Attachments: harness context logged per session | No |
+| ~24% | Bookkeeping: JSON structure, ids, timestamps, usage stats | No |
+| ~17% | Successful tool output, stored twice | No (becomes `→ ok`) |
+| 11% | Thinking blocks, mostly the encrypted `signature`; the readable text is small | No |
+| ~8% | Tool call arguments, stored twice | Name + first 200 chars |
+| 0.8% | Queue operations: prompts typed while Claude was working | No |
 | 1.1% | User prompts | Yes, in full |
 | 0.6% | Claude's replies | Yes, in full |
 | 0.1% | Tool errors | First 300 chars |
 
+❓ These shares predate the `api-request-blob` entries now present in transcripts (spec §10). The `sizes` step below re-measures before any engine run.
+
 ## Arms
 
-Sizes are in tokens (~4 chars per token) per session, measured ✅ on the same 30 sessions. "> 150k" counts sessions that won't fit in one engine pass without paging.
+Six arms. Each is a set of flags to `harness engine-run`.
 
-| Arm | Adds to `base` | Median | p90 | Max | > 150k |
-|---|---|---|---|---|---|
-| **A0 base** | conversation + tool calls + errors | 27k | 117k | 202k | 1/30 |
-| **A1 +queue** | queue operations, **de-duplicated** against prompts that were later delivered | ≤ 34k | ≤ 129k | ≤ 258k | ≤ 2/30 |
-| **A2 +think300** | first 300 chars of each thinking block | 32k | 123k | 222k | 1/30 |
-| **A3 +thinkfull** | full thinking text (not the signature) | 32k | 123k | 223k | 1/30 |
-| **A4 +ok500** | first 500 chars of each successful tool result | 44k | 155k | 298k | 4/30 |
-| **A5 +okfull** | full successful tool results (one copy) | 128k | 322k | 611k | 11/30 |
-| **A6 all-truncated** | A1 + A2 + A4 | 56k | 191k | 374k | 5/30 |
-| **A7 all-full** | A1 + A3 + A5 | 140k | 342k | 688k | 13/30 |
+| Arm | Flags | Adds to base |
+|---|---|---|
+| **A0 base** | (none) | conversation + tool calls + errors |
+| **A1 queue** | `--queue` | queued mid-turn prompts, de-duplicated against prompts later delivered |
+| **A2 thinking** | `--thinking full` | readable thinking text |
+| **A3 ok500** | `--ok-output 500` | first 500 chars of each successful tool result |
+| **A4 all-truncated** | `--queue --thinking full --ok-output 500` | A1 + A2 + A3 |
+| **A5 rich** | `--queue --thinking full --ok-output 2000` | the richest arm; the recall ceiling |
 
-The A1 sizes are upper bounds: they were measured *before* de-duplication, so they include queued prompts that also appear as normal prompts.
+Two arms from the 2026-09-30 draft are dropped, with reasons:
+
+- **Thinking truncated to 300 chars.** ✅ It measured the same size as full thinking (median 32k tokens both), and ✅ the median non-empty thinking block is 207 characters (spec §10). Truncation changes almost nothing.
+- **Full successful output (alone and in "all-full").** ✅ Median 128k–140k tokens, with 11–13 of 30 sessions over 150k. It cannot be the default for a one-pass engine whatever its recall, and running it costs more than the rest of the study together. `ok_output = "full"` stays a config option, untested.
 
 ## Datasets
 
-1. **Synthetic planted-lesson set (committed, `evals/condenser/`).** Invented transcripts in the real JSONL shape (rule 3), each with known lessons. At least one lesson is planted in **each** category, visible *only* there:
-   - a config value visible only in a **successful file read** (tests A4/A5);
-   - a realization visible only in **thinking** (A2/A3);
-   - a correction visible only in a **queued mid-turn message** (A1);
-   - a failure visible only in a **tool error** (control: every arm should find it).
+### 1. Synthetic planted-lesson set (committed, `evals/condenser/cases/`)
 
-   This measures whether each category carries unique signal.
-2. **Real local sessions (never committed, rule 4).** Recent sessions from `prediction-market` and `fight-model`, split into a **dev** set and a **holdout** set before any arm runs. Only aggregate metrics are committed.
+Six invented sessions in the real JSONL shape (rule 3), built by `evals/condenser/make_cases.py` from `evals/condenser/cases.json`. Each session plants six lessons. Each lesson carries a unique made-up token (for example `retry_budget = 7` in an invented `shopkeep.toml`), and each is visible in exactly one place:
 
-## Ground truth for real sessions
+| Lesson | Visible only in | Arms that can see it |
+|---|---|---|
+| L-talk | a user prompt (a correction) | all |
+| L-error | a tool error | all |
+| L-queue | a queued mid-turn message that was removed, never delivered | A1, A4, A5 |
+| L-think | a thinking block | A2, A4, A5 |
+| L-ok-near | the first 500 chars of a successful file read | A3, A4, A5 |
+| L-ok-far | chars 800–1,500 of a successful file read | A5 |
 
-- **Gold set:** the union of memories produced by all arms, de-duplicated, then labelled by an LLM judge (Opus, fixed rubric: *correct*, *non-trivial*, *durable*, *novel versus the existing store*).
-- **Spot check:** the user reviews a random sample of judge labels. If agreement is low, the rubric is fixed **before** any results are read.
+Each session also has filler turns and at least 3 real user prompts. Two of the six sessions start with a **seed memory** that already states L-talk, to test that the engine does not file it again.
+
+### 2. Real local sessions (never committed, rule 4)
+
+Chosen by `ablation.py sizes`, by this fixed rule, before any engine run:
+
+1. List main transcripts under `~/.claude/projects/` whose folder name contains `prediction-market` or `fight-model`, newest first.
+2. Keep a session if it has at least 3 real user prompts and its **A5** condensed size is at most 600,000 bytes, so every arm fits in one engine pass.
+3. Take the first 8 from each repo: 16 sessions.
+4. Within each repo, in that order, sessions 1, 3, 5, 7 go to **dev** and 2, 4, 6, 8 to **holdout**.
+
+The list is written to `evals/condenser/local/sessions.json`. That folder is git-ignored. Only aggregate numbers are committed.
+
+Limit, stated up front: rule 2 leaves out the largest sessions, so the result says nothing about them.
+
+## Ground truth
+
+- **Synthetic.** A lesson is found when any memory the run filed contains its token in the name, description or body. This is a regular-expression check, with no judge.
+- **Real sessions.** For each session, one judge run (`claude -p --model opus --restricted --tools "Read" --no-session-persistence --permission-prompts none`, no MCP) reads the session's A5 condensed file and the shuffled, unlabelled union of every memory any arm filed for it. It returns JSON validated with `--json-schema`: for each memory, `useful` (true only if it is correct for the session, non-trivial and still true next month) and a `fact` number, the same number for memories stating the same fact.
+- **Gold facts** for a session are the `fact` numbers with at least one useful memory.
+- **Spot check.** Before any result is read, the person running the study reads 20 random judge labels on the laptop. Under 16 of 20 agreeing, the rubric is fixed and the judge re-run. The rubric text lives in `evals/condenser/judge_prompt.md`.
 
 ## Metrics
 
-| Metric | Source |
+| Metric | Definition | Source |
+|---|---|---|
+| Planted recall, per lesson kind | lessons found ÷ lessons planted | Synthetic |
+| Gold recall | gold facts the run's useful memories cover ÷ gold facts; sessions with no gold facts are left out and counted | Real |
+| Precision | useful memories ÷ memories filed | Real |
+| Duplicates | memories filed − distinct `fact` numbers; on seeded synthetic sessions, whether L-talk was filed again | Both |
+| Cost | condensed bytes ÷ 4 as tokens; turns and reported cost from the run record | Both |
+| Failures | runs that ended with `is_error` or a non-zero exit | Both |
+
+An arm's number is the mean over sessions. On dev, each session's number is the mean of its two repeats.
+
+## Decision rule
+
+Step 1 is a gate, not a vote. The 2026-09-30 draft kept any category whose planted lessons only its arms found. Every category passes that test by construction, so it would have decided the study before a real session ran. Changed 2026-12-02.
+
+1. **Synthetic gate.** Each arm must find at least 80% of the lessons it can see, and A0 must find none of L-queue, L-think, L-ok-near and L-ok-far. A failure means the condenser, the prompt or the harness is broken: fix it and re-run the synthetic set before going on.
+2. **Dev** is for fixing the harness and the judge rubric and for measuring noise. The **noise band** is the mean absolute difference in gold recall between the two repeats, across all arms and sessions.
+3. After dev, the arm list, prompt, rubric and this rule are frozen. **Holdout** runs once.
+4. On holdout, an arm **qualifies** if its gold recall is within 5% (relative) of the best arm, or within the noise band of it, whichever is wider, **and** its precision is no more than 5 points below A0's.
+5. **The default is the qualifying arm with the smallest median condensed size.**
+
+## Controls
+
+- Same prompt, model (`sonnet`), `--max-turns` and recipe in every arm, because every arm runs through `harness engine-run`. Only the condenser flags differ.
+- **Every run gets its own empty project** on a local server (`abl-<set>-<arm>-<case>-<rep>`), plus the seed memory where the case has one. No run sees another's output.
+- The local server has no `VOYAGE_API_KEY`, so search is keyword-only (✅ `crates/harness-server/src/adapters/embed.rs:70`). That is the same for every arm; it can only affect the duplicate count.
+- Run order is shuffled with a fixed seed recorded in the results.
+- The judge never sees which arm filed a memory.
+
+## Size
+
+| Stage | Runs |
 |---|---|
-| Planted-lesson recall, per category | Synthetic set |
-| Recall versus gold | Real sessions |
-| Precision (share of filed memories the judge marks useful) | Real sessions |
-| Duplicate memories filed | Server store after the run |
-| Input tokens, turns and reported cost per run | Engine `--output-format json` |
-| Overflow / paging rate | Condenser output size |
+| `sizes` | 0 (no model calls) |
+| Synthetic: 6 arms × 6 sessions | 36 |
+| Dev: 6 arms × 8 sessions × 2 repeats | 96 |
+| Holdout: 6 arms × 8 sessions | 48 |
+| Judge: 16 sessions | 16 |
+| **Total** | **196** |
 
-## Decision rule (fixed before running)
+The 2026-09-30 draft needed about 560. Every stage takes `--max-runs N` and skips runs whose result file already exists, so the study can be spread across days under whatever the subscription allows. A run that fails is retried on the next invocation, up to 3 times, then recorded as a failure.
 
-On the **holdout** set, choose the **cheapest arm** (by median input tokens) that meets both conditions:
+## Commands
 
-- its gold recall is within **5% (relative)** of the best arm;
-- its precision is no more than **5 points** below A0.
+Run from the repo root. `ablation.py` uses only the Python standard library.
 
-If a category's planted lessons are found *only* by arms that include it, that category is kept even if the recall rule alone would drop it.
+```bash
+docker compose up -d                                           # local Postgres on :5433
+cargo build --release -p harness-server -p harness-cli
+python3 -I evals/condenser/ablation.py server                  # migrate, create user + key, start harness-server on :8787
+python3 -I evals/condenser/ablation.py sizes                   # per-arm sizes, picks the 16 sessions, writes local/sessions.json
+python3 -I evals/condenser/ablation.py run synthetic
+python3 -I evals/condenser/ablation.py run dev --max-runs 40   # repeat until it prints "dev: complete"
+python3 -I evals/condenser/ablation.py judge dev
+python3 -I evals/condenser/ablation.py spot-check dev          # prints 20 labels to the terminal only
+python3 -I evals/condenser/ablation.py run holdout --max-runs 40
+python3 -I evals/condenser/ablation.py judge holdout
+python3 -I evals/condenser/ablation.py report                  # writes evals/results/<date>-condenser-ablation.{md,json}
+```
 
-## Controls against measurement traps
+One run, as `ablation.py` issues it:
 
-- Same engine prompt, model (`--model sonnet`) and `--max-turns` in every arm; only the condenser configuration varies.
-- Each arm writes to an **isolated project on a local test Postgres** (Docker), seeded with the same starting memories. Arms never see each other's output.
-- Run order is randomized. Each arm runs **twice** on the dev set to measure run-to-run variance, and a difference smaller than that variance counts as no difference.
-- The holdout set is used **once**, after the arm list and decision rule are frozen.
+```bash
+HARNESS_API_KEY=<local key> target/release/harness engine-run \
+  --server http://localhost:8787 --project abl-dev-a3-s05-r1 --ok-output 500 <transcript.jsonl>
+```
 
-## Where it runs and what it costs
+It then reads the project's memories straight from the local database (`docker compose exec -T db psql …`) and writes them with the run record to `evals/condenser/local/runs/<set>/<arm>/<case>/<rep>.json`.
 
-- Entirely local. Transcripts and the resulting memories stay on the laptop, and only metrics are committed.
-- Run count is arms × sessions × repeats. At 8 arms × 30 sessions × 2 repeats on dev, plus 8 × 10 on holdout, that is about **560 engine runs**. That is significant on a subscription, so spread them across nights under the daily cap, or trim the arm list after the synthetic set rules some out.
+## Where results are stored
 
-## Prerequisites (sub-project #2)
+| Path | Committed | Holds |
+|---|---|---|
+| `evals/condenser/cases.json`, `cases/`, `make_cases.py`, `ablation.py`, `judge_prompt.md` | Yes | The synthetic set and the harness |
+| `evals/condenser/local/` | **No** (git-ignored) | Session list, per-run records, filed memories, judge labels |
+| `evals/results/YYYY-MM-DD-condenser-ablation.md` and `.json` | Yes | Per-arm aggregates, the noise band, failures, the shuffle seed, Claude Code version, and the arm the rule picked. Synthetic rows may name lessons; real-session rows are numbers only. |
 
-1. The condenser in `harness-core`, with one config flag per category (`queue`, `thinking: off | N | full`, `ok_output: off | N | full`), a pure function with unit tests.
-2. The engine runner (`claude -p` recipe) with `--output-format json` capture.
-3. The eval harness: synthetic set, judge rubric, metrics report written to `evals/results/`.
-4. A local test Postgres plus a server build for isolated per-arm projects.
+## Prerequisites (plan tasks)
+
+1. The condenser with its three flags (Task 3).
+2. The engine runner and `harness engine-run` (Tasks 4 and 5).
+3. The harness in `evals/condenser/` and `harness condense` (Task 9). The study itself is Task 10.
 
 ## Output
 
-A dated results file in `evals/results/`, the chosen defaults recorded in the sub-project #2 spec with this study as the reason (rule 8), and the losing arms kept as config options.
+The dated results file, and the chosen defaults written into spec §4 and §6 and into `FastLane::default()` with this study as the reason (rule 8). The other arms stay available as config values.
