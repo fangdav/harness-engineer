@@ -74,6 +74,15 @@ The list is written to `evals/condenser/local/sessions.json`. That folder is git
 
 Limit, stated up front: rule 2 leaves out the largest sessions, so the result says nothing about them.
 
+**Note, 2026-12-02 (written after `sizes`, before any engine run): 4 sessions qualify, not 16.** ✅ Measured by `ablation.py sizes` on the owner's laptop, sizes and counts only.
+
+| Repo | Folders | Main transcripts | Under 3 prompts | A5 over 600,000 bytes | Qualify |
+|---|---|---|---|---|---|
+| `prediction-market` | 2 | 7 | 1 | 2 | 4 |
+| `fight-model` | 0 | 0 | 0 | 0 | 0 |
+
+The laptop no longer holds the sessions measured on 2026-09-30: the oldest transcript of any project under `~/.claude/projects/` is dated 2026-11-04. The selection rule is unchanged and the study uses the 4 it selects, all from `prediction-market`, alternating as registered: sessions 1 and 3 are dev, 2 and 4 are holdout. That makes dev 6 × 2 × 2 = 24 runs, holdout 6 × 2 = 12 and the judge 4, in place of the 96, 48 and 16 in the Size table below. Added limit: the real-session result rests on 2 holdout sessions from one repo.
+
 ## Ground truth
 
 - **Synthetic.** A lesson is found when any memory the run filed contains its token in the name, description or body. This is a regular-expression check, with no judge.
