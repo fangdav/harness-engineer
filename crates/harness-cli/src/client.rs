@@ -1,4 +1,4 @@
-#![allow(dead_code)] // setup, doctor and import (next commits) use the rest
+#![allow(dead_code)] // `import` (next commit) uses the rest
 
 use anyhow::{anyhow, bail};
 use serde::Deserialize;

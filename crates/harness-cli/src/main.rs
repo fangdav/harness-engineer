@@ -32,6 +32,15 @@ enum Cmd {
         #[arg(long)]
         project: Option<String>,
     },
+    /// Connect this machine: store the key, register MCP with Claude Code and Codex, install hooks
+    Setup {
+        #[arg(long)]
+        server: String,
+        #[arg(long)]
+        key: String,
+    },
+    /// Check this machine's harness setup
+    Doctor,
     /// Agent hook entry points (installed by `harness setup`)
     Hook {
         #[command(subcommand)]
@@ -75,6 +84,49 @@ async fn main() -> anyhow::Result<()> {
             commands::search::search(&home, &cwd, project, &query).await?
         }
         Cmd::Get { name, project } => commands::search::get(&home, &cwd, project, &name).await?,
+        Cmd::Setup { server, key } => {
+            let opts = commands::setup::SetupOpts {
+                server,
+                key,
+                shell: std::env::var("SHELL").unwrap_or_default(),
+                harness_bin: std::env::current_exe()?,
+            };
+            let mut run = |cmd: &str, args: &[String]| -> anyhow::Result<()> {
+                let out = std::process::Command::new(cmd).args(args).output()?;
+                anyhow::ensure!(
+                    out.status.success(),
+                    "{cmd} {} failed: {}",
+                    args.join(" "),
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
+                Ok(())
+            };
+            for line in commands::setup::setup(&home, &opts, &mut run).await? {
+                println!("✓ {line}");
+            }
+            println!(
+                "Next: `harness init --project <slug>` in each repo, then restart your shell."
+            );
+        }
+        Cmd::Doctor => {
+            let claude_ok = std::process::Command::new("claude")
+                .args(["mcp", "get", "harness"])
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false);
+            let checks = commands::doctor::doctor(&home, &cwd, claude_ok).await;
+            for c in &checks {
+                println!(
+                    "{} {:<12} {}",
+                    if c.ok { "PASS" } else { "FAIL" },
+                    c.name,
+                    c.detail
+                );
+            }
+            if checks.iter().any(|c| !c.ok) {
+                std::process::exit(1);
+            }
+        }
         Cmd::Hook { .. } => unreachable!("handled above"),
     }
     Ok(())

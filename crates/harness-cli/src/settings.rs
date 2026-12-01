@@ -1,5 +1,3 @@
-#![allow(dead_code)] // setup, doctor and import (next commits) use the rest
-
 use anyhow::{Context, bail};
 use std::path::{Path, PathBuf};
 
