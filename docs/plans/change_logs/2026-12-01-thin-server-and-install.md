@@ -4,7 +4,13 @@ Builds sub-project 01 from `docs/plans/01-thin-server-and-install/plan.md` (21 t
 
 ## Attention
 
-- (written last)
+- `Not reviewed:` the whole 01 diff has had no end-of-work review by a separate reviewer; only the per-slice reviews in the Decisions rows ran. This log has not been reviewed either.
+- **A1–A7 all passed on the deployed AWS server** (Decisions rows of 12-02 04:50 to 05:35). They were run once, on 2026-12-02 (laptop clock); only the two re-checks under Verification were repeated later.
+- **A5 used a different pool than the spec names.** The spec's `fight-stack` pool path does not exist on this laptop; the owner chose the prediction-market memory folder, imported as project `fight-stack` (170 imported, 1 rejected for bad frontmatter).
+- **Import finding, not fixed:** 60 of 155 distinct `[[link]]` targets in that pool do not resolve, because links use file stems and memories are stored under their `name:`.
+- **One cold hook call hit the 3 s budget** and printed "unreachable"; warm calls took 1.0–1.6 s from this laptop.
+- **Not done:** plan Task 21 (cargo-dist installer); the notes for spec §16.
+- **Left on the owner's accounts and machine:** one EC2 machine and one Supabase project (both cost money while they run); `harness` in `~/.cargo/bin`; hooks and MCP entries in the Claude Code and Codex configs; the key in `~/.config/harness/credentials`; 170 real memories in the server's `fight-stack` project.
 
 ## Workflow (designed before the first change)
 
@@ -26,7 +32,7 @@ Rigor: **high**. The server holds a team's memory behind keys and a visibility r
 
 ## Where it runs
 
-(filled in at the end)
+AWS: one EC2 machine (`us-east-1`, Docker Compose with Caddy) at `https://harness-44-211-10-194.sslip.io`. Database: Supabase Cloud project `harness-engineer`. Teammate machines: the `harness` CLI and its hooks, on the owner's Mac today.
 
 ## What changed
 
@@ -103,8 +109,16 @@ Rigor: **high**. The server holds a team's memory behind keys and a visibility r
 
 ## Verification
 
-(filled in at the end)
+- A1–A7: one Decisions row each, 12-02 04:50 to 05:35, with the command and what it printed.
+- Gate per slice: recorded in the Decisions rows of each slice.
+- Re-checked on 2026-12-01 14:45 PT, after sub-projects 02–05 were built on top: `curl -s -o /dev/null -w "%{http_code}" https://harness-44-211-10-194.sslip.io/healthz` → `200`; `harness doctor` → 13 `PASS`, 1 `FAIL` (`key env`: `HARNESS_API_KEY` is not set in the non-interactive shell the check ran from; A2's own run used a new interactive zsh and passed 9 of 9).
+
+Not run: a whole-diff review; A1–A7 a second time in full; any load or soak test.
 
 ## Follow-ups
 
-(filled in at the end)
+- Whole-diff review of 01 by a separate reviewer.
+- Make `harness import` resolve `[[links]]` written as file stems.
+- Plan Task 21 (cargo-dist installer) and the spec §16 notes.
+- Look at the cold hook call that hit the 3 s budget.
+- Decide whether to keep the EC2 machine and the Supabase project running after the presentation.
