@@ -533,9 +533,15 @@ mod tests {
         let pid_file = dir.path().join("grandchild");
         let fake = script(
             dir.path(),
-            &format!("sleep 30 &\necho $! > '{}'\nwait", pid_file.display()),
+            &format!(
+                "[ -f warm ] || {{ touch warm; exit 0; }}\nsleep 30 &\necho $! > '{}'\nwait",
+                pid_file.display()
+            ),
         );
-        let out = run_with(&fake, work.path(), Duration::from_secs(3));
+        // macOS can take seconds to start a script it has not seen before. The first run absorbs
+        // that, so the second is certain to reach its `sleep` before the timeout.
+        run_with(&fake, work.path(), Duration::from_secs(60));
+        let out = run_with(&fake, work.path(), Duration::from_secs(2));
         assert_eq!(out.subtype, "timeout");
         let pid = std::fs::read_to_string(&pid_file).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);

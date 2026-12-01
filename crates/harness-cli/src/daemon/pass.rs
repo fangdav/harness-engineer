@@ -179,7 +179,7 @@ pub fn run_pass(
             let sizes: Vec<usize> = ready.iter().map(|p| p.text.len()).collect();
             ready.truncate(plan_batch(&sizes, BATCH_BUDGET_BYTES));
         }
-        if state::runs_today(home, now) >= lane.daily_cap as usize {
+        if state::runs_today(home, now).len() >= lane.daily_cap as usize {
             report
                 .notes
                 .push(format!("daily cap reached ({})", lane.daily_cap));

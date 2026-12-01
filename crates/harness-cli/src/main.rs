@@ -64,6 +64,12 @@ enum Cmd {
         #[arg(long)]
         once: bool,
     },
+    /// Show the fast lane: the daemon, the queue, today's runs and their reported cost
+    Status,
+    /// Stop starting engine runs (hooks keep queuing)
+    Pause,
+    /// Start engine runs again
+    Resume,
     /// Developer command: condense these transcripts and run the fast-lane engine once, now
     #[command(hide = true)]
     EngineRun {
@@ -209,6 +215,18 @@ async fn main() -> anyhow::Result<()> {
             }
         }
         Cmd::Daemon { once } => commands::daemon::run(&home, once).await?,
+        Cmd::Status => {
+            let status = commands::status::gather(&home, chrono::Utc::now(), &mut run)?;
+            print!("{}", commands::status::render(&status));
+        }
+        Cmd::Pause => {
+            commands::status::pause(&home)?;
+            println!("paused: no engine runs until `harness resume`. Hooks keep queuing sessions.");
+        }
+        Cmd::Resume => {
+            commands::status::resume(&home)?;
+            println!("resumed: queued sessions are processed from the next pass on.");
+        }
         Cmd::EngineRun {
             project,
             server,

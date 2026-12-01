@@ -1,0 +1,301 @@
+use crate::{
+    daemon::{pass, queue, state},
+    launchd,
+    process::Runner,
+    settings::{self, Home},
+};
+use chrono::{DateTime, Utc};
+
+const TRIPWIRE_WINDOW: usize = 10;
+
+/// What `harness status` shows. Counts, costs and memory names only (rule 2).
+#[derive(Debug, PartialEq)]
+pub struct Status {
+    pub paused: bool,
+    pub daemon_loaded: bool,
+    pub waiting: usize,
+    pub due: usize,
+    pub retrying: usize,
+    pub runs_today: usize,
+    pub daily_cap: u32,
+    pub cost_today_usd: f64,
+    /// When, project, whether it succeeded, and what it filed or why it failed.
+    pub last_run: Option<(DateTime<Utc>, String, bool, String)>,
+    pub tripwire: bool,
+}
+
+pub fn gather(home: &Home, now: DateTime<Utc>, run: &mut Runner<'_>) -> anyhow::Result<Status> {
+    let lane = settings::load_fast_lane(home)?;
+    let queued = queue::read_all(&home.queue_dir());
+    let today = state::runs_today(home, now);
+    let runs = state::runs(home);
+    Ok(Status {
+        paused: state::is_paused(home),
+        daemon_loaded: launchd::domain(home).is_ok_and(|domain| {
+            run(
+                "launchctl",
+                &["print".into(), format!("{domain}/{}", launchd::LABEL)],
+            )
+            .is_ok()
+        }),
+        waiting: queued.len(),
+        retrying: queued.iter().filter(|i| i.attempts > 0).count(),
+        due: pass::due_batches(queued, now, lane.debounce_secs)
+            .iter()
+            .map(|b| b.items.len())
+            .sum(),
+        runs_today: today.len(),
+        daily_cap: lane.daily_cap,
+        // Not `sum()`: an empty f64 sum is -0.0, which prints as "$-0.00".
+        cost_today_usd: today
+            .iter()
+            .fold(0.0, |total, r| total + r.engine.total_cost_usd),
+        last_run: runs.last().map(|r| {
+            let said = match r.engine.failure() {
+                Some(why) => why.to_string(),
+                None => r.engine.result.replace('\n', "; "),
+            };
+            (r.at, r.project.clone(), r.engine.ok(), said)
+        }),
+        tripwire: runs.iter().rev().take(TRIPWIRE_WINDOW).any(|r| r.tripwire),
+    })
+}
+
+pub fn render(s: &Status) -> String {
+    let daemon = if !s.daemon_loaded {
+        "not running (run `harness setup`)"
+    } else if s.paused {
+        "paused (run `harness resume`)"
+    } else {
+        "running"
+    };
+    let mut out = format!("daemon     {daemon}\nqueue      {} waiting", s.waiting);
+    if s.waiting > 0 {
+        out.push_str(&format!(
+            " ({} due now, {} retrying after a failure)",
+            s.due, s.retrying
+        ));
+    }
+    out.push_str(&format!(
+        "\ntoday      {} of {} runs, reported cost ${:.2}\n",
+        s.runs_today, s.daily_cap, s.cost_today_usd
+    ));
+    if let Some((at, project, ok, said)) = &s.last_run {
+        out.push_str(&format!(
+            "last run   {} UTC  {project}  {}  {said}\n",
+            at.format("%Y-%m-%d %H:%M"),
+            if *ok { "ok" } else { "failed" }
+        ));
+    }
+    if s.tripwire {
+        out.push_str(
+            "warning    condensed output is far smaller than usual; run `harness doctor`\n",
+        );
+    }
+    out
+}
+
+/// Stops the daemon from starting engine runs. Hooks keep queuing, so nothing is lost.
+pub fn pause(home: &Home) -> std::io::Result<()> {
+    std::fs::create_dir_all(home.state_dir())?;
+    std::fs::write(home.state_dir().join("paused"), "")
+}
+
+pub fn resume(home: &Home) -> std::io::Result<()> {
+    match std::fs::remove_file(home.state_dir().join("paused")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{adapters::engine::EngineResult, daemon::queue::QueueItem};
+    use chrono::Duration;
+
+    fn status() -> Status {
+        Status {
+            paused: false,
+            daemon_loaded: true,
+            waiting: 2,
+            due: 1,
+            retrying: 1,
+            runs_today: 3,
+            daily_cap: 20,
+            cost_today_usd: 0.42,
+            last_run: Some((
+                "2026-12-02T10:14:00Z".parse().unwrap(),
+                "acme-shop".into(),
+                true,
+                "filed: orders-tests-need-db-feature".into(),
+            )),
+            tripwire: false,
+        }
+    }
+
+    #[test]
+    fn status_reads_like_this() {
+        assert_eq!(
+            render(&status()),
+            "daemon     running\n\
+             queue      2 waiting (1 due now, 1 retrying after a failure)\n\
+             today      3 of 20 runs, reported cost $0.42\n\
+             last run   2026-12-02 10:14 UTC  acme-shop  ok  filed: orders-tests-need-db-feature\n"
+        );
+    }
+
+    #[test]
+    fn paused_not_loaded_and_tripwire_each_get_a_plain_line() {
+        let paused = render(&Status {
+            paused: true,
+            ..status()
+        });
+        assert!(
+            paused.starts_with("daemon     paused (run `harness resume`)\n"),
+            "{paused}"
+        );
+        let fresh = render(&Status {
+            paused: true,
+            daemon_loaded: false,
+            waiting: 0,
+            due: 0,
+            retrying: 0,
+            runs_today: 0,
+            cost_today_usd: 0.0,
+            last_run: None,
+            ..status()
+        });
+        assert_eq!(
+            fresh,
+            "daemon     not running (run `harness setup`)\n\
+             queue      0 waiting\n\
+             today      0 of 20 runs, reported cost $0.00\n"
+        );
+        let tripped = render(&Status {
+            tripwire: true,
+            last_run: Some((
+                "2026-12-02T10:14:00Z".parse().unwrap(),
+                "acme-shop".into(),
+                false,
+                "memory unavailable".into(),
+            )),
+            ..status()
+        });
+        assert!(
+            tripped.ends_with(
+                "last run   2026-12-02 10:14 UTC  acme-shop  failed  memory unavailable\n\
+                 warning    condensed output is far smaller than usual; run `harness doctor`\n"
+            ),
+            "{tripped}"
+        );
+    }
+
+    fn temp_home() -> (tempfile::TempDir, Home) {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home {
+            root: dir.path().to_path_buf(),
+        };
+        (dir, home)
+    }
+
+    #[test]
+    fn pause_then_resume_creates_and_removes_the_marker_and_both_are_safe_to_repeat() {
+        let (_dir, home) = temp_home();
+        resume(&home).unwrap();
+        assert!(!state::is_paused(&home));
+        pause(&home).unwrap();
+        pause(&home).unwrap();
+        assert!(state::is_paused(&home));
+        resume(&home).unwrap();
+        resume(&home).unwrap();
+        assert!(!state::is_paused(&home));
+    }
+
+    #[test]
+    fn gather_reads_the_queue_the_run_log_and_launchd() {
+        let (_dir, home) = temp_home();
+        let now: DateTime<Utc> = "2026-12-02T20:00:00Z".parse().unwrap();
+        let mut not_loaded = |_: &str, _: &[String]| -> anyhow::Result<String> {
+            anyhow::bail!("launchctl print failed: Could not find service")
+        };
+        assert_eq!(
+            render(&gather(&home, now, &mut not_loaded).unwrap()),
+            "daemon     not running (run `harness setup`)\n\
+             queue      0 waiting\n\
+             today      0 of 20 runs, reported cost $0.00\n"
+        );
+
+        let item = |id: &str, minutes_ago: i64, attempts: u32| QueueItem {
+            session_id: id.into(),
+            transcript_path: format!("/tmp/{id}.jsonl").into(),
+            cwd: "/tmp/acme-shop".into(),
+            project: "acme-shop".into(),
+            enqueued_at: now - Duration::minutes(minutes_ago),
+            attempts,
+            not_before: (attempts > 0).then(|| now + Duration::minutes(5)),
+        };
+        for i in [
+            item("11111111-aaaa", 60, 0),
+            item("22222222-bbbb", 2, 0),
+            item("33333333-cccc", 90, 1),
+        ] {
+            queue::write(&home.queue_dir(), &i).unwrap();
+        }
+        let run_at = |hours_ago: i64, cost: f64, tripwire: bool, engine: EngineResult| {
+            state::append_run(
+                &home,
+                &state::RunRecord {
+                    at: now - Duration::hours(hours_ago),
+                    project: "acme-shop".into(),
+                    sessions: vec!["00000000-0000".into()],
+                    raw_bytes: 200_000,
+                    condensed_bytes: 300,
+                    tripwire,
+                    engine: EngineResult {
+                        total_cost_usd: cost,
+                        ..engine
+                    },
+                },
+            )
+            .unwrap()
+        };
+        let filed = |text: &str| EngineResult {
+            exit_ok: true,
+            subtype: "success".into(),
+            result: text.into(),
+            ..EngineResult::default()
+        };
+        run_at(24, 9.0, true, filed("nothing to file"));
+        run_at(1, 0.25, false, EngineResult::failed("error_max_turns"));
+        run_at(0, 0.5, false, filed("filed: a\nsuperseded: b -> c"));
+        pause(&home).unwrap();
+        let mut asked = Vec::new();
+        let mut loaded = |cmd: &str, args: &[String]| {
+            asked.push(format!("{cmd} {}", args[0]));
+            Ok(String::new())
+        };
+        let got = gather(&home, now, &mut loaded).unwrap();
+        assert_eq!(asked, ["launchctl print"]);
+        assert_eq!(
+            got,
+            Status {
+                paused: true,
+                daemon_loaded: true,
+                waiting: 3,
+                due: 1,
+                retrying: 1,
+                runs_today: 2,
+                daily_cap: 20,
+                cost_today_usd: 0.75,
+                last_run: Some((
+                    now,
+                    "acme-shop".into(),
+                    true,
+                    "filed: a; superseded: b -> c".into()
+                )),
+                tripwire: true,
+            }
+        );
+    }
+}

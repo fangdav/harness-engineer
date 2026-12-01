@@ -122,12 +122,11 @@ fn local_day(at: DateTime<Utc>) -> chrono::NaiveDate {
 }
 
 /// Engine runs started on `now`'s local day, failed ones included.
-pub fn runs_today(home: &Home, now: DateTime<Utc>) -> usize {
+pub fn runs_today(home: &Home, now: DateTime<Utc>) -> Vec<RunRecord> {
     let today = local_day(now);
-    runs(home)
-        .iter()
-        .filter(|r| local_day(r.at) == today)
-        .count()
+    let mut runs = runs(home);
+    runs.retain(|r| local_day(r.at) == today);
+    runs
 }
 
 #[cfg(test)]
@@ -172,9 +171,15 @@ mod tests {
             r.at = now - chrono::Duration::hours(hours_ago);
             append_run(&home, &r).unwrap();
         }
-        assert_eq!(runs_today(&home, now), 2);
-        assert_eq!(runs_today(&home, now - chrono::Duration::hours(24)), 1);
-        assert_eq!(runs_today(&home, now + chrono::Duration::hours(24)), 0);
+        assert_eq!(runs_today(&home, now).len(), 2);
+        assert_eq!(
+            runs_today(&home, now - chrono::Duration::hours(24)).len(),
+            1
+        );
+        assert_eq!(
+            runs_today(&home, now + chrono::Duration::hours(24)).len(),
+            0
+        );
     }
 
     #[test]
