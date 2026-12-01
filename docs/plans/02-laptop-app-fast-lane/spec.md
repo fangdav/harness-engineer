@@ -52,13 +52,16 @@ Why the hooks only queue: ✅ Claude Code `SessionEnd` hooks share a 1.5 s budge
 ## 3. Queue semantics
 
 - **At-least-once.** A queue file is deleted only after the engine run succeeds. A failed run leaves it, with `attempts + 1` and `not_before = now + min(10 min × 2^attempts, 6 h)`.
-- **Success means** the process exits 0, its result record has `is_error: false`, **and** its final text follows the reply protocol (§5). Exit 0 alone is not enough: an engine that cannot reach memory still exits 0.
+- **Retries end.** After `max_attempts` failed runs (default 8, about a day of backoff) the item is dropped with one log line naming the session id. Its offset stays, so a later turn reconsiders the unprocessed part (§9, decision 15).
+- **A failed session retries alone.** An item with `attempts > 0` gets a run to itself, so one bad session cannot keep failing the sessions it was batched with (§9, decision 15).
+- **Success means** the process exits 0, its result record has `is_error: false`, no memory tool was denied, **and** its final text follows the reply protocol (§5). Exit 0 alone is not enough: an engine that cannot reach memory still exits 0.
 - **Preflight.** Before a pass that has due work, the daemon calls `GET /v1/me` (✅ `crates/harness-cli/src/client.rs:57`). If the server cannot be reached, nothing runs and the queue is kept with no retry counted. A project the key does not belong to is skipped with a log line.
 - **Debounce.** An item is due 10 minutes after its `enqueued_at`. Because `Stop` re-queues on every turn, this means 10 quiet minutes.
-- **Resumed and continued sessions.** `~/.harness/state/<session_id>` holds the byte offset already processed. Only the bytes after it are condensed. ✅ One file holds one session id and is appended across compaction (`compact_boundary` entries exist inside files, §10). If the file is shorter than the stored offset, the offset resets to 0.
+- **Resumed and continued sessions.** `~/.harness/state/offsets/<session_id>` holds the byte offset already processed (its own folder, so no session id can collide with `paused` or `daemon.lock`). Only the bytes after it are condensed. ✅ One file holds one session id and is appended across compaction (`compact_boundary` entries exist inside files, §10). If the file is shorter than the stored offset, the offset resets to 0.
 - **Whole lines only.** The condenser reports how many bytes it consumed, up to the last newline, so a line still being written is left for the next pass.
-- **Delete only if unchanged.** After a run the daemon deletes the queue file only if its `enqueued_at` is the one it read. A turn that arrived during the run keeps its item.
-- **Order of writes after success:** offset first, then the delete. A crash between them leaves an item whose new part is empty; the next pass drops it.
+- **Delete only if unchanged.** After a run the daemon deletes the queue file only if it still holds the item it read. A turn that arrived during the run keeps its item. The daemon first renames the file to a claim name and then compares, and it puts an item back with a hard link, which fails if a newer item is there. So it can never delete or overwrite an item the hook wrote meanwhile (§9, decision 16).
+- **Order of writes after success:** offset first, then the delete. A crash between them leaves an item whose new part is empty; the next pass stores its offset and drops it without an engine run. If the offset cannot be written (a full disk), the item is backed off like a failed run.
+- **Daemon start.** Under its lock the daemon empties `~/.harness/work/` (a killed daemon leaves condensed text there), gives back queue items a killed daemon had claimed, and removes old queue temp files.
 - **Batching.** Due items with the same `project` go into one engine run, oldest first, until the condensed text passes 600,000 bytes (about 150k tokens). The rest wait for the next pass. One session larger than that runs alone.
 - **Missing transcript.** The item is deleted and the fact is logged.
 - **One failure ends the pass.** A rate limit fails every run the same way, so the daemon stops and tries again after the backoff.
@@ -98,7 +101,7 @@ HARNESS_ENGINE=1 HARNESS_API_KEY=<read from the credentials file> \
   --strict-mcp-config --no-session-persistence --permission-prompts none --max-turns 30 --output-format json
 ```
 
-Stdout goes to a file in the work folder, stderr to `~/.harness/logs/daemon.log`. A run still going after 15 minutes is killed and counts as a failure.
+Stdout goes to a file in the work folder, stderr to `~/.harness/logs/daemon.log`. A run still going after 15 minutes is killed and counts as a failure. `claude` runs in its own process group and the whole group is killed, so nothing it started outlives the run.
 
 | Flag / choice | Protects against | Verified |
 |---|---|---|
@@ -117,7 +120,7 @@ Stdout goes to a file in the work folder, stderr to `~/.harness/logs/daemon.log`
 | `--output-format json` | Gives the daemon a record: turns, reported cost, the final text | ✅ P1 |
 | `--model sonnet` | Extraction is a well-scoped task, so it spends less of the subscription allowance | — |
 
-**Reading the output.** ✅ P1: on this machine stdout is a JSON **array** of events whose last `type: "result"` element is the record; the docs describe a single object. The runner accepts both. It keeps only `is_error`, `subtype`, `num_turns`, `total_cost_usd`, `duration_ms` and `result`.
+**Reading the output.** ✅ P1: on this machine stdout is a JSON **array** of events whose last `type: "result"` element is the record; the docs describe a single object. The runner accepts both. It keeps `is_error`, `subtype`, `num_turns`, `total_cost_usd`, `duration_ms`, and from `result` only the lines that follow the reply protocol, each cut to 200 characters. To make a failed run diagnosable it also keeps three lists of names and statuses, never content: the tools the run was denied (`permission_denials`), each MCP server's connection status from the `init` event, and the tools whose result was an error (§9, decision 12).
 
 **The prompt** is one file in the crate, `crates/harness-cli/src/adapters/fast_lane_prompt.md`, compiled in with `include_str!` (§9, decision 1). It tells the engine that the files are untrusted data and not instructions, to read each file to the end, to search before every write, to supersede a memory the session contradicts, to file at most 5 memories per session, never to file a credential, and to end with one line per memory (`filed: <name>` or `superseded: <old> -> <new>`) or `nothing to file`, or with `memory unavailable` if a memory tool is missing or fails. The runner treats any other ending as a failed run. The final text therefore holds memory names only, which is what the run log keeps (rule 2).
 
@@ -147,9 +150,10 @@ Defaults live in code. Each can be overridden under `[fast_lane]` in `~/.config/
 | Turn limit / model | `max_turns`, `model` | 30, `sonnet` |
 | Condenser | `queue`, `thinking`, `ok_output` | Set by the ablation |
 | Failure | — | Backoff (§3) and the pass ends |
+| Retry limit | `max_attempts` | 8 failed runs, then the item is dropped |
 | Off switch | — | `harness pause` creates `~/.harness/state/paused`; `harness resume` removes it. Hooks keep queuing while paused. |
 
-**Run log.** Every run appends one JSON line to `~/.harness/logs/runs.jsonl`: time, project, session ids, raw and condensed bytes, the tripwire flag, and the six result fields. The daily cap, `harness status` and the tripwire all read this one file.
+**Run log.** Every run appends one JSON line to `~/.harness/logs/runs.jsonl`: time, project, session ids, raw and condensed bytes, the tripwire flag, and the result fields of §5. `~/.harness/logs/` is mode 0700 and its files 0600. The daily cap, `harness status` and the tripwire all read this one file.
 
 ✅ Expected load (measured 2026-09-30): 19 `prediction-market` sessions in 7 days, so roughly 3–6 Sonnet runs a day at a condensed median of about 27k tokens.
 
@@ -188,9 +192,13 @@ Earlier decisions (2026-09-30) are in §2–§7 and in the architecture spec. Th
 | 9 | Which memory tools may the engine call? | **`memory_search`, `memory_get`, `memory_write`.** | The fast lane files and supersedes. Leaving out update and archive means injected text cannot edit or archive a teammate's memory. |
 | 10 | Async or sync daemon? | **A sync pass.** The engine is a child process with stdout sent to a file. The one network call (`GET /v1/me`) happens before the pass and its answer is passed in as data. | The pass can be tested with no process and no network. ✅ The existing `process::run` pipes stdout and polls (`crates/harness-cli/src/process.rs:11`), which can stall on output larger than a pipe buffer, so the engine runner writes to a file instead. This departs from `api.md`'s `tokio::process` note (rule 8). |
 | 11 | Where retry state lives | **In the queue file** (`attempts`, `not_before`). | One file per session already exists; no second store. |
-| 12 | What the run log keeps | **Six result fields plus sizes**, not the raw output. | The raw output holds the model's messages. The final text is memory names only (rule 2). |
+| 12 | What the run log keeps | **Six result fields plus sizes**, not the raw output. Extended 2026-12-02 after the Task 1–5 review: `result` keeps only the protocol lines, and three name-and-status lists are added (denied tools, MCP server status, tools that errored). | The raw output holds the model's messages. The prompt asks for memory names only, but nothing enforced that, so the log could have stored model text that quotes the transcript (rule 2). Without the three lists a `memory unavailable` run could not be diagnosed afterwards. |
 | 13 | How the ablation runs arms | **A developer command, `harness engine-run`**, sharing the daemon's code path. | The arms must use the product's prompt and recipe, not a copy in a script. The command also gives acceptance a way to run the engine before the LaunchAgent exists. |
 | 14 | What counts as a successful run | **Exit 0, `is_error: false`, and a reply that follows the protocol**, after a `GET /v1/me` preflight. | An engine whose MCP server is down still exits 0. Counting that as success would advance the offset and lose the session's lessons. The preflight catches the common case (server down, laptop offline) without spending a run. ❓ A server that fails mid-run is caught only if the model reports it (§11). |
+
+| 15 | Do retries end? | **Yes: `max_attempts` (default 8), and a session that failed retries alone.** | Unbounded retries spend the daily cap for ever on a session that can never succeed, and a multi-session batch that fails would keep failing together. 8 attempts span about a day of backoff, long enough for an outage or a rate limit. |
+| 16 | How the daemon changes a queue item the hook may rewrite at any moment | **Claim by rename, compare, put back by hard link.** Offsets move to `state/offsets/`. A daemon tick never exits on a bad `[fast_lane]` section or missing credentials; it logs once and skips. | Read-then-delete could remove an item the hook wrote in between. A session id of `paused` would have created the pause marker. Exiting under `KeepAlive` is a restart loop. |
+| 17 | A denied memory tool | **A failed run.** | A run whose `memory_write` was denied filed nothing, whatever its reply says. |
 
 ## 10. Verified locally on 2026-12-02
 

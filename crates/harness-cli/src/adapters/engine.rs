@@ -5,9 +5,11 @@ use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     fs::File,
+    os::unix::process::CommandExt,
     path::Path,
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
 
@@ -16,6 +18,9 @@ pub const TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const ALLOWED_TOOLS: &str =
     "mcp__harness__memory_search,mcp__harness__memory_get,mcp__harness__memory_write";
 const OUTPUT_FILE: &str = "engine-output.json";
+const UNAVAILABLE: &str = "memory unavailable";
+const LINE_CHARS: usize = 200;
+const NAME_CHARS: usize = 80;
 
 pub struct EngineRun<'a> {
     pub claude_path: &'a Path,
@@ -27,11 +32,11 @@ pub struct EngineRun<'a> {
     pub work_dir: &'a Path,
     pub prompt: &'a str,
     pub timeout: Duration,
-    pub stderr_log: &'a Path,
+    pub stderr: &'a File,
 }
 
-/// What the daemon keeps from a run. `result` is the final text, which the prompt limits to memory names.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// What the daemon keeps from a run: numbers, statuses and names, never the model's own words (rule 2).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct EngineResult {
     pub exit_ok: bool,
     pub is_error: bool,
@@ -39,35 +44,111 @@ pub struct EngineResult {
     pub num_turns: u64,
     pub total_cost_usd: f64,
     pub duration_ms: u64,
+    /// Only the protocol lines of the final reply (`protocol_lines`).
     pub result: String,
+    /// Names of the tools the run was refused.
+    #[serde(default)]
+    pub permission_denials: Vec<String>,
+    /// `<server>: <status>` for each MCP server the run started with.
+    #[serde(default)]
+    pub mcp_servers: Vec<String>,
+    /// Names of the tools that returned an error.
+    #[serde(default)]
+    pub tool_errors: Vec<String>,
 }
 
-impl EngineResult {
-    pub(crate) fn failed(subtype: &str) -> Self {
-        EngineResult {
-            exit_ok: false,
-            is_error: true,
-            subtype: subtype.into(),
-            num_turns: 0,
-            total_cost_usd: 0.0,
-            duration_ms: 0,
-            result: String::new(),
-        }
-    }
-
-    /// Exit 0 alone is not enough: an engine that could not reach memory still exits 0.
-    pub fn ok(&self) -> bool {
-        let reported = self.result.lines().any(|l| {
+/// The lines of a final reply that follow the reply protocol, cut to a fixed length. Everything
+/// else is dropped: the reply is model text and may quote the transcript.
+pub fn protocol_lines(reply: &str) -> String {
+    reply
+        .lines()
+        .filter_map(|l| {
             // The prompt shows the protocol lines as a bulleted list in backticks, and the model
             // often copies that markup along with the line.
             let l = l
                 .trim()
                 .trim_start_matches(['-', '*', ' '])
                 .trim_matches('`');
-            l.starts_with("filed: ") || l.starts_with("superseded: ") || l == "nothing to file"
-        });
-        self.exit_ok && !self.is_error && reported && !self.result.contains("memory unavailable")
+            if l.contains(UNAVAILABLE) {
+                Some(UNAVAILABLE.to_string())
+            } else if l.starts_with("filed: ")
+                || l.starts_with("superseded: ")
+                || l == "nothing to file"
+            {
+                Some(l.chars().take(LINE_CHARS).collect())
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+impl EngineResult {
+    pub(crate) fn failed(subtype: &str) -> Self {
+        EngineResult {
+            is_error: true,
+            subtype: subtype.into(),
+            ..EngineResult::default()
+        }
     }
+
+    /// Why the run does not count, in a few words for the log. None means it succeeded.
+    /// Exit 0 alone is not enough: an engine that could not reach memory still exits 0.
+    pub fn failure(&self) -> Option<&str> {
+        if self.is_error {
+            Some(&self.subtype)
+        } else if !self.exit_ok {
+            Some("exit_nonzero")
+        } else if self
+            .permission_denials
+            .iter()
+            .any(|t| t.starts_with("mcp__harness__"))
+        {
+            Some("memory tool denied")
+        } else if self.result.lines().any(|l| l == UNAVAILABLE) {
+            Some(UNAVAILABLE)
+        } else if self.result.is_empty() {
+            Some("reply outside the protocol")
+        } else {
+            None
+        }
+    }
+
+    pub fn ok(&self) -> bool {
+        self.failure().is_none()
+    }
+}
+
+fn name(value: &Value) -> Option<String> {
+    Some(value.as_str()?.chars().take(NAME_CHARS).collect())
+}
+
+/// Names of the tools whose result came back as an error, in first-seen order.
+fn tool_errors(events: &[Value]) -> Vec<String> {
+    let blocks = |kind: &'static str| {
+        events
+            .iter()
+            .filter(move |e| e["type"] == kind)
+            .filter_map(|e| e["message"]["content"].as_array())
+            .flatten()
+    };
+    let called: HashMap<&str, &Value> = blocks("assistant")
+        .filter(|b| b["type"] == "tool_use")
+        .filter_map(|b| Some((b["id"].as_str()?, &b["name"])))
+        .collect();
+    let mut names = Vec::new();
+    for block in blocks("user").filter(|b| b["type"] == "tool_result" && b["is_error"] == true) {
+        let tool = block["tool_use_id"]
+            .as_str()
+            .and_then(|id| called.get(id))
+            .and_then(|n| name(n))
+            .unwrap_or_else(|| "?".into());
+        if !names.contains(&tool) {
+            names.push(tool);
+        }
+    }
+    names
 }
 
 /// `${HARNESS_API_KEY}` is expanded by Claude Code from the child's environment, so the key is not in `ps`.
@@ -111,11 +192,13 @@ fn args(run: &EngineRun) -> Vec<String> {
 /// Stdout is one result object, or an array of events whose last `result` element is the record.
 pub fn parse_output(text: &str) -> Option<EngineResult> {
     let value: Value = serde_json::from_str(text).ok()?;
-    let record = match &value {
-        Value::Array(events) => events.iter().rev().find(|e| e["type"] == "result")?,
-        Value::Object(_) if value["type"] == "result" => &value,
+    let events = match &value {
+        Value::Array(events) => events.as_slice(),
+        Value::Object(_) => std::slice::from_ref(&value),
         _ => return None,
     };
+    let record = events.iter().rev().find(|e| e["type"] == "result")?;
+    let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
     Some(EngineResult {
         exit_ok: true,
         is_error: record["is_error"].as_bool().unwrap_or(true),
@@ -123,17 +206,37 @@ pub fn parse_output(text: &str) -> Option<EngineResult> {
         num_turns: record["num_turns"].as_u64().unwrap_or(0),
         total_cost_usd: record["total_cost_usd"].as_f64().unwrap_or(0.0),
         duration_ms: record["duration_ms"].as_u64().unwrap_or(0),
-        result: record["result"].as_str().unwrap_or_default().to_string(),
+        result: protocol_lines(record["result"].as_str().unwrap_or_default()),
+        permission_denials: list(&record["permission_denials"])
+            .iter()
+            .filter_map(|d| name(d).or_else(|| name(&d["tool_name"])))
+            .collect(),
+        mcp_servers: events
+            .iter()
+            .find(|e| e["type"] == "system" && e["subtype"] == "init")
+            .map(|init| list(&init["mcp_servers"]))
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|s| Some(format!("{}: {}", name(&s["name"])?, name(&s["status"])?)))
+            .collect(),
+        tool_errors: tool_errors(events),
     })
+}
+
+/// `claude` runs in its own process group (see `run`), so this also ends whatever it started.
+fn kill_group(child: &mut Child) {
+    let _ = Command::new("/bin/kill")
+        .args(["-KILL", &format!("-{}", child.id())])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Err only when the process could not be started at all. Every other bad end is a failed `EngineResult`.
 pub fn run(run: &EngineRun) -> anyhow::Result<EngineResult> {
     let out_path = run.work_dir.join(OUTPUT_FILE);
-    let stderr = File::options()
-        .create(true)
-        .append(true)
-        .open(run.stderr_log)?;
     // Stdout goes to a file, not a pipe: a pipe fills up while we wait and the child would stall.
     let mut child = Command::new(run.claude_path)
         .args(args(run))
@@ -142,20 +245,26 @@ pub fn run(run: &EngineRun) -> anyhow::Result<EngineResult> {
         .env("HARNESS_API_KEY", run.key)
         .stdin(Stdio::null())
         .stdout(File::create(&out_path)?)
-        .stderr(stderr)
+        .stderr(run.stderr.try_clone()?)
+        .process_group(0)
         .spawn()
         .with_context(|| format!("could not start {}", run.claude_path.display()))?;
     let deadline = Instant::now() + run.timeout;
     let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Ok(None) => {
+                kill_group(&mut child);
+                return Ok(EngineResult::failed("timeout"));
+            }
+            Err(_) => {
+                kill_group(&mut child);
+                return Ok(EngineResult::failed("wait_failed"));
+            }
         }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Ok(EngineResult::failed("timeout"));
-        }
-        std::thread::sleep(Duration::from_millis(100));
     };
     let Some(mut result) = parse_output(&std::fs::read_to_string(&out_path).unwrap_or_default())
     else {
@@ -200,6 +309,7 @@ mod tests {
     const OBJECT: &str = r#"{"type":"result","subtype":"success","is_error":false,"num_turns":4,"total_cost_usd":0.031,"duration_ms":41000,"result":"filed: orders-tests-need-db-feature"}"#;
 
     fn run_with(fake: &Path, work: &Path, timeout: Duration) -> EngineResult {
+        let stderr = File::create(work.join("stderr.log")).unwrap();
         run(&EngineRun {
             claude_path: fake,
             model: "sonnet",
@@ -209,7 +319,7 @@ mod tests {
             work_dir: work,
             prompt: "PROMPT",
             timeout,
-            stderr_log: &work.join("stderr.log"),
+            stderr: &stderr,
         })
         .unwrap()
     }
@@ -331,16 +441,115 @@ mod tests {
             ("I could not find the memory tools, sorry.", false),
             ("", false),
         ] {
-            let r = EngineResult {
+            let record =
+                json!({"type": "result", "subtype": "success", "is_error": false, "result": reply});
+            let r = parse_output(&record.to_string()).unwrap();
+            assert_eq!(r.ok(), ok, "{reply:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_protocol_lines_of_the_reply_are_kept() {
+        let reply = format!(
+            "The user said the deploy token is tok-123.\n- `filed: orders-tests-need-db-feature`\nsuperseded: old-port -> fixture-port\nSorry, memory unavailable for the rest: tok-123\nfiled: {}",
+            "x".repeat(400)
+        );
+        assert_eq!(
+            protocol_lines(&reply),
+            format!(
+                "filed: orders-tests-need-db-feature\nsuperseded: old-port -> fixture-port\nmemory unavailable\nfiled: {}",
+                "x".repeat(193)
+            )
+        );
+        assert_eq!(protocol_lines("I filed: nothing"), "");
+        let record =
+            json!({"type": "result", "subtype": "success", "is_error": false, "result": reply});
+        let kept = parse_output(&record.to_string()).unwrap();
+        assert!(!kept.result.contains("tok-123"));
+        assert_eq!(kept.failure(), Some("memory unavailable"));
+    }
+
+    #[test]
+    fn a_failed_run_says_why_in_names_and_statuses_only() {
+        let events = json!([
+            {"type": "system", "subtype": "init", "mcp_servers": [{"name": "harness", "status": "failed"}]},
+            {"type": "assistant", "message": {"content": [
+                {"type": "text", "text": "the fixture port is 5433"},
+                {"type": "tool_use", "id": "t1", "name": "mcp__harness__memory_search", "input": {"query": "fixture port 5433"}},
+                {"type": "tool_use", "id": "t2", "name": "Read", "input": {"file_path": "session-1.md"}}]}},
+            {"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "t1", "is_error": true, "content": "connection refused while searching 5433"},
+                {"type": "tool_result", "tool_use_id": "t2", "content": "[you] the fixture port is 5433"}]}},
+            {"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": "t3", "name": "mcp__harness__memory_search", "input": {}}]}},
+            {"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "t3", "is_error": true, "content": "connection refused"},
+                {"type": "tool_result", "tool_use_id": "t9", "is_error": true, "content": "orphan"}]}},
+            {"type": "result", "subtype": "success", "is_error": false, "num_turns": 6, "total_cost_usd": 0.05,
+             "duration_ms": 7000, "result": "memory unavailable",
+             "permission_denials": [{"tool_name": "mcp__harness__memory_archive", "tool_use_id": "t4", "tool_input": {"name": "fixture-port-5433"}}, "Bash"]}
+        ]);
+        let r = parse_output(&events.to_string()).unwrap();
+        assert_eq!(
+            r,
+            EngineResult {
                 exit_ok: true,
                 is_error: false,
                 subtype: "success".into(),
-                num_turns: 1,
-                total_cost_usd: 0.0,
-                duration_ms: 1,
-                result: reply.into(),
-            };
-            assert_eq!(r.ok(), ok, "{reply:?}");
+                num_turns: 6,
+                total_cost_usd: 0.05,
+                duration_ms: 7000,
+                result: "memory unavailable".into(),
+                permission_denials: vec!["mcp__harness__memory_archive".into(), "Bash".into()],
+                mcp_servers: vec!["harness: failed".into()],
+                tool_errors: vec!["mcp__harness__memory_search".into(), "?".into()],
+            }
+        );
+        assert!(
+            !serde_json::to_string(&r).unwrap().contains("5433"),
+            "no tool input, tool output or model text is kept"
+        );
+    }
+
+    #[test]
+    fn a_denied_memory_tool_fails_the_run_but_another_denied_tool_does_not() {
+        for (tool, failure) in [
+            ("mcp__harness__memory_write", Some("memory tool denied")),
+            ("Bash", None),
+        ] {
+            let record = json!({"type": "result", "subtype": "success", "is_error": false,
+                "result": "nothing to file", "permission_denials": [{"tool_name": tool}]});
+            let mut r = parse_output(&record.to_string()).unwrap();
+            assert_eq!(r.failure(), failure, "{tool}");
+            r.exit_ok = false;
+            assert_eq!(r.failure(), Some("exit_nonzero"));
+        }
+    }
+
+    #[test]
+    fn a_timeout_also_ends_what_claude_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("grandchild");
+        let fake = script(
+            dir.path(),
+            &format!("sleep 30 &\necho $! > '{}'\nwait", pid_file.display()),
+        );
+        let out = run_with(&fake, work.path(), Duration::from_secs(3));
+        assert_eq!(out.subtype, "timeout");
+        let pid = std::fs::read_to_string(&pid_file).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let alive = || {
+            Command::new("/bin/kill")
+                .args(["-0", pid.trim()])
+                .stderr(Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        };
+        while alive() {
+            assert!(Instant::now() < deadline, "the grandchild outlived the run");
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -365,6 +574,7 @@ mod tests {
     #[test]
     fn a_claude_that_cannot_be_started_is_an_error_naming_the_path() {
         let work = tempfile::tempdir().unwrap();
+        let stderr = File::create(work.path().join("stderr.log")).unwrap();
         let err = run(&EngineRun {
             claude_path: Path::new("/nonexistent/claude"),
             model: "sonnet",
@@ -374,7 +584,7 @@ mod tests {
             work_dir: work.path(),
             prompt: "PROMPT",
             timeout: Duration::from_secs(1),
-            stderr_log: &work.path().join("stderr.log"),
+            stderr: &stderr,
         })
         .unwrap_err();
         assert_eq!(err.to_string(), "could not start /nonexistent/claude");

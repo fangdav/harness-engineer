@@ -97,7 +97,6 @@ enum HookEvent {
 }
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
-const PASS_EVERY: Duration = Duration::from_secs(30);
 
 fn key_in_env() -> bool {
     std::env::var_os("HARNESS_API_KEY").is_some_and(|v| !v.is_empty())
@@ -205,55 +204,7 @@ async fn main() -> anyhow::Result<()> {
                 anyhow::bail!("import stopped at a failed batch (counts above): {e}");
             }
         }
-        Cmd::Daemon { once } => {
-            let Some(_lock) = daemon::state::lock(&home)? else {
-                println!("another harness daemon is running");
-                return Ok(());
-            };
-            loop {
-                let lane = settings::load_fast_lane(&home)?;
-                let now = chrono::Utc::now();
-                let queued = daemon::queue::read_all(&home.queue_dir());
-                let has_due =
-                    !daemon::pass::due_batches(queued, now, lane.debounce_secs).is_empty();
-                if has_due && !daemon::state::is_paused(&home) {
-                    let (cfg, key) = settings::load(&home)?;
-                    // The daemon's only network call: who am I, and which projects may I write to.
-                    let me = client::Client::new(&cfg.server_url, &key, COMMAND_TIMEOUT)
-                        .me()
-                        .await
-                        .ok();
-                    let server = Server {
-                        url: &cfg.server_url,
-                        key: &key,
-                    };
-                    let input = daemon::pass::PassInput {
-                        home: &home,
-                        lane: &lane,
-                        now,
-                        member_of: me.as_ref().map(|m| m.projects.as_slice()),
-                    };
-                    let report = daemon::pass::run_pass(&input, &mut |project, batch| {
-                        let sessions: Vec<&str> = batch.iter().map(|p| p.text.as_str()).collect();
-                        daemon::fast_lane::run_batch(&home, &lane, &server, project, &sessions, now)
-                    });
-                    let stamp = now.to_rfc3339();
-                    for note in &report.notes {
-                        eprintln!("{stamp} {note}");
-                    }
-                    if report.runs > 0 {
-                        eprintln!(
-                            "{stamp} pass: {} engine runs, {} sessions processed",
-                            report.runs, report.filed_sessions
-                        );
-                    }
-                }
-                if once {
-                    break;
-                }
-                tokio::time::sleep(PASS_EVERY).await;
-            }
-        }
+        Cmd::Daemon { once } => commands::daemon::run(&home, once).await?,
         Cmd::EngineRun {
             project,
             server,

@@ -8,6 +8,7 @@ use crate::{
     settings::{FastLane, Home},
 };
 use chrono::{DateTime, Duration, Utc};
+use std::path::Path;
 
 /// Due items for one project, oldest first.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +44,36 @@ pub fn due_batches(
 /// How long a session waits after its `attempts`-th failed run: 10 minutes, doubling, at most 6 hours.
 pub fn backoff(attempts: u32) -> Duration {
     Duration::minutes(10 * 2i64.saturating_pow(attempts.min(10))).min(Duration::hours(6))
+}
+
+/// After a failed run the session waits longer each time. After `max_attempts` failures its item
+/// is dropped, so a session that can never succeed does not retry for ever.
+fn hold(
+    queue_dir: &Path,
+    item: &QueueItem,
+    now: DateTime<Utc>,
+    max_attempts: u32,
+    notes: &mut Vec<String>,
+) {
+    let attempts = item.attempts + 1;
+    if attempts >= max_attempts {
+        if queue::remove_if_unchanged(queue_dir, item).unwrap_or(false) {
+            notes.push(format!(
+                "gave up on {} after {attempts} failed runs",
+                item.session_id
+            ));
+        }
+        return;
+    }
+    let retry = QueueItem {
+        attempts,
+        not_before: Some(now + backoff(item.attempts)),
+        ..item.clone()
+    };
+    // A newer turn that re-queued the session meanwhile starts clean and is left alone.
+    if let Err(e) = queue::replace_if_unchanged(queue_dir, item, &retry) {
+        notes.push(format!("could not back off {}: {e}", item.session_id));
+    }
 }
 
 pub struct PassInput<'a> {
@@ -91,9 +122,16 @@ pub fn run_pass(
         let mut ready = Vec::new();
         for item in &batch.items {
             match fast_lane::prepare(home, item, &lane.condenser) {
+                // Nothing new to read, as after a crash between the offset write and the delete.
+                Ok(Some(p)) if p.text.is_empty() => {
+                    if state::set_offset(home, &item.session_id, p.new_offset).is_ok() {
+                        let _ = queue::remove_if_unchanged(&queue_dir, item);
+                    }
+                }
                 Ok(Some(p)) => ready.push(p),
                 Ok(None) => {
                     let _ = queue::remove_if_unchanged(&queue_dir, item);
+                    state::clear_offset(home, &item.session_id);
                     report
                         .notes
                         .push(format!("transcript gone, dropped {}", item.session_id));
@@ -106,6 +144,13 @@ pub fn run_pass(
         }
         if ready.is_empty() {
             continue;
+        }
+        // A session that already failed runs alone, so one bad session cannot keep failing the
+        // sessions batched with it.
+        if ready[0].item.attempts > 0 {
+            ready.truncate(1);
+        } else {
+            ready.retain(|p| p.item.attempts == 0);
         }
         let result = engine(&batch.project, &ready).unwrap_or_else(|e| {
             report.notes.push(format!("engine did not start: {e}"));
@@ -124,27 +169,50 @@ pub fn run_pass(
                 engine: result.clone(),
             },
         );
-        if result.ok() {
+        if let Some(why) = result.failure() {
             for p in &ready {
-                // Offset first, then the delete: a crash between them leaves an item with nothing new in it.
-                if state::set_offset(home, &p.item.session_id, p.new_offset).is_ok() {
-                    let _ = queue::remove_if_unchanged(&queue_dir, &p.item);
+                hold(
+                    &queue_dir,
+                    &p.item,
+                    now,
+                    lane.max_attempts,
+                    &mut report.notes,
+                );
+            }
+            report.notes.push(format!("run failed ({why}): will retry"));
+            return report;
+        }
+        let mut stored = 0;
+        for p in &ready {
+            let id = &p.item.session_id;
+            // Offset first, then the delete: a crash between them leaves an item with nothing new in it.
+            match state::set_offset(home, id, p.new_offset) {
+                Ok(()) => {
+                    stored += 1;
+                    if let Err(e) = queue::remove_if_unchanged(&queue_dir, &p.item) {
+                        report
+                            .notes
+                            .push(format!("could not remove the queue item of {id}: {e}"));
+                    }
+                }
+                // Without the offset the next pass would run the engine on the same text again,
+                // every 30 s while the disk stays full. Back off as after a failed run.
+                Err(e) => {
+                    report
+                        .notes
+                        .push(format!("could not store the offset of {id}: {e}"));
+                    hold(
+                        &queue_dir,
+                        &p.item,
+                        now,
+                        lane.max_attempts,
+                        &mut report.notes,
+                    );
                 }
             }
-            report.filed_sessions += ready.len();
-        } else {
-            for p in &ready {
-                let mut retry = p.item.clone();
-                retry.attempts += 1;
-                retry.not_before = Some(now + backoff(p.item.attempts));
-                // Only if the hook has not re-queued it meanwhile; a fresh item starts clean.
-                if queue::remove_if_unchanged(&queue_dir, &p.item).unwrap_or(false) {
-                    let _ = queue::write(&queue_dir, &retry);
-                }
-            }
-            report
-                .notes
-                .push(format!("run failed ({}): will retry", result.subtype));
+        }
+        report.filed_sessions += stored;
+        if stored < ready.len() {
             return report;
         }
     }
@@ -268,17 +336,35 @@ mod tests {
             member_of: Option<&[&str]>,
             engine: &mut dyn FnMut(&str, &[Prepared]) -> anyhow::Result<EngineResult>,
         ) -> PassReport {
+            self.pass_at(at(NOW), member_of, engine)
+        }
+
+        fn pass_at(
+            &self,
+            now: DateTime<Utc>,
+            member_of: Option<&[&str]>,
+            engine: &mut dyn FnMut(&str, &[Prepared]) -> anyhow::Result<EngineResult>,
+        ) -> PassReport {
             let projects: Option<Vec<String>> =
                 member_of.map(|p| p.iter().map(|s| s.to_string()).collect());
             run_pass(
                 &PassInput {
                     home: &self.home,
                     lane: &self.lane,
-                    now: at(NOW),
+                    now,
                     member_of: projects.as_deref(),
                 },
                 engine,
             )
+        }
+
+        fn append(&self, id: &str, line: serde_json::Value) {
+            use std::io::Write;
+            let mut file = std::fs::File::options()
+                .append(true)
+                .open(self.dir.path().join(format!("{id}.jsonl")))
+                .unwrap();
+            writeln!(file, "{line}").unwrap();
         }
 
         fn queued(&self) -> Vec<QueueItem> {
@@ -291,12 +377,12 @@ mod tests {
     fn reply(text: &str) -> anyhow::Result<EngineResult> {
         Ok(EngineResult {
             exit_ok: true,
-            is_error: false,
             subtype: "success".into(),
             num_turns: 3,
             total_cost_usd: 0.02,
             duration_ms: 900,
             result: text.into(),
+            ..EngineResult::default()
         })
     }
 
@@ -385,6 +471,10 @@ mod tests {
         w.session("11111111-aaaa", "acme-shop", 3, 60);
         let report = w.pass(MEMBER, &mut |_, _| reply("memory unavailable"));
         assert_eq!((report.runs, report.filed_sessions), (1, 0));
+        assert_eq!(
+            report.notes,
+            vec!["run failed (memory unavailable): will retry".to_string()]
+        );
         assert_eq!(w.queued()[0].attempts, 1);
         assert_eq!(state::offset(&w.home, "11111111-aaaa"), 0);
     }
@@ -510,6 +600,7 @@ mod tests {
         let w = world();
         let item = w.session("11111111-aaaa", "acme-shop", 3, 60);
         std::fs::remove_file(&item.transcript_path).unwrap();
+        state::set_offset(&w.home, "11111111-aaaa", 40).unwrap();
         let mut calls = 0;
         let report = w.pass(MEMBER, &mut |_, _| {
             calls += 1;
@@ -521,6 +612,118 @@ mod tests {
             vec!["transcript gone, dropped 11111111-aaaa".to_string()]
         );
         assert!(w.queued().is_empty());
+        assert_eq!(
+            state::offset(&w.home, "11111111-aaaa"),
+            0,
+            "its offset goes with it"
+        );
+    }
+
+    #[test]
+    fn a_session_with_nothing_new_stores_its_offset_and_spends_no_run() {
+        let w = world();
+        w.session("11111111-aaaa", "acme-shop", 3, 60);
+        let read = w.transcript_len("11111111-aaaa");
+        state::set_offset(&w.home, "11111111-aaaa", read).unwrap();
+        w.append(
+            "11111111-aaaa",
+            serde_json::json!({"type": "turn-bookkeeping", "durationMs": 12}),
+        );
+        let mut calls = 0;
+        let report = w.pass(MEMBER, &mut |_, _| {
+            calls += 1;
+            reply("nothing to file")
+        });
+        assert_eq!((calls, report), (0, PassReport::default()));
+        assert!(w.queued().is_empty());
+        assert!(w.transcript_len("11111111-aaaa") > read);
+        assert_eq!(
+            state::offset(&w.home, "11111111-aaaa"),
+            w.transcript_len("11111111-aaaa")
+        );
+        assert!(state::runs(&w.home).is_empty());
+    }
+
+    #[test]
+    fn a_session_that_keeps_failing_is_dropped_after_max_attempts() {
+        let mut w = world();
+        w.lane.max_attempts = 2;
+        w.session("11111111-aaaa", "acme-shop", 3, 60);
+        let mut now = at(NOW);
+        let mut notes = Vec::new();
+        for _ in 0..2 {
+            notes = w
+                .pass_at(now, MEMBER, &mut |_, _| {
+                    Ok(EngineResult::failed("error_max_turns"))
+                })
+                .notes;
+            now += Duration::hours(1);
+        }
+        assert_eq!(
+            notes,
+            vec![
+                "gave up on 11111111-aaaa after 2 failed runs".to_string(),
+                "run failed (error_max_turns): will retry".to_string()
+            ]
+        );
+        assert!(w.queued().is_empty());
+        assert_eq!(state::runs(&w.home).len(), 2);
+    }
+
+    #[test]
+    fn sessions_of_a_failed_batch_retry_one_at_a_time() {
+        let w = world();
+        w.session("11111111-aaaa", "acme-shop", 3, 90);
+        w.session("22222222-bbbb", "acme-shop", 3, 60);
+        let mut batches: Vec<Vec<String>> = Vec::new();
+        let mut now = at(NOW);
+        for outcome in ["fail", "fail", "ok", "ok"] {
+            w.pass_at(now, MEMBER, &mut |_, batch| {
+                batches.push(batch.iter().map(|p| p.item.session_id.clone()).collect());
+                if outcome == "ok" {
+                    reply("nothing to file")
+                } else {
+                    Ok(EngineResult::failed("timeout"))
+                }
+            });
+            now += Duration::minutes(15);
+        }
+        assert_eq!(
+            batches,
+            [
+                vec!["11111111-aaaa", "22222222-bbbb"],
+                vec!["11111111-aaaa"],
+                vec!["22222222-bbbb"],
+                vec!["11111111-aaaa"],
+            ],
+            "after the shared failure each session runs alone, and one failing again does not hold the other"
+        );
+        assert!(w.queued().is_empty());
+    }
+
+    #[test]
+    fn an_offset_that_cannot_be_stored_backs_the_session_off() {
+        let w = world();
+        let item = w.session("11111111-aaaa", "acme-shop", 3, 60);
+        std::fs::create_dir_all(w.home.state_dir()).unwrap();
+        std::fs::write(w.home.state_dir().join("offsets"), "in the way").unwrap();
+        let report = w.pass(MEMBER, &mut |_, _| reply("filed: a"));
+        assert_eq!((report.runs, report.filed_sessions), (1, 0));
+        assert_eq!(report.notes.len(), 1);
+        assert!(
+            report.notes[0].starts_with("could not store the offset of 11111111-aaaa: "),
+            "{}",
+            report.notes[0]
+        );
+        assert_eq!(
+            w.queued(),
+            vec![QueueItem {
+                attempts: 1,
+                not_before: Some(at(NOW) + Duration::minutes(10)),
+                ..item
+            }],
+            "no engine run every 30 s while the disk is full"
+        );
     }
 
     #[test]

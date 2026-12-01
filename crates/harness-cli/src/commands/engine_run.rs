@@ -87,7 +87,7 @@ mod tests {
             root: dir.path().join("home"),
         };
         let fake_dir = tempfile::tempdir().unwrap();
-        let canned = r#"[{"type":"system","subtype":"init"},{"type":"result","subtype":"success","is_error":false,"num_turns":5,"total_cost_usd":0.04,"duration_ms":1200,"result":"filed: orders-tests-need-db-feature"}]"#;
+        let canned = r#"[{"type":"system","subtype":"init","mcp_servers":[{"name":"harness","status":"connected"}]},{"type":"result","subtype":"success","is_error":false,"num_turns":5,"total_cost_usd":0.04,"duration_ms":1200,"result":"Filed one lesson about the order tests.\nfiled: orders-tests-need-db-feature"}]"#;
         let lane = FastLane {
             claude_path: fake_claude(fake_dir.path(), canned, 0),
             ..FastLane::default()
@@ -120,7 +120,10 @@ mod tests {
                 "num_turns": 5,
                 "total_cost_usd": 0.04,
                 "duration_ms": 1200,
-                "result": "filed: orders-tests-need-db-feature"
+                "result": "filed: orders-tests-need-db-feature",
+                "permission_denials": [],
+                "mcp_servers": ["harness: connected"],
+                "tool_errors": []
             })
         );
         assert!(fake_dir.path().join("session-2.md").exists());

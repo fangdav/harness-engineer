@@ -85,7 +85,7 @@ pub fn run_batch(
             engine::PROMPT,
             names.join(", ")
         );
-        std::fs::create_dir_all(home.logs_dir())?;
+        let stderr = state::log_file(home, "daemon.log")?;
         engine::run(&EngineRun {
             claude_path: &lane.claude_path,
             model: &lane.model,
@@ -95,7 +95,7 @@ pub fn run_batch(
             work_dir: &work,
             prompt: &prompt,
             timeout: engine::TIMEOUT,
-            stderr_log: &home.logs_dir().join("daemon.log"),
+            stderr: &stderr,
         })
     })();
     let _ = std::fs::remove_dir_all(&work);

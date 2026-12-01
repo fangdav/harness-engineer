@@ -2,8 +2,10 @@ use crate::{adapters::engine::EngineResult, settings::Home};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::{File, TryLockError},
+    fs::{File, Permissions, TryLockError},
     io::Write,
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    path::PathBuf,
 };
 
 pub fn is_paused(home: &Home) -> bool {
@@ -25,17 +27,62 @@ pub fn lock(home: &Home) -> std::io::Result<Option<File>> {
     }
 }
 
+/// Offsets have their own folder, so no session id can collide with `paused` or `daemon.lock`.
+fn offset_file(home: &Home, session_id: &str) -> PathBuf {
+    home.state_dir().join("offsets").join(session_id)
+}
+
 /// Bytes of the session's transcript already processed.
 pub fn offset(home: &Home, session_id: &str) -> u64 {
-    std::fs::read_to_string(home.state_dir().join(session_id))
+    std::fs::read_to_string(offset_file(home, session_id))
         .ok()
         .and_then(|t| t.trim().parse().ok())
         .unwrap_or(0)
 }
 
 pub fn set_offset(home: &Home, session_id: &str, offset: u64) -> std::io::Result<()> {
-    std::fs::create_dir_all(home.state_dir())?;
-    std::fs::write(home.state_dir().join(session_id), offset.to_string())
+    let path = offset_file(home, session_id);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, offset.to_string())
+}
+
+/// For a session whose transcript is gone: nothing will read its offset again.
+pub fn clear_offset(home: &Home, session_id: &str) {
+    let _ = std::fs::remove_file(offset_file(home, session_id));
+}
+
+/// Opens `~/.harness/logs/<name>` for appending. The folder is 0700 and the file 0600, and both
+/// are tightened if they already existed with looser modes.
+pub fn log_file(home: &Home, name: &str) -> std::io::Result<File> {
+    let dir = home.logs_dir();
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)?;
+    std::fs::set_permissions(&dir, Permissions::from_mode(0o700))?;
+    let file = File::options()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(dir.join(name))?;
+    file.set_permissions(Permissions::from_mode(0o600))?;
+    Ok(file)
+}
+
+/// Run once when the daemon starts, under its lock. A daemon killed mid-run leaves condensed
+/// transcript text in its work folder; that text must not linger (rule 18).
+pub fn clear_work(home: &Home) {
+    let Ok(entries) = std::fs::read_dir(home.work_dir()) else {
+        return;
+    };
+    for entry in entries.filter_map(|e| e.ok()) {
+        let path = entry.path();
+        if std::fs::remove_dir_all(&path).is_err() {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
 
 /// One line of ~/.harness/logs/runs.jsonl. Sizes, ids and memory names only (rule 2).
@@ -52,16 +99,10 @@ pub struct RunRecord {
     pub engine: EngineResult,
 }
 
-fn runs_file(home: &Home) -> std::path::PathBuf {
-    home.logs_dir().join("runs.jsonl")
-}
+const RUNS_FILE: &str = "runs.jsonl";
 
 pub fn append_run(home: &Home, record: &RunRecord) -> std::io::Result<()> {
-    std::fs::create_dir_all(home.logs_dir())?;
-    let mut file = File::options()
-        .create(true)
-        .append(true)
-        .open(runs_file(home))?;
+    let mut file = log_file(home, RUNS_FILE)?;
     let mut line = serde_json::to_string(record)?;
     line.push('\n');
     file.write_all(line.as_bytes())
@@ -76,7 +117,7 @@ pub fn append_run(home: &Home, record: &RunRecord) -> std::io::Result<()> {
     )
 )]
 pub fn runs(home: &Home) -> Vec<RunRecord> {
-    std::fs::read_to_string(runs_file(home))
+    std::fs::read_to_string(home.logs_dir().join(RUNS_FILE))
         .unwrap_or_default()
         .lines()
         .filter_map(|l| serde_json::from_str(l).ok())
@@ -94,6 +135,26 @@ mod tests {
             root: dir.path().to_path_buf(),
         };
         (dir, home)
+    }
+
+    fn record(session: &str) -> RunRecord {
+        RunRecord {
+            at: "2026-12-02T10:00:00Z".parse().unwrap(),
+            project: "acme-shop".into(),
+            sessions: vec![session.into()],
+            raw_bytes: 9000,
+            condensed_bytes: 400,
+            tripwire: false,
+            engine: EngineResult {
+                exit_ok: true,
+                subtype: "success".into(),
+                num_turns: 4,
+                total_cost_usd: 0.031,
+                duration_ms: 41000,
+                result: "filed: orders-tests-need-db-feature".into(),
+                ..EngineResult::default()
+            },
+        }
     }
 
     #[test]
@@ -133,40 +194,90 @@ mod tests {
         set_offset(&home, "11111111-aaaa", 4096).unwrap();
         assert_eq!(offset(&home, "11111111-aaaa"), 4096);
         assert_eq!(offset(&home, "22222222-bbbb"), 0);
-        std::fs::write(home.state_dir().join("22222222-bbbb"), "not a number").unwrap();
+        std::fs::write(offset_file(&home, "22222222-bbbb"), "not a number").unwrap();
         assert_eq!(offset(&home, "22222222-bbbb"), 0);
+        clear_offset(&home, "11111111-aaaa");
+        clear_offset(&home, "11111111-aaaa");
+        assert_eq!(offset(&home, "11111111-aaaa"), 0);
+    }
+
+    #[test]
+    fn an_offset_for_a_session_called_paused_does_not_pause_the_daemon() {
+        let (_dir, home) = temp_home();
+        set_offset(&home, "paused", 12).unwrap();
+        set_offset(&home, "daemon", 12).unwrap();
+        assert!(!is_paused(&home));
+        assert_eq!(offset(&home, "paused"), 12);
+        assert!(lock(&home).unwrap().is_some());
+    }
+
+    #[test]
+    fn log_files_are_private_even_if_they_already_existed_loose() {
+        let (_dir, home) = temp_home();
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        std::fs::create_dir_all(home.logs_dir()).unwrap();
+        std::fs::set_permissions(home.logs_dir(), Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(home.logs_dir().join("daemon.log"), "old line\n").unwrap();
+        std::fs::set_permissions(
+            home.logs_dir().join("daemon.log"),
+            Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        log_file(&home, "daemon.log")
+            .unwrap()
+            .write_all(b"new line\n")
+            .unwrap();
+        append_run(&home, &record("11111111-aaaa")).unwrap();
+        assert_eq!(mode(&home.logs_dir()), 0o700);
+        assert_eq!(mode(&home.logs_dir().join("daemon.log")), 0o600);
+        assert_eq!(mode(&home.logs_dir().join(RUNS_FILE)), 0o600);
+        assert_eq!(
+            std::fs::read_to_string(home.logs_dir().join("daemon.log")).unwrap(),
+            "old line\nnew line\n"
+        );
+    }
+
+    #[test]
+    fn clear_work_empties_the_work_folder_and_nothing_else() {
+        let (_dir, home) = temp_home();
+        clear_work(&home);
+        let run = home.work_dir().join("20261202T100000Z-4242");
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join("session-1.md"), "[you] left behind\n").unwrap();
+        std::fs::write(home.work_dir().join("stray"), "x").unwrap();
+        set_offset(&home, "11111111-aaaa", 7).unwrap();
+        clear_work(&home);
+        assert_eq!(std::fs::read_dir(home.work_dir()).unwrap().count(), 0);
+        assert_eq!(offset(&home, "11111111-aaaa"), 7);
     }
 
     #[test]
     fn runs_append_and_read_back_skipping_junk_lines() {
         let (_dir, home) = temp_home();
         assert!(runs(&home).is_empty());
-        let record = |session: &str| RunRecord {
-            at: "2026-12-02T10:00:00Z".parse().unwrap(),
-            project: "acme-shop".into(),
-            sessions: vec![session.into()],
-            raw_bytes: 9000,
-            condensed_bytes: 400,
-            tripwire: false,
-            engine: EngineResult {
-                exit_ok: true,
-                is_error: false,
-                subtype: "success".into(),
-                num_turns: 4,
-                total_cost_usd: 0.031,
-                duration_ms: 41000,
-                result: "filed: orders-tests-need-db-feature".into(),
-            },
-        };
         append_run(&home, &record("11111111-aaaa")).unwrap();
-        let mut file = File::options().append(true).open(runs_file(&home)).unwrap();
-        file.write_all(b"{ half a line\n").unwrap();
+        log_file(&home, RUNS_FILE)
+            .unwrap()
+            .write_all(b"{ half a line\n")
+            .unwrap();
+        // A line written before the run log named denied tools, MCP status and failed tools.
+        log_file(&home, RUNS_FILE)
+            .unwrap()
+            .write_all(
+                br#"{"at":"2026-12-02T10:00:00Z","project":"acme-shop","sessions":["00000000-0000"],"raw_bytes":9000,"condensed_bytes":400,"exit_ok":true,"is_error":false,"subtype":"success","num_turns":4,"total_cost_usd":0.031,"duration_ms":41000,"result":"filed: orders-tests-need-db-feature"}
+"#,
+            )
+            .unwrap();
         append_run(&home, &record("22222222-bbbb")).unwrap();
         assert_eq!(
             runs(&home),
-            vec![record("11111111-aaaa"), record("22222222-bbbb")]
+            vec![
+                record("11111111-aaaa"),
+                record("00000000-0000"),
+                record("22222222-bbbb")
+            ]
         );
-        let first_line = std::fs::read_to_string(runs_file(&home)).unwrap();
+        let first_line = std::fs::read_to_string(home.logs_dir().join(RUNS_FILE)).unwrap();
         let first: serde_json::Value =
             serde_json::from_str(first_line.lines().next().unwrap()).unwrap();
         assert_eq!(

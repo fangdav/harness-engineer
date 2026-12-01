@@ -106,6 +106,8 @@ pub struct FastLane {
     pub daily_cap: u32,
     pub debounce_secs: i64,
     pub min_prompts: usize,
+    /// Failed runs a session gets before its queue item is dropped.
+    pub max_attempts: u32,
     pub condenser: CondenserConfig,
 }
 
@@ -118,6 +120,7 @@ impl Default for FastLane {
             daily_cap: 20,
             debounce_secs: 600,
             min_prompts: 3,
+            max_attempts: 8,
             condenser: CondenserConfig::default(),
         }
     }
@@ -174,6 +177,11 @@ pub fn load_fast_lane(home: &Home) -> anyhow::Result<FastLane> {
         lane.min_prompts = n
             .try_into()
             .context("fast_lane.min_prompts is out of range")?;
+    }
+    if let Some(n) = int("max_attempts")? {
+        lane.max_attempts = n
+            .try_into()
+            .context("fast_lane.max_attempts is out of range")?;
     }
     let keep = |key: &str| -> anyhow::Result<Option<Keep>> {
         let Some(v) = table.get(key) else {
@@ -285,12 +293,14 @@ mod tests {
 
     #[test]
     fn overrides_are_read() {
-        let (_dir, home) = home_with_config("[fast_lane]\ndaily_cap = 5\nmodel = \"haiku\"\n");
+        let (_dir, home) =
+            home_with_config("[fast_lane]\ndaily_cap = 5\nmodel = \"haiku\"\nmax_attempts = 3\n");
         assert_eq!(
             load_fast_lane(&home).unwrap(),
             FastLane {
                 daily_cap: 5,
                 model: "haiku".into(),
+                max_attempts: 3,
                 ..FastLane::default()
             }
         );

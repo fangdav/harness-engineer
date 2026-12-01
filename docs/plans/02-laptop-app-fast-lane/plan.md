@@ -95,7 +95,7 @@ Laptop files at run time:
 
 ```
 ~/.harness/queue/<session_id>.json        one per session waiting
-~/.harness/state/<session_id>             byte offset already processed
+~/.harness/state/offsets/<session_id>     byte offset already processed
 ~/.harness/state/paused                   exists while paused
 ~/.harness/state/daemon.lock              held during a pass
 ~/.harness/work/<run_id>/                 condensed files + engine stdout; deleted after the run
