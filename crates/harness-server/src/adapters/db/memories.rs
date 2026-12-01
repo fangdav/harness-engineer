@@ -231,3 +231,86 @@ pub async fn backlinks_of(
     .fetch_all(db)
     .await
 }
+
+/// Locks the row for this transaction and returns its current revision.
+pub async fn lock_revision(conn: &mut PgConnection, id: Uuid) -> sqlx::Result<i32> {
+    sqlx::query_scalar!(
+        "select revision from harness.memories where id = $1 for update",
+        id
+    )
+    .fetch_one(conn)
+    .await
+}
+
+/// Snapshots the CURRENT state into memory_revisions before an update.
+pub async fn insert_revision(
+    conn: &mut PgConnection,
+    id: Uuid,
+    edited_by: Uuid,
+    source: Source,
+) -> sqlx::Result<()> {
+    sqlx::query!(
+        r#"insert into harness.memory_revisions (memory_id, revision, description, body, type, edited_by, source)
+           select id, revision, description, body, type, $2, $3 from harness.memories where id = $1"#,
+        id,
+        edited_by,
+        source.as_str()
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+pub async fn update_fields(
+    conn: &mut PgConnection,
+    id: Uuid,
+    description: Option<&str>,
+    body: Option<&str>,
+    memory_type: Option<MemoryType>,
+    pinned: Option<bool>,
+) -> sqlx::Result<(i32, String, String, String)> {
+    let row = sqlx::query!(
+        r#"update harness.memories set
+             description = coalesce($2, description), body = coalesce($3, body),
+             type = coalesce($4, type), pinned = coalesce($5, pinned),
+             revision = revision + 1, updated_at = now()
+           where id = $1 returning revision, name, description, body"#,
+        id,
+        description,
+        body,
+        memory_type.map(|t| t.as_str()),
+        pinned
+    )
+    .fetch_one(conn)
+    .await?;
+    Ok((row.revision, row.name, row.description, row.body))
+}
+
+pub async fn archive(conn: &mut PgConnection, id: Uuid, reason: &str) -> sqlx::Result<()> {
+    sqlx::query!(
+        "update harness.memories set archived_at = now(), archive_reason = $2, updated_at = now() where id = $1",
+        id,
+        reason
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Like `find_visible_id` but includes superseded memories, which may still be edited.
+pub async fn find_editable_id(
+    db: impl sqlx::PgExecutor<'_>,
+    scope: &Scope,
+    name: &str,
+) -> sqlx::Result<Option<Uuid>> {
+    sqlx::query_scalar!(
+        r#"select m.id from harness.memories m where m.name = $1
+             and harness.is_visible(m.project_id, m.visibility, m.author_id, m.archived_at, $2, $3)
+           order by (m.visibility = 'project') desc limit 1"#,
+        name,
+        scope.user_id,
+        &[scope.project_id][..]
+    )
+    .fetch_optional(db)
+    .await
+}

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into harness.memory_revisions (memory_id, revision, description, body, type, edited_by, source)\n           select id, revision, description, body, type, $2, $3 from harness.memories where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a5d0b5a0d1404a87bf04cf8822f2c045fb203fa6e87030192400f923f0447db3"
+}

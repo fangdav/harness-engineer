@@ -213,3 +213,89 @@ pub async fn get(
         note,
     })
 }
+
+pub struct UpdateInput {
+    pub name: String,
+    pub base_revision: i32,
+    pub description: Option<String>,
+    pub body: Option<String>,
+    pub memory_type: Option<MemoryType>,
+    pub pinned: Option<bool>,
+}
+
+pub async fn update(
+    state: &AppState,
+    scope: &Scope,
+    actor: &Actor,
+    input: UpdateInput,
+) -> Result<i32, DomainError> {
+    if let Some(d) = &input.description {
+        check_description(d)?;
+    }
+    if let Some(b) = &input.body {
+        check_body(b)?;
+    }
+    let id = db::find_editable_id(&state.db, scope, &input.name)
+        .await?
+        .ok_or_else(|| DomainError::NotFound(input.name.clone(), scope.project_slug.clone()))?;
+    let mut tx = state.db.begin().await?;
+    // The row lock makes concurrent updates serialize: the loser sees the bumped revision.
+    let current = db::lock_revision(&mut tx, id).await?;
+    if current != input.base_revision {
+        return Err(DomainError::Stale(current));
+    }
+    db::insert_revision(&mut tx, id, actor.user_id, actor.source).await?;
+    let (revision, name, description, body) = db::update_fields(
+        &mut tx,
+        id,
+        input.description.as_deref(),
+        input.body.as_deref(),
+        input.memory_type,
+        input.pinned,
+    )
+    .await?;
+    if input.body.is_some() {
+        db::replace_links(&mut tx, id, &extract_links(&body)).await?;
+    }
+    tx.commit().await?;
+    if input.body.is_some() || input.description.is_some() {
+        embed_and_store(state, id, embedding_text(&name, &description, &body)).await;
+    }
+    access::log_access(
+        &state.db,
+        actor.user_id,
+        Some(scope.project_id),
+        AccessKind::Update,
+        None,
+        &[id],
+        actor.source,
+    )
+    .await?;
+    Ok(revision)
+}
+
+pub async fn archive(
+    state: &AppState,
+    scope: &Scope,
+    actor: &Actor,
+    name: &str,
+    reason: &str,
+) -> Result<(), DomainError> {
+    let id = db::find_editable_id(&state.db, scope, name)
+        .await?
+        .ok_or_else(|| DomainError::NotFound(name.to_string(), scope.project_slug.clone()))?;
+    let mut tx = state.db.begin().await?;
+    db::archive(&mut tx, id, reason).await?;
+    tx.commit().await?;
+    access::log_access(
+        &state.db,
+        actor.user_id,
+        Some(scope.project_id),
+        AccessKind::Archive,
+        None,
+        &[id],
+        actor.source,
+    )
+    .await?;
+    Ok(())
+}

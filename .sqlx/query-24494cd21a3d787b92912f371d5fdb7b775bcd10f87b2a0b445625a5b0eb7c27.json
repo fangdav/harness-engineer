@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select revision from harness.memories where id = $1 for update",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "revision",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "memories",
+            "name": "revision"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "24494cd21a3d787b92912f371d5fdb7b775bcd10f87b2a0b445625a5b0eb7c27"
+}
