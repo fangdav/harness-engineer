@@ -27,6 +27,9 @@ impl Home {
     pub fn queue_dir(&self) -> PathBuf {
         self.harness_dir().join("queue")
     }
+    pub fn state_dir(&self) -> PathBuf {
+        self.harness_dir().join("state")
+    }
     pub fn claude_settings(&self) -> PathBuf {
         self.root.join(".claude/settings.json")
     }
@@ -87,6 +90,85 @@ pub fn load(home: &Home) -> anyhow::Result<(Config, String)> {
     ))
 }
 
+/// Fast-lane settings. Every key is optional under `[fast_lane]` in config.toml; these are the defaults.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FastLane {
+    pub claude_path: PathBuf,
+    pub model: String,
+    pub max_turns: u32,
+    pub daily_cap: u32,
+    pub debounce_secs: i64,
+    pub min_prompts: usize,
+}
+
+impl Default for FastLane {
+    fn default() -> Self {
+        FastLane {
+            claude_path: "claude".into(),
+            model: "sonnet".into(),
+            max_turns: 30,
+            daily_cap: 20,
+            debounce_secs: 600,
+            min_prompts: 3,
+        }
+    }
+}
+
+/// A missing file or table gives the defaults. A value of the wrong type is an error naming the key.
+pub fn load_fast_lane(home: &Home) -> anyhow::Result<FastLane> {
+    let mut lane = FastLane::default();
+    let Ok(text) = std::fs::read_to_string(home.config_file()) else {
+        return Ok(lane);
+    };
+    let doc: toml_edit::DocumentMut = text.parse()?;
+    let Some(table) = doc.get("fast_lane") else {
+        return Ok(lane);
+    };
+    let int = |key: &str| -> anyhow::Result<Option<i64>> {
+        match table.get(key) {
+            None => Ok(None),
+            Some(v) => v
+                .as_integer()
+                .map(Some)
+                .with_context(|| format!("fast_lane.{key} must be a whole number")),
+        }
+    };
+    let text_of = |key: &str| -> anyhow::Result<Option<String>> {
+        match table.get(key) {
+            None => Ok(None),
+            Some(v) => v
+                .as_str()
+                .map(|s| Some(s.to_string()))
+                .with_context(|| format!("fast_lane.{key} must be a string")),
+        }
+    };
+    if let Some(p) = text_of("claude_path")? {
+        lane.claude_path = p.into();
+    }
+    if let Some(m) = text_of("model")? {
+        lane.model = m;
+    }
+    if let Some(n) = int("max_turns")? {
+        lane.max_turns = n
+            .try_into()
+            .context("fast_lane.max_turns is out of range")?;
+    }
+    if let Some(n) = int("daily_cap")? {
+        lane.daily_cap = n
+            .try_into()
+            .context("fast_lane.daily_cap is out of range")?;
+    }
+    if let Some(n) = int("debounce_secs")? {
+        lane.debounce_secs = n;
+    }
+    if let Some(n) = int("min_prompts")? {
+        lane.min_prompts = n
+            .try_into()
+            .context("fast_lane.min_prompts is out of range")?;
+    }
+    Ok(lane)
+}
+
 /// Walks up from `start` to the nearest `.harness/config.toml`. Worktrees contain the committed file.
 /// A nearest file that exists but is unreadable or malformed is an error, never a silent fall-through to a parent project.
 pub fn find_project(start: &Path) -> anyhow::Result<Option<String>> {
@@ -141,6 +223,54 @@ mod tests {
             .mode()
             & 0o777;
         assert_eq!(mode, 0o600);
+    }
+
+    fn home_with_config(text: &str) -> (tempfile::TempDir, Home) {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home {
+            root: dir.path().to_path_buf(),
+        };
+        std::fs::create_dir_all(home.config_dir()).unwrap();
+        std::fs::write(home.config_file(), text).unwrap();
+        (dir, home)
+    }
+
+    #[test]
+    fn defaults_when_the_file_or_table_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home {
+            root: dir.path().to_path_buf(),
+        };
+        assert_eq!(load_fast_lane(&home).unwrap(), FastLane::default());
+        let (_dir, home) = home_with_config("server_url = \"https://h.example\"\n");
+        let lane = load_fast_lane(&home).unwrap();
+        assert_eq!(
+            (lane.debounce_secs, lane.daily_cap, lane.model.as_str()),
+            (600, 20, "sonnet")
+        );
+    }
+
+    #[test]
+    fn overrides_are_read() {
+        let (_dir, home) = home_with_config("[fast_lane]\ndaily_cap = 5\nmodel = \"haiku\"\n");
+        assert_eq!(
+            load_fast_lane(&home).unwrap(),
+            FastLane {
+                daily_cap: 5,
+                model: "haiku".into(),
+                ..FastLane::default()
+            }
+        );
+    }
+
+    #[test]
+    fn a_wrong_type_names_the_key() {
+        let (_dir, home) = home_with_config("[fast_lane]\ndaily_cap = \"lots\"\n");
+        let err = load_fast_lane(&home).unwrap_err().to_string();
+        assert_eq!(err, "fast_lane.daily_cap must be a whole number");
+        let (_dir, home) = home_with_config("[fast_lane]\nmax_turns = -1\n");
+        let err = load_fast_lane(&home).unwrap_err().to_string();
+        assert_eq!(err, "fast_lane.max_turns is out of range");
     }
 
     #[test]

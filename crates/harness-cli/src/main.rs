@@ -54,6 +54,12 @@ enum Cmd {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Run the fast lane: watch the queue and file lessons (started by the LaunchAgent)
+    Daemon {
+        /// Run one pass and exit
+        #[arg(long)]
+        once: bool,
+    },
     /// Agent hook entry points (installed by `harness setup`)
     Hook {
         #[command(subcommand)]
@@ -68,6 +74,7 @@ enum HookEvent {
 }
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
+const PASS_EVERY: Duration = Duration::from_secs(30);
 
 fn key_in_env() -> bool {
     std::env::var_os("HARNESS_API_KEY").is_some_and(|v| !v.is_empty())
@@ -173,6 +180,29 @@ async fn main() -> anyhow::Result<()> {
             print!("{}", s.report(dry_run));
             if let Some(e) = s.error {
                 anyhow::bail!("import stopped at a failed batch (counts above): {e}");
+            }
+        }
+        Cmd::Daemon { once } => {
+            let Some(_lock) = daemon::state::lock(&home)? else {
+                println!("another harness daemon is running");
+                return Ok(());
+            };
+            loop {
+                let lane = settings::load_fast_lane(&home)?;
+                if daemon::state::is_paused(&home) {
+                    println!("paused");
+                } else {
+                    let items = daemon::queue::read_all(&home.queue_dir());
+                    for batch in
+                        daemon::pass::due_batches(items, chrono::Utc::now(), lane.debounce_secs)
+                    {
+                        println!("due: {} {} sessions", batch.project, batch.items.len());
+                    }
+                }
+                if once {
+                    break;
+                }
+                tokio::time::sleep(PASS_EVERY).await;
             }
         }
         Cmd::Hook { .. } => unreachable!("handled above"),

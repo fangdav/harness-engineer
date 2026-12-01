@@ -44,10 +44,6 @@ pub fn write(dir: &Path, item: &QueueItem) -> std::io::Result<()> {
 }
 
 /// Every readable item. Junk files are skipped: the queue must never stop the daemon.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the daemon reads the queue from Task 2")
-)]
 pub fn read_all(dir: &Path) -> Vec<QueueItem> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
