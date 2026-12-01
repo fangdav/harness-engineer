@@ -113,6 +113,7 @@ mod tests {
         ] {
             assert!(validate_name(ok).is_ok(), "{ok}");
         }
+        assert!(validate_name(&"x".repeat(128)).is_ok());
         for bad in [
             "",
             "-leading-dash",
@@ -132,5 +133,10 @@ mod tests {
         assert!(validate_description(&"d".repeat(2_001)).is_err());
         assert!(validate_body(&"b".repeat(65_536)).is_ok());
         assert!(validate_body(&"b".repeat(65_537)).is_err());
+        assert!(
+            validate_body(&"é".repeat(32_769)).is_err(),
+            "limit counts bytes, not chars"
+        );
+        assert!(validate_description(&"é".repeat(2_000)).is_ok());
     }
 }
