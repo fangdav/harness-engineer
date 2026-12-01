@@ -1,9 +1,11 @@
 use crate::{
     client::Client,
+    daemon::state,
+    launchd,
     process::Runner,
     settings::{self, Home},
 };
-use harness_core::agent_config::{has_codex_mcp_server, has_harness_hook, parse_json_config};
+use harness_core::agent_config::{has_codex_mcp_server, has_hook, parse_json_config};
 use std::{os::unix::fs::PermissionsExt, path::Path, time::Duration};
 
 #[derive(Debug)]
@@ -21,11 +23,23 @@ fn check(name: &'static str, ok: bool, detail: impl Into<String>) -> Check {
     }
 }
 
-fn has_hook(path: &Path) -> bool {
-    std::fs::read_to_string(path)
+const START_HOOK: (&str, &str) = ("SessionStart", "harness hook session-start");
+const END_HOOKS: [(&str, &str); 2] = [
+    ("Stop", "harness hook end"),
+    ("SessionEnd", "harness hook end"),
+];
+const TRIPWIRE_WINDOW: usize = 10;
+
+/// The events among `wanted` that have no harness hook in the config file at `path`.
+fn missing_hooks(path: &Path, wanted: &[(&'static str, &str)]) -> Vec<&'static str> {
+    let doc = std::fs::read_to_string(path)
         .ok()
-        .and_then(|t| parse_json_config(&t).ok())
-        .is_some_and(|doc| has_harness_hook(&doc))
+        .and_then(|t| parse_json_config(&t).ok());
+    wanted
+        .iter()
+        .filter(|(event, command)| !doc.as_ref().is_some_and(|d| has_hook(d, event, command)))
+        .map(|(event, _)| *event)
+        .collect()
 }
 
 /// What doctor needs to know about the shell that launched it.
@@ -34,6 +48,8 @@ pub struct Env<'a> {
     pub key_in_env: bool,
     /// Setup runs doctor in a process that cannot see the export it just added.
     pub just_set_up: bool,
+    /// Whether this system has launchd, so the daemon should be a loaded LaunchAgent (macOS).
+    pub check_agent: bool,
 }
 
 pub async fn doctor(home: &Home, cwd: &Path, env: &Env<'_>, run: &mut Runner<'_>) -> Vec<Check> {
@@ -119,15 +135,69 @@ pub async fn doctor(home: &Home, cwd: &Path, env: &Env<'_>, run: &mut Runner<'_>
         codex_mcp,
         home.codex_config().display().to_string(),
     ));
+    let missing = missing_hooks(
+        &home.claude_settings(),
+        &[START_HOOK, END_HOOKS[0], END_HOOKS[1]],
+    );
     out.push(check(
         "claude hook",
-        has_hook(&home.claude_settings()),
-        home.claude_settings().display().to_string(),
+        missing.is_empty(),
+        if missing.is_empty() {
+            home.claude_settings().display().to_string()
+        } else {
+            format!("missing {}: run `harness setup`", missing.join(", "))
+        },
     ));
     out.push(check(
         "codex hook",
-        has_hook(&home.codex_hooks()),
+        missing_hooks(&home.codex_hooks(), &[START_HOOK]).is_empty(),
         "installed in hooks.json; approve it once in Codex's /hooks (doctor cannot check approval)",
+    ));
+    // The daemon's world, not the terminal's: launchd gives it no PATH and no shell profile.
+    out.push(match settings::load_fast_lane(home) {
+        Ok(lane) => check(
+            "claude path",
+            lane.claude_path.is_file(),
+            if lane.claude_path.is_file() {
+                lane.claude_path.display().to_string()
+            } else {
+                format!(
+                    "{} is not a file: install Claude Code and run `harness setup`",
+                    lane.claude_path.display()
+                )
+            },
+        ),
+        Err(e) => check("claude path", false, e.to_string()),
+    });
+    if env.check_agent {
+        let loaded = launchd::domain(home).is_ok_and(|domain| {
+            run(
+                "launchctl",
+                &["print".into(), format!("{domain}/{}", launchd::LABEL)],
+            )
+            .is_ok()
+        });
+        out.push(check(
+            "daemon",
+            loaded,
+            if loaded {
+                format!("{} is loaded", launchd::LABEL)
+            } else {
+                "not loaded: run `harness setup`".into()
+            },
+        ));
+    }
+    let runs = state::runs(home);
+    let tripped = runs.iter().rev().take(TRIPWIRE_WINDOW).any(|r| r.tripwire);
+    out.push(check(
+        "fast lane",
+        !tripped,
+        if tripped {
+            "condensed output is far smaller than usual: the transcript format probably changed"
+                .into()
+        } else {
+            format!("{} runs on record", runs.len())
+        },
     ));
     match settings::find_project(cwd) {
         Err(e) => out.push(check("project", false, e.to_string())),
@@ -154,7 +224,159 @@ mod tests {
             shell: "/bin/zsh",
             key_in_env,
             just_set_up: false,
+            check_agent: true,
         }
+    }
+
+    fn temp_home() -> (tempfile::TempDir, Home) {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home {
+            root: dir.path().to_path_buf(),
+        };
+        (dir, home)
+    }
+
+    #[tokio::test]
+    async fn the_claude_hook_check_names_the_hooks_that_are_missing() {
+        let (dir, home) = temp_home();
+        let mut run = |_: &str, _: &[String]| Ok(String::new());
+        let checks = doctor(&home, dir.path(), &env(true), &mut run).await;
+        assert_eq!(
+            find(&checks, "claude hook").detail,
+            "missing SessionStart, Stop, SessionEnd: run `harness setup`"
+        );
+        std::fs::create_dir_all(dir.path().join(".claude")).unwrap();
+        let hook = |command: &str| serde_json::json!([{"hooks": [{"type": "command", "command": command}]}]);
+        let mut doc = serde_json::json!({"hooks": {
+            "SessionStart": hook("/opt/bin/harness hook session-start"),
+            "Stop": hook("/opt/bin/harness hook end"),
+            "SessionEnd": hook("/opt/bin/harness hook session-start"),
+        }});
+        std::fs::write(home.claude_settings(), doc.to_string()).unwrap();
+        let c = doctor(&home, dir.path(), &env(true), &mut run).await;
+        let c = find(&c, "claude hook");
+        assert_eq!(
+            (c.ok, c.detail.as_str()),
+            (false, "missing SessionEnd: run `harness setup`")
+        );
+        doc["hooks"]["SessionEnd"] = hook("/opt/bin/harness hook end");
+        std::fs::write(home.claude_settings(), doc.to_string()).unwrap();
+        assert!(
+            find(
+                &doctor(&home, dir.path(), &env(true), &mut run).await,
+                "claude hook"
+            )
+            .ok
+        );
+    }
+
+    #[tokio::test]
+    async fn the_claude_path_check_wants_a_real_file() {
+        let (dir, home) = temp_home();
+        let mut run = |_: &str, _: &[String]| Ok(String::new());
+        let c = doctor(&home, dir.path(), &env(true), &mut run).await;
+        let c = find(&c, "claude path");
+        assert_eq!(
+            (c.ok, c.detail.as_str()),
+            (
+                false,
+                "claude is not a file: install Claude Code and run `harness setup`"
+            )
+        );
+        let claude = dir.path().join("claude");
+        std::fs::write(&claude, "").unwrap();
+        settings::set_claude_path(&home, &claude).unwrap();
+        let c = doctor(&home, dir.path(), &env(true), &mut run).await;
+        let c = find(&c, "claude path");
+        assert_eq!(
+            (c.ok, c.detail.clone()),
+            (true, claude.display().to_string())
+        );
+        std::fs::write(home.config_file(), "[fast_lane]\nclaude_path = 7\n").unwrap();
+        let c = doctor(&home, dir.path(), &env(true), &mut run).await;
+        assert_eq!(
+            find(&c, "claude path").detail,
+            "fast_lane.claude_path must be a string"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_daemon_check_asks_launchd_about_the_users_own_job() {
+        use std::os::unix::fs::MetadataExt;
+        let (dir, home) = temp_home();
+        let uid = std::fs::metadata(dir.path()).unwrap().uid();
+        let mut asked = Vec::new();
+        let mut loaded = |cmd: &str, args: &[String]| {
+            if cmd == "launchctl" {
+                asked.push(args.join(" "));
+            }
+            Ok(String::new())
+        };
+        let c = doctor(&home, dir.path(), &env(true), &mut loaded).await;
+        let c = find(&c, "daemon");
+        assert_eq!(
+            (c.ok, c.detail.as_str()),
+            (true, "com.harness-engineer.daemon is loaded")
+        );
+        assert_eq!(
+            asked,
+            [format!("print gui/{uid}/com.harness-engineer.daemon")]
+        );
+
+        let mut not_loaded = |cmd: &str, _: &[String]| {
+            if cmd == "launchctl" {
+                anyhow::bail!("launchctl print failed: Could not find service")
+            }
+            Ok(String::new())
+        };
+        let c = doctor(&home, dir.path(), &env(true), &mut not_loaded).await;
+        let c = find(&c, "daemon");
+        assert_eq!(
+            (c.ok, c.detail.as_str()),
+            (false, "not loaded: run `harness setup`")
+        );
+
+        let off_mac = Env {
+            check_agent: false,
+            ..env(true)
+        };
+        let c = doctor(&home, dir.path(), &off_mac, &mut not_loaded).await;
+        assert!(c.iter().all(|c| c.name != "daemon"));
+    }
+
+    #[tokio::test]
+    async fn a_tripwire_in_the_last_ten_runs_fails_the_fast_lane_check() {
+        let (dir, home) = temp_home();
+        let mut run = |_: &str, _: &[String]| Ok(String::new());
+        let c = doctor(&home, dir.path(), &env(true), &mut run).await;
+        let c = find(&c, "fast lane");
+        assert_eq!((c.ok, c.detail.as_str()), (true, "0 runs on record"));
+        let record = |tripwire: bool| state::RunRecord {
+            at: "2026-12-02T10:00:00Z".parse().unwrap(),
+            project: "acme-shop".into(),
+            sessions: vec!["11111111-aaaa".into()],
+            raw_bytes: 200_000,
+            condensed_bytes: 300,
+            tripwire,
+            engine: crate::adapters::engine::EngineResult::default(),
+        };
+        state::append_run(&home, &record(true)).unwrap();
+        for _ in 0..9 {
+            state::append_run(&home, &record(false)).unwrap();
+        }
+        let c = doctor(&home, dir.path(), &env(true), &mut run).await;
+        let c = find(&c, "fast lane");
+        assert_eq!(
+            (c.ok, c.detail.as_str()),
+            (
+                false,
+                "condensed output is far smaller than usual: the transcript format probably changed"
+            )
+        );
+        state::append_run(&home, &record(false)).unwrap();
+        let c = doctor(&home, dir.path(), &env(true), &mut run).await;
+        let c = find(&c, "fast lane");
+        assert_eq!((c.ok, c.detail.as_str()), (true, "11 runs on record"));
     }
 
     fn find<'a>(checks: &'a [Check], name: &str) -> &'a Check {

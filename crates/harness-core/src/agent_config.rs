@@ -11,41 +11,49 @@ pub fn parse_json_config(text: &str) -> Result<Value, String> {
         .map_err(|e| format!("not valid JSON ({e}); fix the file by hand, nothing was written"))
 }
 
-fn session_start(doc: &Value) -> Option<&Vec<Value>> {
-    doc.get("hooks")?.get("SessionStart")?.as_array()
-}
-
-/// Setup writes an absolute binary path, so our hook is any command ending in `hook session-start`.
-fn is_harness_hook(hook: &Value) -> bool {
+/// Our hook for `command` is any command with the same words after the binary path, e.g. `hook end`.
+/// Setup refuses binary paths with whitespace, so the first space ends the path.
+fn is_ours(hook: &Value, command: &str) -> bool {
+    let tail = command.split_once(' ').map_or(command, |(_, tail)| tail);
     hook["command"]
         .as_str()
-        .is_some_and(|c| c.ends_with("hook session-start"))
+        .is_some_and(|c| c.split_once(' ').is_some_and(|(_, t)| t == tail))
 }
 
-pub fn has_harness_hook(doc: &Value) -> bool {
-    session_start(doc).is_some_and(|groups| {
+pub fn has_hook(doc: &Value, event: &str, command: &str) -> bool {
+    let groups = doc
+        .get("hooks")
+        .and_then(|h| h.get(event))
+        .and_then(Value::as_array);
+    groups.is_some_and(|groups| {
         groups.iter().any(|g| {
             g.get("hooks")
                 .and_then(Value::as_array)
-                .is_some_and(|hs| hs.iter().any(is_harness_hook))
+                .is_some_and(|hs| hs.iter().any(|h| is_ours(h, command)))
         })
     })
 }
 
-/// Installs `command` as our SessionStart hook. An existing harness hook with another binary path is
+/// Installs `command` as our hook for `event`. An existing harness hook with another binary path is
 /// rewritten in place (and any further copies removed) instead of getting a second entry.
-pub fn add_session_start_hook(doc: &mut Value, command: &str) -> Result<bool, String> {
+pub fn add_hook(
+    doc: &mut Value,
+    event: &str,
+    command: &str,
+    timeout_secs: u64,
+) -> Result<bool, String> {
     // Validate the whole shape before mutating, so an error leaves the doc untouched.
     let obj = doc
         .as_object()
         .ok_or("expected a JSON object at the top level")?;
     if let Some(h) = obj.get("hooks") {
         let h = h.as_object().ok_or("`hooks` is not an object")?;
-        if let Some(s) = h.get("SessionStart") {
-            s.as_array().ok_or("`hooks.SessionStart` is not an array")?;
+        if let Some(s) = h.get(event) {
+            s.as_array()
+                .ok_or(format!("`hooks.{event}` is not an array"))?;
         }
     }
-    if !has_harness_hook(doc) {
+    if !has_hook(doc, event, command) {
         let hooks = doc
             .as_object_mut()
             .expect("shape validated above")
@@ -54,25 +62,24 @@ pub fn add_session_start_hook(doc: &mut Value, command: &str) -> Result<bool, St
         let groups = hooks
             .as_object_mut()
             .expect("shape validated above")
-            .entry("SessionStart")
+            .entry(event)
             .or_insert_with(|| json!([]));
-        groups
-            .as_array_mut()
-            .expect("shape validated above")
-            .push(json!({"hooks": [{"type": "command", "command": command, "timeout": 5}]}));
+        groups.as_array_mut().expect("shape validated above").push(
+            json!({"hooks": [{"type": "command", "command": command, "timeout": timeout_secs}]}),
+        );
         return Ok(true);
     }
     let before = doc.clone();
-    let groups = doc["hooks"]["SessionStart"]
+    let groups = doc["hooks"][event]
         .as_array_mut()
-        .expect("has_harness_hook found the array");
+        .expect("has_hook found the array");
     let mut seen = false;
     for group in groups.iter_mut() {
         let Some(hs) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
             continue;
         };
         hs.retain_mut(|h| {
-            if !is_harness_hook(h) {
+            if !is_ours(h, command) {
                 return true;
             }
             let keep = !seen;
@@ -160,7 +167,7 @@ mod tests {
     #[test]
     fn adds_hook_and_preserves_existing_hooks() {
         let mut doc = parse_json_config(r#"{"model":"x","hooks":{"Stop":[{"hooks":[{"type":"command","command":"reindex"}]}]}}"#).unwrap();
-        assert!(add_session_start_hook(&mut doc, CMD).unwrap());
+        assert!(add_hook(&mut doc, "SessionStart", CMD, 5).unwrap());
         assert_eq!(doc["model"], "x");
         assert_eq!(doc["hooks"]["Stop"][0]["hooks"][0]["command"], "reindex");
         assert_eq!(
@@ -172,10 +179,10 @@ mod tests {
     #[test]
     fn adding_twice_is_idempotent() {
         let mut doc = parse_json_config("").unwrap();
-        assert!(add_session_start_hook(&mut doc, CMD).unwrap());
-        assert!(!add_session_start_hook(&mut doc, CMD).unwrap());
+        assert!(add_hook(&mut doc, "SessionStart", CMD, 5).unwrap());
+        assert!(!add_hook(&mut doc, "SessionStart", CMD, 5).unwrap());
         assert_eq!(doc["hooks"]["SessionStart"].as_array().unwrap().len(), 1);
-        assert!(has_harness_hook(&doc));
+        assert!(has_hook(&doc, "SessionStart", CMD));
     }
 
     #[test]
@@ -187,7 +194,7 @@ mod tests {
                 {"hooks":[{"type":"command","command":"/older/harness hook session-start"}]}]}}"#,
         )
         .unwrap();
-        assert!(add_session_start_hook(&mut doc, CMD).unwrap());
+        assert!(add_hook(&mut doc, "SessionStart", CMD, 5).unwrap());
         assert_eq!(
             doc["hooks"]["SessionStart"],
             json!([
@@ -195,19 +202,59 @@ mod tests {
                 {"hooks":[{"type":"command","command":"theirs --on-start"}]}
             ])
         );
-        assert!(!add_session_start_hook(&mut doc, CMD).unwrap());
+        assert!(!add_hook(&mut doc, "SessionStart", CMD, 5).unwrap());
     }
 
     #[test]
     fn invalid_json_is_rejected_not_overwritten() {
         assert!(parse_json_config("{ not json").is_err());
         let mut wrong_shape = json!({"hooks": "oops"});
-        assert!(add_session_start_hook(&mut wrong_shape, CMD).is_err());
+        assert!(add_hook(&mut wrong_shape, "SessionStart", CMD, 5).is_err());
         assert_eq!(
             wrong_shape,
             json!({"hooks": "oops"}),
             "doc untouched on error"
         );
+    }
+
+    #[test]
+    fn stop_and_session_end_hooks_sit_beside_a_users_own_stop_hook() {
+        const END: &str = "/opt/bin/harness hook end";
+        let mut doc = parse_json_config(
+            r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"reindex"}]}]}}"#,
+        )
+        .unwrap();
+        for event in ["Stop", "SessionEnd"] {
+            assert!(add_hook(&mut doc, event, END, 2).unwrap());
+            assert!(!add_hook(&mut doc, event, END, 2).unwrap());
+        }
+        assert_eq!(
+            doc["hooks"],
+            json!({
+                "Stop": [
+                    {"hooks": [{"type": "command", "command": "reindex"}]},
+                    {"hooks": [{"type": "command", "command": END, "timeout": 2}]}
+                ],
+                "SessionEnd": [{"hooks": [{"type": "command", "command": END, "timeout": 2}]}]
+            })
+        );
+        let mut wrong_shape = json!({"hooks": {"Stop": "oops"}});
+        assert_eq!(
+            add_hook(&mut wrong_shape, "Stop", END, 2).unwrap_err(),
+            "`hooks.Stop` is not an array"
+        );
+    }
+
+    #[test]
+    fn a_session_start_hook_is_not_mistaken_for_an_end_hook() {
+        let mut doc = parse_json_config("").unwrap();
+        add_hook(&mut doc, "SessionStart", CMD, 5).unwrap();
+        add_hook(&mut doc, "Stop", CMD, 5).unwrap();
+        assert!(!has_hook(&doc, "Stop", "/x/harness hook end"));
+        assert!(!has_hook(&doc, "SessionEnd", CMD));
+        assert!(has_hook(&doc, "Stop", "/x/harness hook session-start"));
+        assert!(add_hook(&mut doc, "Stop", "/x/harness hook end", 2).unwrap());
+        assert_eq!(doc["hooks"]["Stop"].as_array().unwrap().len(), 2);
     }
 
     #[test]
@@ -255,7 +302,7 @@ mod tests {
     #[test]
     fn user_key_order_survives_a_rewrite() {
         let mut doc = parse_json_config(r#"{"zeta":1,"alpha":2}"#).unwrap();
-        add_session_start_hook(&mut doc, CMD).unwrap();
+        add_hook(&mut doc, "SessionStart", CMD, 5).unwrap();
         let out = serde_json::to_string(&doc).unwrap();
         assert!(
             out.find("zeta").unwrap() < out.find("alpha").unwrap(),

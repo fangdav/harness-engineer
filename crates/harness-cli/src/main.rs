@@ -2,6 +2,7 @@ mod adapters;
 mod client;
 mod commands;
 mod daemon;
+mod launchd;
 mod process;
 mod settings;
 
@@ -168,6 +169,8 @@ async fn main() -> anyhow::Result<()> {
                 harness_bin: std::env::current_exe()?,
                 cwd,
                 key_in_env: key_in_env(),
+                path_var: std::env::var_os("PATH").unwrap_or_default(),
+                install_agent: cfg!(target_os = "macos"),
             };
             let mut done = Vec::new();
             let result = commands::setup::setup(&home, &opts, &mut run, &mut done).await;
@@ -188,6 +191,7 @@ async fn main() -> anyhow::Result<()> {
                 shell: &shell,
                 key_in_env: key_in_env(),
                 just_set_up: false,
+                check_agent: cfg!(target_os = "macos"),
             };
             if !print_checks(&doctor::doctor(&home, &cwd, &env, &mut run).await) {
                 std::process::exit(1);

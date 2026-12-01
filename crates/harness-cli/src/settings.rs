@@ -37,6 +37,10 @@ impl Home {
     pub fn logs_dir(&self) -> PathBuf {
         self.harness_dir().join("logs")
     }
+    pub fn launch_agent(&self) -> PathBuf {
+        self.root
+            .join("Library/LaunchAgents/com.harness-engineer.daemon.plist")
+    }
     pub fn claude_settings(&self) -> PathBuf {
         self.root.join(".claude/settings.json")
     }
@@ -59,13 +63,48 @@ pub struct Config {
     pub server_url: String,
 }
 
+/// Changes config.toml in place, so keys this call does not set (such as `[fast_lane]` overrides)
+/// survive. A missing or unparseable file starts from an empty document.
+fn edit_config(
+    home: &Home,
+    change: impl FnOnce(&mut toml_edit::DocumentMut),
+) -> anyhow::Result<()> {
+    std::fs::create_dir_all(home.config_dir())?;
+    let mut doc: toml_edit::DocumentMut = std::fs::read_to_string(home.config_file())
+        .ok()
+        .and_then(|t| t.parse().ok())
+        .unwrap_or_default();
+    change(&mut doc);
+    std::fs::write(home.config_file(), doc.to_string())?;
+    Ok(())
+}
+
+/// Where the daemon finds `claude`: launchd gives it no shell profile, so it cannot use PATH.
+pub fn set_claude_path(home: &Home, path: &Path) -> anyhow::Result<()> {
+    let path = path
+        .to_str()
+        .with_context(|| format!("{} is not valid UTF-8", path.display()))?;
+    edit_config(home, |doc| {
+        if doc.get("fast_lane").is_none() {
+            doc["fast_lane"] = toml_edit::table();
+        }
+        doc["fast_lane"]["claude_path"] = toml_edit::value(path);
+    })
+}
+
+/// The first file called `name` in the folders of `path_var` (the value of PATH).
+pub fn find_on_path(name: &str, path_var: &std::ffi::OsStr) -> Option<PathBuf> {
+    std::env::split_paths(path_var)
+        .map(|dir| dir.join(name))
+        .find(|p| p.is_file())
+}
+
 pub fn save(home: &Home, config: &Config, key: &str) -> anyhow::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    std::fs::create_dir_all(home.config_dir())?;
-    let mut doc = toml_edit::DocumentMut::new();
-    doc["server_url"] = toml_edit::value(config.server_url.trim_end_matches('/'));
-    std::fs::write(home.config_file(), doc.to_string())?;
+    edit_config(home, |doc| {
+        doc["server_url"] = toml_edit::value(config.server_url.trim_end_matches('/'));
+    })?;
     // Tighten the mode before the key is written, so a pre-existing looser file never holds it.
     let cred = home.credentials_file();
     let mut file = std::fs::OpenOptions::new()
@@ -383,6 +422,61 @@ mod tests {
             )),
             "{err}"
         );
+    }
+
+    #[test]
+    fn save_keeps_other_keys() {
+        let (_dir, home) = home_with_config(
+            "server_url = \"https://old.example\"\n\n[fast_lane]\ndaily_cap = 5\n",
+        );
+        let cfg = Config {
+            server_url: "https://new.example/".into(),
+        };
+        save(&home, &cfg, "hk_test").unwrap();
+        set_claude_path(&home, Path::new("/opt/bin/claude")).unwrap();
+        save(&home, &cfg, "hk_test").unwrap();
+        assert_eq!(load(&home).unwrap().0.server_url, "https://new.example");
+        assert_eq!(
+            load_fast_lane(&home).unwrap(),
+            FastLane {
+                daily_cap: 5,
+                claude_path: "/opt/bin/claude".into(),
+                ..FastLane::default()
+            }
+        );
+
+        let (_dir, home) = home_with_config("server_url = [broken");
+        save(&home, &cfg, "hk_test").unwrap();
+        assert_eq!(load(&home).unwrap().0.server_url, "https://new.example");
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home {
+            root: dir.path().to_path_buf(),
+        };
+        set_claude_path(&home, Path::new("/opt/bin/claude")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(home.config_file()).unwrap(),
+            "[fast_lane]\nclaude_path = \"/opt/bin/claude\"\n"
+        );
+    }
+
+    #[test]
+    fn find_on_path_takes_the_first_folder_that_has_the_file() {
+        let (empty, first, second) = (
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+        );
+        std::fs::create_dir(empty.path().join("claude")).unwrap();
+        std::fs::write(first.path().join("claude"), "").unwrap();
+        std::fs::write(second.path().join("claude"), "").unwrap();
+        let path_var = std::env::join_paths([empty.path(), first.path(), second.path()]).unwrap();
+        assert_eq!(
+            find_on_path("claude", &path_var),
+            Some(first.path().join("claude"))
+        );
+        assert_eq!(find_on_path("codex", &path_var), None);
+        assert_eq!(find_on_path("claude", std::ffi::OsStr::new("")), None);
     }
 
     #[test]

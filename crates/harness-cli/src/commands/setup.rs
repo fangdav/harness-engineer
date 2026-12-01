@@ -1,12 +1,13 @@
 use crate::{
     client::Client,
     commands::doctor::{self, Check},
+    launchd,
     process::Runner,
     settings::{self, Config, Home},
 };
 use anyhow::{Context, bail};
 use harness_core::agent_config::{
-    add_codex_mcp_server, add_session_start_hook, parse_json_config, upsert_shell_block,
+    add_codex_mcp_server, add_hook, parse_json_config, upsert_shell_block,
 };
 use std::{
     path::{Path, PathBuf},
@@ -21,6 +22,10 @@ pub struct SetupOpts {
     pub cwd: PathBuf,
     /// Whether `HARNESS_API_KEY` is already set in the environment setup runs in.
     pub key_in_env: bool,
+    /// The value of PATH, searched for `claude`. launchd gives the daemon no PATH of its own.
+    pub path_var: std::ffi::OsString,
+    /// Whether this system has launchd to keep the daemon running (macOS).
+    pub install_agent: bool,
 }
 
 /// Claude Code expands `${HARNESS_API_KEY}` when it connects, so the key never lands in `~/.claude.json`.
@@ -115,6 +120,9 @@ pub async fn setup(
             "the harness binary path {bin:?} contains whitespace, and agents run the hook command unquoted; install harness at a path without spaces and re-run setup"
         );
     }
+    if opts.install_agent {
+        launchd::check_paths(home, &opts.harness_bin)?;
+    }
     let server = opts.server.trim_end_matches('/').to_string();
     let me = Client::new(&server, &opts.key, Duration::from_secs(10))
         .me()
@@ -122,6 +130,7 @@ pub async fn setup(
         .with_context(|| format!("could not verify the key against {server}"))?;
 
     let hook_cmd = format!("{bin} hook session-start");
+    let end_cmd = format!("{bin} hook end");
     let claude_path = home.claude_settings();
     let hooks_path = home.codex_hooks();
     let codex_path = home.codex_config();
@@ -140,10 +149,19 @@ pub async fn setup(
                 codex_path.display()
             )
         })?;
-    let claude_changed =
-        add_session_start_hook(&mut claude, &hook_cmd).map_err(at(&claude_path))?;
+    let mut claude_changed = Vec::new();
+    for (event, command, timeout_secs) in [
+        ("SessionStart", &hook_cmd, 5),
+        ("Stop", &end_cmd, 2),
+        ("SessionEnd", &end_cmd, 2),
+    ] {
+        if add_hook(&mut claude, event, command, timeout_secs).map_err(at(&claude_path))? {
+            claude_changed.push(event);
+        }
+    }
+    // Codex keeps only SessionStart: the fast lane reads Claude Code sessions in v1.
     let codex_hook_changed =
-        add_session_start_hook(&mut codex_hooks, &hook_cmd).map_err(at(&hooks_path))?;
+        add_hook(&mut codex_hooks, "SessionStart", &hook_cmd, 5).map_err(at(&hooks_path))?;
     let mcp_url = format!("{server}/mcp");
     let codex_mcp_changed =
         add_codex_mcp_server(&mut codex_config, &mcp_url).map_err(at(&codex_path))?;
@@ -188,9 +206,12 @@ pub async fn setup(
             codex_path.display()
         ));
     }
-    if claude_changed {
+    if !claude_changed.is_empty() {
         backup_and_write(&claude_path, &serde_json::to_string_pretty(&claude)?)?;
-        done.push("installed Claude Code SessionStart hook".into());
+        done.push(format!(
+            "installed Claude Code hooks: {}",
+            claude_changed.join(", ")
+        ));
     }
     if codex_hook_changed {
         backup_and_write(&hooks_path, &serde_json::to_string_pretty(&codex_hooks)?)?;
@@ -201,12 +222,32 @@ pub async fn setup(
             "note: you belong to no projects yet besides _team; ask an admin to add you".into(),
         );
     }
+    match settings::find_on_path("claude", &opts.path_var) {
+        Some(path) => {
+            settings::set_claude_path(home, &path)?;
+            done.push(format!("fast lane will use {}", path.display()));
+        }
+        None => done.push(
+            "claude not found on PATH: install Claude Code and re-run setup (the fast lane stays off)"
+                .into(),
+        ),
+    }
+    if opts.install_agent {
+        // A LaunchAgent that will not load must not stop the rest of setup; doctor reports it below.
+        done.push(match launchd::install(home, &opts.harness_bin, run) {
+            Ok(()) => "installed the fast-lane LaunchAgent".into(),
+            Err(e) => format!("could not load the fast-lane LaunchAgent: {e}"),
+        });
+    } else {
+        done.push("no LaunchAgent on this system: run `harness daemon` yourself".into());
+    }
     done.push(register_claude_mcp(run, &mcp_url)?);
 
     let env = doctor::Env {
         shell: &opts.shell,
         key_in_env: opts.key_in_env,
         just_set_up: true,
+        check_agent: opts.install_agent,
     };
     Ok(doctor::doctor(home, &opts.cwd, &env, run).await)
 }
@@ -234,7 +275,11 @@ mod tests {
         url
     }
 
+    /// `cwd` is the test's temp dir; a stand-in `claude` is put on a PATH inside it.
     fn opts(server: String, cwd: &Path) -> SetupOpts {
+        let bin = cwd.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("claude"), "").unwrap();
         SetupOpts {
             server,
             key: KEY.into(),
@@ -242,7 +287,181 @@ mod tests {
             harness_bin: "/opt/bin/harness".into(),
             cwd: cwd.to_path_buf(),
             key_in_env: false,
+            path_var: bin.into_os_string(),
+            install_agent: false,
         }
+    }
+
+    fn harness_hooks(doc: &serde_json::Value, event: &str) -> Vec<String> {
+        doc["hooks"][event]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|g| g["hooks"].as_array().unwrap())
+            .filter_map(|h| h["command"].as_str())
+            .filter(|c| c.contains("harness hook"))
+            .map(String::from)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn setup_twice_installs_each_hook_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = home_in(&dir);
+        std::fs::create_dir_all(dir.path().join(".claude")).unwrap();
+        std::fs::write(
+            home.claude_settings(),
+            r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"reindex"}]}]}}"#,
+        )
+        .unwrap();
+        let server = fake_server().await;
+        let mut launchctl: Vec<String> = Vec::new();
+        let mut run = |cmd: &str, args: &[String]| {
+            if cmd == "launchctl" {
+                launchctl.push(args[0].clone());
+            }
+            Ok(String::new())
+        };
+        let mut o = opts(server, dir.path());
+        o.install_agent = true;
+        let mut done = Vec::new();
+        let checks = setup(&home, &o, &mut run, &mut done).await.unwrap();
+        let failing: Vec<_> = checks.iter().filter(|c| !c.ok).map(|c| c.name).collect();
+        assert!(failing.is_empty(), "{failing:?}");
+        let claude_bin = dir.path().join("bin/claude");
+        for line in [
+            "installed Claude Code hooks: SessionStart, Stop, SessionEnd".to_string(),
+            format!("fast lane will use {}", claude_bin.display()),
+            "installed the fast-lane LaunchAgent".to_string(),
+        ] {
+            assert!(done.contains(&line), "{line}: {done:?}");
+        }
+
+        let config = std::fs::read_to_string(home.config_file()).unwrap();
+        std::fs::write(
+            home.config_file(),
+            config.replace("[fast_lane]\n", "[fast_lane]\ndaily_cap = 5\n"),
+        )
+        .unwrap();
+        let mut again = Vec::new();
+        setup(&home, &o, &mut run, &mut again).await.unwrap();
+        assert!(
+            !again.iter().any(|d| d.contains("Claude Code hooks")),
+            "nothing to install the second time: {again:?}"
+        );
+
+        let claude: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(home.claude_settings()).unwrap())
+                .unwrap();
+        assert_eq!(
+            harness_hooks(&claude, "SessionStart"),
+            ["/opt/bin/harness hook session-start"]
+        );
+        for event in ["Stop", "SessionEnd"] {
+            assert_eq!(
+                harness_hooks(&claude, event),
+                ["/opt/bin/harness hook end"],
+                "{event}"
+            );
+        }
+        assert_eq!(claude["hooks"]["Stop"][0]["hooks"][0]["command"], "reindex");
+        assert_eq!(
+            claude["hooks"]["Stop"][1]["hooks"][0]["timeout"], 2,
+            "an end hook gets a short timeout"
+        );
+        let codex: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(home.codex_hooks()).unwrap()).unwrap();
+        assert_eq!(
+            codex["hooks"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .collect::<Vec<_>>(),
+            ["SessionStart"],
+            "Codex sessions are not queued in v1"
+        );
+        let lane = settings::load_fast_lane(&home).unwrap();
+        assert_eq!((lane.claude_path, lane.daily_cap), (claude_bin, 5));
+        assert_eq!(
+            launchctl,
+            [
+                "bootout",
+                "bootstrap",
+                "print",
+                "bootout",
+                "bootstrap",
+                "print"
+            ],
+            "each setup reloads the agent, then doctor looks for it"
+        );
+        assert!(home.launch_agent().exists());
+    }
+
+    #[tokio::test]
+    async fn setup_without_claude_still_finishes() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = home_in(&dir);
+        let server = fake_server().await;
+        let mut o = opts(server, dir.path());
+        o.path_var = dir.path().join("empty").into_os_string();
+        let mut done = Vec::new();
+        let checks = setup(&home, &o, &mut ok_runner, &mut done).await.unwrap();
+        for line in [
+            "claude not found on PATH: install Claude Code and re-run setup (the fast lane stays off)",
+            "no LaunchAgent on this system: run `harness daemon` yourself",
+        ] {
+            assert!(done.iter().any(|d| d == line), "{line}: {done:?}");
+        }
+        let failing: Vec<_> = checks.iter().filter(|c| !c.ok).map(|c| c.name).collect();
+        assert_eq!(failing, ["claude path"]);
+        assert!(!home.launch_agent().exists());
+        assert!(home.claude_settings().exists());
+    }
+
+    #[tokio::test]
+    async fn a_launch_agent_that_will_not_load_is_reported_and_setup_goes_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = home_in(&dir);
+        let server = fake_server().await;
+        let mut o = opts(server, dir.path());
+        o.install_agent = true;
+        let mut registered = false;
+        let mut run = |cmd: &str, args: &[String]| {
+            if cmd == "launchctl" {
+                anyhow::bail!("launchctl {} failed: no", args[0])
+            }
+            registered |= args[1] == "add";
+            Ok(String::new())
+        };
+        let mut done = Vec::new();
+        let checks = setup(&home, &o, &mut run, &mut done).await.unwrap();
+        assert!(
+            done.contains(
+                &"could not load the fast-lane LaunchAgent: launchctl bootstrap failed: no"
+                    .to_string()
+            ),
+            "{done:?}"
+        );
+        assert!(registered, "the MCP registration still happened");
+        let failing: Vec<_> = checks.iter().filter(|c| !c.ok).map(|c| c.name).collect();
+        assert_eq!(failing, ["daemon"]);
+    }
+
+    #[tokio::test]
+    async fn a_binary_path_the_plist_cannot_hold_is_refused_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = home_in(&dir);
+        let mut o = opts("http://127.0.0.1:9".into(), dir.path());
+        o.install_agent = true;
+        o.harness_bin = "/opt/a&b/harness".into();
+        let err = setup(&home, &o, &mut ok_runner, &mut Vec::new())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "/opt/a&b/harness cannot go in a LaunchAgent plist (it contains < or &)"
+        );
+        assert!(!home.config_file().exists());
     }
 
     fn home_in(dir: &tempfile::TempDir) -> Home {
@@ -373,7 +592,7 @@ mod tests {
         );
         assert!(
             done.iter()
-                .any(|d| d == "installed Claude Code SessionStart hook")
+                .any(|d| d == "installed Claude Code hooks: SessionStart, Stop, SessionEnd")
         );
         assert!(!err.to_string().contains(KEY));
     }
