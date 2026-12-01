@@ -25,14 +25,14 @@ pub async fn add_user(db: &PgPool, handle: &str) -> anyhow::Result<Uuid> {
 }
 
 pub async fn add_project(db: &PgPool, slug: &str, name: &str) -> anyhow::Result<Uuid> {
-    Ok(sqlx::query_scalar!(
+    sqlx::query_scalar!(
         "insert into harness.projects (slug, name) values ($1, $2) returning id",
         slug,
         name
     )
     .fetch_one(db)
     .await
-    .with_context(|| format!("creating project {slug}"))?)
+    .with_context(|| format!("creating project {slug}"))
 }
 
 pub async fn add_member(db: &PgPool, slug: &str, handle: &str, admin: bool) -> anyhow::Result<()> {
