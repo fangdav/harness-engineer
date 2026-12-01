@@ -5,7 +5,7 @@
   "worked": [
     "What one agent learns, a different vendor's agent can use.",
     "Learning without being asked: after a real session ended, the laptop app filed the lesson by itself (13 s, about 4 cents).",
-    "Replacing a fact instead of erasing it keeps agent-written knowledge safe to trust."
+    "Improving its own instructions: after two sessions hit the same error, it opened a pull request adding one rule, with the evidence."
   ],
   "didnt": [
     "The first unattended run failed: the background app had none of my shell's network settings. Only a real run could show that.",
@@ -33,8 +33,8 @@
     [
       "03 + 05",
       "Nightly lane",
-      "Proposes harness changes as pull requests, with evidence; removes stale rules.",
-      "Designed"
+      "Opened its first real pull request: two sessions hit the same error, so it proposed one new rule, with the evidence and how to undo it.",
+      "First PR open"
     ],
     [
       "04",
