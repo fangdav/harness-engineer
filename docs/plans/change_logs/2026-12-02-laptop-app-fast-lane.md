@@ -1,0 +1,74 @@
+# Laptop app + fast lane (sub-project 02) — 2026-12-02
+
+Builds sub-project 02 from `docs/plans/02-laptop-app-fast-lane/plan.md` (Tasks 1–9) and proves it with live acceptance B1–B8 on the owner's Mac against the deployed AWS server. Synthetic test content only; no transcript text or key appears in this log.
+
+## Attention
+
+- `Not reviewed yet:` a review of Tasks 6–9, the proxy fix and the server engine limits is running; its findings will be appended as new rows.
+- **Task 10 (the condenser ablation) is not run.** The condenser's content defaults are therefore still the base arm by assumption, which rule 19 does not allow as a final answer. The harness for it exists and is tested without a model (`4fbcb0a`).
+- **B8's three database counts are not run.** The canary was checked through the API only (absent from the filed memory and from search). The SSM tunnel to the database closed earlier in the day.
+- **The laptop app is now installed for real on the owner's Mac**: `Stop` and `SessionEnd` hooks in `~/.claude/settings.json` (backups beside it), LaunchAgent `com.harness-engineer.daemon`, and `[fast_lane]` keys in `~/.config/harness/config.toml`. It only queues sessions from repos that have a `.harness/config.toml`. To remove: `launchctl bootout gui/$(id -u)/com.harness-engineer.daemon`, delete `~/Library/LaunchAgents/com.harness-engineer.daemon.plist`, and delete the harness hook entries.
+- Three synthetic test memories remain in the live project `acme-shop`: `parcelwren-chunk-37`, `fixtures-need-shop-env`, `nightly-export-tz-chatham`. `acme-shop` is a test-only project.
+- Deploy order matters from now on: the server refuses engine writes without `X-Harness-Project`, so a laptop binary older than `7254648` cannot file memories.
+- Unverified, recorded in spec decision 19: `NO_PROXY` is not copied for the daemon, and the daemon's own `GET /v1/me` does not use the recorded proxy.
+
+## What changed
+
+- Hook: `harness hook end` queues a finished session, only in opted-in repos ([hook.rs](../../../crates/harness-cli/src/hook.rs)).
+- Daemon: queue, debounce, per-repo batching, retries with a maximum, pause, single-instance lock ([daemon/](../../../crates/harness-cli/src/daemon/)).
+- Condenser: pure function in `harness-core` ([condenser.rs](../../../crates/harness-core/src/condenser.rs)).
+- Engine runner: the isolation recipe around `claude -p`, own process group, protocol-only run log ([engine.rs](../../../crates/harness-cli/src/adapters/engine.rs)).
+- Setup, doctor, status, pause, resume, and the LaunchAgent ([launchd.rs](../../../crates/harness-cli/src/launchd.rs), [commands/](../../../crates/harness-cli/src/commands/)).
+- Ablation harness and synthetic planted-lesson set ([evals/condenser/](../../../evals/condenser/)).
+- Server: engine calls are bound to one project and may replace only unpinned engine-written memories ([domain/memories.rs](../../../crates/harness-server/src/domain/memories.rs), [domain/mod.rs](../../../crates/harness-server/src/domain/mod.rs)).
+
+## Decisions
+
+| When | Decision | Why | Evidence | Result |
+|---|---|---|---|---|
+| 12-02 | Spec 02 open questions resolved by the agent and the spec marked approved | Owner's standing instruction of 2026-12-01 to treat finished specs as approved | `fbb0139`, `b45ea1d`; spec §9 | 14 decisions recorded |
+| 12-02 | Recipe gains `--allowedTools` and `--restricted` | A live probe showed every MCP call is denied without the allow list | spec §9 decision 8 | Engine can file |
+| 12-02 | Tasks 1–5 built | Plan order | `020a735`, `b4c512e`, `3956c54`, `85dc1a2`, `8709792` | Gate green |
+| 12-02 | `ok()` accepts a leading list mark and backticks | First real run replied `- filed: <name>` and was counted as failed; it would have retried forever | `8709792`, test in `engine.rs` | Fixed, red-then-green |
+| 12-02 | Review of Tasks 1–5 (separate reviewer): no bugs, eight risks | Review per slice | reviewer report in session; fixes in `11c9697` | All ten items addressed |
+| 12-02 | Run log keeps only protocol lines | The whole model reply could carry transcript-derived text (rule 2) | `11c9697` | Done |
+| 12-02 | Offsets moved to `state/offsets/` | A session id `paused` would have written the pause marker | `11c9697` | Done |
+| 12-02 | Tasks 6–9 built | Plan order | `2796f3f`, `490e047`, `4b42b69`, `4fbcb0a` | Gate green: CLI 128, core 53 at that point |
+| 12-02 | Server enforces engine limits instead of a prompt line | Injected transcript text could have replaced any memory or written to another project through `supersedes` | `7254648`; three MCP tests | Deployed; live check below |
+| 12-02 | First launchd run failed with HTTP 403; root cause is the missing proxy, not the login | launchd gives the daemon no shell profile; this laptop reaches Anthropic through a proxy set in the shell | run-log line 1 (`is_error: true`, 1 turn, 1.1 s); reproduced with `env -i` | Session kept for retry, nothing lost |
+| 12-02 | `harness setup` records the shell's proxy in `[fast_lane] proxy`; the engine passes it to `claude`; the run log keeps `api_error_status` | Setup's job is to copy what launchd cannot see; the failure was not diagnosable from the log | `9eb0cbb`; spec decision 19 | Retry succeeded |
+| 12-02 | Live acceptance run on `acme-shop` with a scratch repo | No real project receives test memories | table below | B1–B7 pass; B8 partly |
+
+## Where it runs
+
+Teammate machines (the owner's Mac today) through `harness setup`; the engine limits run on the AWS server `https://harness-44-211-10-194.sslip.io`.
+
+## Verification performed
+
+Gate, last full run reported by the builder at `9eb0cbb`: `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --workspace && cargo sqlx prepare --workspace --check` passed (CLI 149 tests).
+
+Live acceptance, run by the lead on 2026-12-01 (PT) against the deployed server:
+
+| Check | Command or observation | Result |
+|---|---|---|
+| B1 | `harness setup` twice; hook entries counted in `~/.claude/settings.json`; `launchctl print` | `SessionStart 1, Stop 1, SessionEnd 1`; `state = running`; doctor all PASS in a shell that has the key |
+| B2 | Real 3-prompt Claude Code session in `~/harness-b-scratch` (project `acme-shop`); one session in a folder with no config | One queue file; the plain folder added none |
+| B3 | `runs.jsonl`, `~/.claude/projects` | One line per run; no folder for a `.harness/work` path |
+| B4 | Daemon run after the debounce | `filed: fixtures-need-shop-env`; `GET /v1/memories/acme-shop/fixtures-need-shop-env` → `source: engine`, revision 1; a fresh session answered from it |
+| B5 | `daemon.log`, `launchctl print` | `pass: 1 engine runs, 1 sessions processed` under launchd pid; 4 turns, 12.7 s, reported cost $0.044 |
+| B6 | Daemon booted out, `server_url` pointed at `127.0.0.1:9`, `harness daemon --once`; then config restored and setup re-run | `server unreachable: queue kept`, attempts 0, no new run line; after restore the queue drained in 70 s |
+| B7 | `harness pause`, a real session, wait past the debounce, `harness status` | `paused`, 1 waiting, no new run line; after resume `filed: nightly-export-tz-chatham`, `3 of 20 runs, reported cost $0.07` |
+| B8 | Canary in the transcript; in the filed memory; in `harness search` | 5; 0; 0. `~/.harness/work` empty |
+| Engine limits, live | `GET /v1/search` with `X-Harness-Source: engine`, `X-Harness-Project: acme-shop` | `project=fight-stack` → 403; `project=acme-shop` → 200 |
+
+Not run: Task 10 (ablation); B8's three SQL counts; Codex sessions (out of v1 scope, spec decision 2).
+
+## Follow-ups
+
+- Run the condenser ablation and record the defaults (Task 10, rule 19).
+- Run B8's SQL counts through the SSM tunnel.
+- Codex condenser; Linux.
+- `.agent/rules/architecture.md` still shows the shorter engine recipe and `WatchPaths`; `api.md` still says `tokio::process`; `debugging.md` should list the proxy under daemon failure modes.
+- Copy `NO_PROXY` for the daemon, and decide whether the daemon's own preflight should use the proxy.
+- Thread the project slug to the engine as a field instead of parsing it back out of the prompt (`crates/harness-cli/src/adapters/engine.rs:171`).
+- Update 02's row in `docs/plans/README.md`.
