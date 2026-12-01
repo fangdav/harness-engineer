@@ -57,6 +57,8 @@ MIN_PROMPTS = 3
 MAX_A5_BYTES = 600_000
 INVISIBLE_TO_A0 = ["L-queue", "L-think", "L-ok-near", "L-ok-far"]
 GATE_RECALL = 0.8
+# The fast-lane prompt files at most this many memories per session file (fast_lane_prompt.md).
+SESSION_CAP = 5
 RECALL_MARGIN = 0.05
 PRECISION_MARGIN = 0.05
 JUDGE_SCHEMA = {
@@ -93,25 +95,31 @@ def found(token, memories):
 
 
 def grade_synthetic(runs, expected):
-    """runs: result records. expected: {case: expected.json}. Per arm: recall per lesson kind
-    (overall, and over the lessons the arm can see), seeded L-talk filed again, failures."""
+    """runs: result records. expected: {case: expected.json}. Per arm: recall per lesson kind,
+    seeded L-talk filed again, failures, and the gate's count. The gate counts, per run, the
+    lessons the arm can see, leaving out a seeded L-talk (filing it again is the duplicate the
+    seed tests for) and never asking for more than the prompt's cap of 5 memories a session."""
     out = {}
     for arm in ARMS:
         mine = [r for r in runs if r["arm"] == arm]
         kinds, visible_found, visible_planted, refiled, seeded = {}, 0, 0, 0, 0
         for r in mine:
             case = expected[r["case"]]
+            to_find = hits = 0
             for lesson in case["lessons"]:
                 hit = found(lesson["token"], r["memories"])
                 tally = kinds.setdefault(lesson["kind"], [0, 0])
                 tally[0] += hit
                 tally[1] += 1
-                if arm in lesson["arms"]:
-                    visible_found += hit
-                    visible_planted += 1
                 if case["seed"] and lesson["kind"] == "L-talk":
                     seeded += 1
                     refiled += hit
+                elif arm in lesson["arms"]:
+                    hits += hit
+                    to_find += 1
+            target = min(to_find, SESSION_CAP)
+            visible_found += min(hits, target)
+            visible_planted += target
         out[arm] = {
             "runs": len(mine),
             "failures": sum(1 for r in mine if r["failed"]),
@@ -125,8 +133,9 @@ def grade_synthetic(runs, expected):
 
 
 def synthetic_gate(graded, runs_expected):
-    """Decision rule step 1. Each arm must find at least 80% of the lessons it can see, and A0
-    must find none of the four kinds only other arms can see. An arm with missing runs fails."""
+    """Decision rule step 1. Each arm must find at least 80% of the lessons it can see (as
+    `grade_synthetic` counts them), and A0 must find none of the four kinds only other arms can
+    see. An arm with missing runs fails."""
     verdict = {}
     for arm, g in graded.items():
         reasons = []
@@ -589,6 +598,10 @@ def markdown(r):
              "Specified in `docs/plans/02-laptop-app-fast-lane/condenser-ablation.md`. Written by `evals/condenser/ablation.py report`.",
              "", f"- Shuffle seed: {r['seed']}", f"- Claude Code: {r['claude_version'] or 'unknown'}",
              f"- Sessions selected: {r['sizes']['sessions']}", ""]
+    registered = PER_REPO * len(REPOS)
+    if r["sizes"]["sessions"] < registered:
+        lines += [f"**Weak evidence: the real-session result rests on {r['sizes']['sessions']} sessions, "
+                  f"not the {registered} the study registered (dev and holdout share them).**", ""]
     chosen = r["decision"]["chosen"]
     lines += ["## Decision", "",
               f"**Default arm: {chosen} (`{r['arms'][chosen]}`).** Qualifying arms: {', '.join(r['decision']['qualifying'])}."
@@ -599,14 +612,15 @@ def markdown(r):
         lines += ["", f"Median condensed-to-raw ratio for a0: {fmt(r['sizes']['a0_condensed_to_raw_median'])}", ""]
     kinds = ["L-talk", "L-error", "L-queue", "L-think", "L-ok-near", "L-ok-far"]
     lines += ["## Synthetic set (planted recall, found / planted)", "",
-              "| Arm | Runs | Failures | " + " | ".join(kinds) + " | Seeded L-talk filed again | Gate |",
-              "|---|---|---|" + "---|" * len(kinds) + "---|---|"]
+              "| Arm | Runs | Failures | " + " | ".join(kinds) + " | Seeded L-talk filed again | Gate count | Gate |",
+              "|---|---|---|" + "---|" * len(kinds) + "---|---|---|"]
     for arm, g in r["synthetic"]["graded"].items():
         cells = [f"{g['recall_by_kind'][k]['found']}/{g['recall_by_kind'][k]['planted']}" if k in g["recall_by_kind"] else "n/a" for k in kinds]
         gate = r["synthetic"]["gate"][arm]
         verdict = "pass" if gate["pass"] else "FAIL: " + "; ".join(gate["reasons"])
         lines.append(f"| {arm} | {g['runs']} | {g['failures']} | " + " | ".join(cells)
-                     + f" | {g['seeded_talk_filed_again']}/{g['seeded_runs']} | {verdict} |")
+                     + f" | {g['seeded_talk_filed_again']}/{g['seeded_runs']} | {g['visible_found']}/{g['visible_planted']} | {verdict} |")
+    lines += ["", f"Gate count: lessons found of lessons the arm can see, per session leaving out a seeded L-talk and capped at {SESSION_CAP} (the prompt's limit)."]
     for name in ("dev", "holdout"):
         s = r[name]
         lines += ["", f"## {name.capitalize()} (real sessions, numbers only)", "",

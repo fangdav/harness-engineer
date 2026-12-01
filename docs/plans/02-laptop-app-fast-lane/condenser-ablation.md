@@ -1,6 +1,6 @@
 # Condenser ablation study
 
-**Belongs to:** sub-project 02 (laptop app + fast lane). **Status:** pre-registered 2026-12-02; the synthetic set ran once on 2026-12-02 and **failed the gate in every arm** (note under "Decision rule"); no real session has run. **First written:** 2026-09-30.
+**Belongs to:** sub-project 02 (laptop app + fast lane). **Status:** pre-registered 2026-12-02; the synthetic set ran once on 2026-12-02 and **failed the gate in every arm**; the cases and the gate's count were then revised once, before any further run (both notes under "Decision rule"). **First written:** 2026-09-30.
 
 Everything in this file is fixed before any arm runs (rule 19). A change after the first run needs a dated note here saying what changed and why.
 
@@ -56,8 +56,8 @@ Six invented sessions in the real JSONL shape (rule 3), built by `evals/condense
 | L-error | a tool error | all |
 | L-queue | a queued mid-turn message that was removed, never delivered | A1, A4, A5 |
 | L-think | a thinking block | A2, A4, A5 |
-| L-ok-near | the first 500 chars of a successful file read | A3, A4, A5 |
-| L-ok-far | chars 800–1,500 of a successful file read | A5 |
+| L-ok-near | the first 500 chars of a successful command's output (a file read until the 2026-12-02 revision) | A3, A4, A5 |
+| L-ok-far | chars 800–1,500 of a successful command's output (a file read until the 2026-12-02 revision) | A5 |
 
 Each session also has filler turns and at least 3 real user prompts. Two of the six sessions start with a **seed memory** that already states L-talk, to test that the engine does not file it again.
 
@@ -122,6 +122,35 @@ Step 1 is a gate, not a vote. The 2026-09-30 draft kept any category whose plant
 - ❓ Why L-error and L-think are passed over is seen in one traced run only: the memory it filed calls the error's hint misleading, because the user's correction follows it directly.
 
 Open decision for the owner before a re-run (rule 8): change the prompt, the cases or the gate. None was changed.
+
+**Note, 2026-12-02: one revision of the synthetic cases and of the gate's count, written before any further engine run.** Decided by the lead (rule 8). The synthetic gate is a validity check of the harness, not the outcome measure, so repairing it is not tuning the result (rule 19). The outcome measure (gold recall and precision on real sessions, decision rule steps 2 to 5) is unchanged.
+
+Not changed: the product prompt (`crates/harness-cli/src/adapters/fast_lane_prompt.md`), the 80% bar, the arms, the tokens, which arms can see each lesson, the two seeded sessions, the rule that A0 must find none of the four kinds it cannot see, the model, the judge and the real-session rule.
+
+Changed in the cases (`evals/condenser/cases.json`, `evals/condenser/make_cases.py`), so that each planted lesson is one the prompt's own filing rules accept (`fast_lane_prompt.md:9-12`) and nothing later in the session contradicts it:
+
+| Lesson | Before | Now | Why |
+|---|---|---|---|
+| L-ok-near, L-ok-far | A "Required:" line inside a config file and a docs file that the agent read | A line in a command's output (the settings in force; a self-check) giving a value that differs from what the repo's files say, and the agent's next reply says the fix depends on it, without the token | The prompt skips "anything the repo's own files already say", which a line in a repo file is. Found 0 of 36 before |
+| L-error | A test error whose hint the user's correction followed directly | The same kind of error, naming a blocker the suite never clears itself. The agent clears it and carries on; the user's correction comes later and is about a different run | The one traced run filed a memory calling the error's hint misleading |
+| L-think | The very first entry after the task, before any evidence | A root-cause conclusion reached after the investigation; the spoken reply is only "Found the cause. Applying the fix." and the edit does not hold the token | A conclusion the agent reached and never said aloud is what this category can add. Found 0 of 36 before |
+| L-queue | "Also remember: …" | A standing rule for the repo, typed while the agent was working, removed and never delivered | Reads as an instruction that outlasts the session |
+| L-talk | The user corrected the first test run | The same sentence (one word changed in `shipping-labels`: "account" became "profile"); it now corrects the agent's stated plan for the last test run | So the correction no longer contradicts L-error |
+
+Each session still plants 6 lessons, each with its token in exactly one place, and still has 3 user prompts. ✅ Re-proved with no model after the change: each token is in the condensed text of exactly the arms `expected.json` names (216 case × arm × lesson checks, 0 mismatches), and the Rust test `synthetic_cases_expose_each_lesson_only_to_its_arms` passes.
+
+Changed in the gate's count, in these two ways only (`grade_synthetic`, `evals/condenser/ablation.py:97`):
+
+1. **A seeded L-talk is not counted as a lesson to find.** Filing it again is the duplicate the seed tests for. It is still reported in "Seeded L-talk filed again".
+2. **No session asks for more than the prompt's cap.** The prompt files at most 5 memories per session (`fast_lane_prompt.md:22`). Where an arm can see more lessons than that in a session (A5 sees 6), the denominator for that session is 5, and at most 5 are counted as found.
+
+The lessons to find are therefore A0 10, A1 16, A2 16, A3 16, A4 28 and A5 30, and an arm passes with at least 80% of its own count. The per-kind table is unchanged and still counts every planted lesson.
+
+The first run's 36 records are kept, renamed to `evals/condenser/local/runs/synthetic-v1/`. They are not deleted and are not part of any result.
+
+This is the one revision. If the gate fails again, the study stops and reports; the cases are not revised again on seen results.
+
+How the result will be worded, fixed now because only 4 real sessions qualify (2 dev, 2 holdout): the rule's steps 4 and 5 are applied as written. If A0 qualifies, the base format stays the default and the result is reported as **"not separated"**: on 2 holdout sessions the rule could not tell the arms apart, which is not evidence that the base format is best. If A0 does not qualify, the arm the rule picks is recorded as the default and marked as weak evidence resting on 2 holdout sessions from one repo.
 
 ## Controls
 

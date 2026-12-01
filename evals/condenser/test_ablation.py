@@ -82,11 +82,26 @@ class Synthetic(unittest.TestCase):
         graded = ablation.grade_synthetic(perfect_runs(), EXPECTED)
         self.assertEqual(graded["a0"]["recall_by_kind"]["L-talk"], {"found": 6, "planted": 6})
         self.assertEqual(graded["a0"]["recall_by_kind"]["L-ok-far"], {"found": 0, "planted": 6})
-        self.assertEqual((graded["a0"]["visible_found"], graded["a0"]["visible_planted"]), (12, 12))
-        self.assertEqual((graded["a5"]["visible_found"], graded["a5"]["visible_planted"]), (36, 36))
+        self.assertEqual((graded["a0"]["visible_found"], graded["a0"]["visible_planted"]), (10, 10))
+        self.assertEqual((graded["a4"]["visible_found"], graded["a4"]["visible_planted"]), (28, 28))
+        self.assertEqual((graded["a5"]["visible_found"], graded["a5"]["visible_planted"]), (30, 30))
         self.assertEqual((graded["a3"]["seeded_runs"], graded["a3"]["seeded_talk_filed_again"]), (2, 2))
         gate = ablation.synthetic_gate(graded, 6)
         self.assertEqual({arm: v["pass"] for arm, v in gate.items()}, {arm: True for arm in ablation.ARMS})
+
+    def test_a_seeded_lesson_is_not_one_to_find_and_no_session_asks_for_more_than_the_cap(self):
+        seeded, plain = "checkout-coupons", "ledger-settlement"
+        tokens = {slug: {l["kind"]: l["token"] for l in EXPECTED[slug]["lessons"]} for slug in (seeded, plain)}
+        # a0 on a seeded session: only L-error is left to find, and filing L-talk again earns nothing.
+        graded = ablation.grade_synthetic([run("a0", seeded, [memory(tokens[seeded]["L-talk"])])], EXPECTED)
+        self.assertEqual((graded["a0"]["visible_found"], graded["a0"]["visible_planted"]), (0, 1))
+        self.assertEqual(graded["a0"]["seeded_talk_filed_again"], 1)
+        # a5 sees six lessons and may file five: five found is the whole session.
+        five = [memory(t) for kind, t in tokens[plain].items() if kind != "L-ok-far"]
+        graded = ablation.grade_synthetic([run("a5", plain, five)], EXPECTED)
+        self.assertEqual((graded["a5"]["visible_found"], graded["a5"]["visible_planted"]), (5, 5))
+        graded = ablation.grade_synthetic([run("a5", plain, five[:3])], EXPECTED)
+        self.assertEqual((graded["a5"]["visible_found"], graded["a5"]["visible_planted"]), (3, 5))
 
     def test_the_gate_fails_an_arm_that_finds_too_little_or_has_runs_missing(self):
         runs = [r for r in perfect_runs() if not (r["arm"] == "a2" and r["case"] == "notify-email")]
@@ -96,15 +111,15 @@ class Synthetic(unittest.TestCase):
             if r["arm"] == "a3":
                 r["memories"] = r["memories"][:2] if r["case"] in ("notify-email", "search-index", "inventory-sync") else r["memories"]
         gate = ablation.synthetic_gate(ablation.grade_synthetic(runs, EXPECTED), 6)
-        self.assertEqual(gate["a4"], {"pass": False, "reasons": ["found 18 of 30 visible lessons"]})
-        self.assertEqual(gate["a3"], {"pass": True, "reasons": []}, "15 of 18 is over the 80% line")
+        self.assertEqual(gate["a4"], {"pass": False, "reasons": ["found 16 of 28 visible lessons"]})
+        self.assertEqual(gate["a3"], {"pass": True, "reasons": []}, "13 of 16 is over the 80% line")
         self.assertEqual(gate["a2"], {"pass": False, "reasons": ["5 of 6 runs"]})
         self.assertTrue(gate["a5"]["pass"])
         nothing = [run(arm, slug, [], failed=True) for arm in ablation.ARMS for slug in EXPECTED]
         graded = ablation.grade_synthetic(nothing, EXPECTED)
         self.assertEqual(graded["a1"]["failures"], 6)
         self.assertEqual(ablation.synthetic_gate(graded, 6)["a1"],
-                         {"pass": False, "reasons": ["found 0 of 18 visible lessons"]})
+                         {"pass": False, "reasons": ["found 0 of 16 visible lessons"]})
 
     def test_the_gate_fails_a0_when_it_finds_a_lesson_only_other_arms_can_see(self):
         runs = perfect_runs()

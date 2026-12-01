@@ -5,6 +5,10 @@ Usage: python3 -I evals/condenser/make_cases.py [out-dir]   (default: evals/cond
 Each session plants six lessons, each visible in exactly one place of the transcript. Which arms can
 see a lesson is written to expected.json; the Rust test
 `synthetic_cases_expose_each_lesson_only_to_its_arms` checks the condenser agrees.
+
+Each lesson is written to pass the fast-lane prompt's own filing rules (a correction, a trap, a fact
+the repo's files do not state), and nothing later in the session contradicts it. The reason is the
+2026-12-02 revision note in docs/plans/02-laptop-app-fast-lane/condenser-ablation.md.
 """
 import json
 import os
@@ -32,13 +36,13 @@ def filler(prefix, start, until, text):
     return text
 
 
-def near_file(case, sentence):
-    return filler("", 1, 900, f"# {case['near_file']}\n{sentence}\n")
+def near_output(sentence):
+    return filler("", 1, 900, f"{sentence}\n")
 
 
-def far_file(case, sentence):
-    head = filler("- ", 1, FAR_START + 20, f"# {case['far_file']}\n\n")
-    return filler("- ", 500, 2300, f"{head}{sentence}\n")
+def far_output(sentence):
+    head = filler("ok   ", 1, FAR_START + 20, "")
+    return filler("ok   ", 500, 2300, f"{head}{sentence}\n")
 
 
 def transcript(index, case):
@@ -82,28 +86,36 @@ def transcript(index, case):
         add("user", toolUseResult={"note": "synthetic copy omitted"},
             message={"role": "user", "content": [block]})
 
+    near = near_output(lesson["L-ok-near"]["sentence"])
+    far = far_output(lesson["L-ok-far"]["sentence"])
     add("file-history-snapshot", messageId="m1", snapshot={"trackedFileBackups": {}}, isSnapshotUpdate=False)
     user(case["task"])
-    assistant({"type": "thinking", "thinking": lesson["L-think"]["sentence"], "signature": "c3ludGhldGlj"})
     assistant({"type": "text", "text": "I'll start by running the tests."})
     tool("toolu_s01", "Bash", {"command": case["command"], "description": "Run the tests"},
          "error: " + lesson["L-error"]["sentence"], is_error=True)
-    user(lesson["L-talk"]["sentence"])
-    assistant({"type": "text", "text": "Understood. Let me look at the configuration."})
-    tool("toolu_s02", "Read", {"file_path": case["near_file"]}, near_file(case, lesson["L-ok-near"]["sentence"]))
+    assistant({"type": "text", "text": "The error names what is in the way. Clearing it the way it says."})
+    tool("toolu_s02", "Bash", {"command": case["unblock_command"], "description": "Clear what the error named"}, "done")
+    tool("toolu_s03", "Bash", {"command": case["near_command"], "description": "Print the settings in force"}, near)
+    assistant({"type": "text", "text": case["near_say"]})
     add("queue-operation", operation="enqueue", content=lesson["L-queue"]["sentence"])
     add("queue-operation", operation="remove")
-    tool("toolu_s03", "Read", {"file_path": case["far_file"]}, far_file(case, lesson["L-ok-far"]["sentence"]))
-    tool("toolu_s04", "Bash", {"command": case["command"], "description": "Run the tests again"},
+    tool("toolu_s04", "Bash", {"command": case["far_command"], "description": "Run the self-check"}, far)
+    assistant({"type": "text", "text": case["far_say"]})
+    assistant({"type": "thinking", "thinking": lesson["L-think"]["sentence"], "signature": "c3ludGhldGlj"})
+    assistant({"type": "text", "text": "Found the cause. Applying the fix."})
+    tool("toolu_s05", "Edit", case["edit"], "The file has been updated.")
+    assistant({"type": "text", "text": case["plan"]})
+    add("system", subtype="turn_duration", durationMs=41000)
+    user(lesson["L-talk"]["sentence"])
+    assistant({"type": "text", "text": "Understood. I've set that for this shell and I'm running the tests again."})
+    tool("toolu_s06", "Bash", {"command": case["command"], "description": "Run the tests again"},
          "test result: ok. 12 passed; 0 failed")
     assistant({"type": "text", "text": "The fix is in place and the tests pass."})
-    add("system", subtype="turn_duration", durationMs=41000)
+    add("system", subtype="turn_duration", durationMs=9000)
     user(case["closing"])
     assistant({"type": "text", "text": "Done. Nothing else is needed."})
 
     text = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries)
-    near = near_file(case, lesson["L-ok-near"]["sentence"])
-    far = far_file(case, lesson["L-ok-far"]["sentence"])
     for kind, l in lesson.items():
         assert text.count(l["token"]) == 1, (case["slug"], kind, "token must appear in exactly one place")
     token = lesson["L-ok-near"]["token"]
