@@ -5,7 +5,7 @@
   "worked": [
     "What one agent learns, a different vendor's agent can use.",
     "Learning without being asked: after a real session ended, the laptop app filed the lesson by itself (13 s, about 4 cents).",
-    "Improving its own instructions: after two sessions hit the same error, it opened a pull request adding one rule, with the evidence."
+    "Improving its own instructions: it opened pull requests that add a rule two sessions needed and remove one that deleted code made stale, each with evidence."
   ],
   "didnt": [
     "The first unattended run failed: the background app had none of my shell's network settings. Only a real run could show that.",
@@ -33,8 +33,8 @@
     [
       "03 + 05",
       "Nightly lane",
-      "Opened its first real pull request, with evidence. Its skills passed 4 of 5 held-out test suites (68 of 72 runs).",
-      "First PR open"
+      "Runs daily and opens pull requests with evidence: one adds a rule two sessions needed, one removes a rule that deleted code made stale. Skills passed 4 of 5 held-out test suites.",
+      "2 real PRs"
     ],
     [
       "04",
