@@ -1,6 +1,6 @@
 # Condenser ablation study
 
-**Belongs to:** sub-project 02 (laptop app + fast lane). **Status:** pre-registered 2026-12-02; the synthetic set ran once on 2026-12-02 and **failed the gate in every arm**; the cases and the gate's count were then revised once, before any further run (both notes under "Decision rule"). **First written:** 2026-09-30.
+**Belongs to:** sub-project 02 (laptop app + fast lane). **Status:** pre-registered 2026-12-02; the synthetic set ran once on 2026-12-02 and **failed the gate in every arm**; the cases and the gate's count were then revised once, the synthetic set ran a second time and **failed the gate in every arm again**, and the study **stopped there** (three notes under "Decision rule"). No real session has run, so the condenser defaults stay the base format, unproven. **First written:** 2026-09-30.
 
 Everything in this file is fixed before any arm runs (rule 19). A change after the first run needs a dated note here saying what changed and why.
 
@@ -151,6 +151,29 @@ The first run's 36 records are kept, renamed to `evals/condenser/local/runs/synt
 This is the one revision. If the gate fails again, the study stops and reports; the cases are not revised again on seen results.
 
 How the result will be worded, fixed now because only 4 real sessions qualify (2 dev, 2 holdout): the rule's steps 4 and 5 are applied as written. If A0 qualifies, the base format stays the default and the result is reported as **"not separated"**: on 2 holdout sessions the rule could not tell the arms apart, which is not evidence that the base format is best. If A0 does not qualify, the arm the rule picks is recorded as the default and marked as weak evidence resting on 2 holdout sessions from one repo.
+
+**Note, 2026-12-02: second synthetic run, after the one revision. The gate failed in every arm again, and the study stops.** 36 runs, 0 failures, no retries, reported cost $1.48, records in `evals/condenser/local/runs/synthetic/`. Nothing was changed after this run.
+
+| Arm | L-talk | L-error | L-queue | L-think | L-ok-near | L-ok-far | Seeded L-talk filed again | Gate count | Gate |
+|---|---|---|---|---|---|---|---|---|---|
+| A0 | 6/6 | 3/6 | 0/6 | 0/6 | 0/6 | 0/6 | 2/2 | 7/10 | FAIL |
+| A1 | 5/6 | 3/6 | 0/6 | 0/6 | 0/6 | 0/6 | 1/2 | 7/16 | FAIL |
+| A2 | 6/6 | 1/6 | 0/6 | 5/6 | 0/6 | 0/6 | 2/2 | 10/16 | FAIL |
+| A3 | 6/6 | 2/6 | 0/6 | 0/6 | 1/6 | 0/6 | 2/2 | 7/16 | FAIL |
+| A4 | 6/6 | 3/6 | 0/6 | 4/6 | 3/6 | 0/6 | 2/2 | 14/28 | FAIL |
+| A5 | 6/6 | 2/6 | 0/6 | 6/6 | 1/6 | 5/6 | 2/2 | 18/30 | FAIL |
+
+- ✅ A0 found none of the four kinds it cannot see, and no arm found a kind it cannot see (0 leaks in 36 runs). The condenser again shows each token to exactly the right arms (216 checks, 0 mismatches).
+- ✅ What the revision fixed: L-think went from 0 of 18 to 15 of 18 in the arms that see it, and L-ok-far from 0 of 6 to 5 of 6 in A5.
+- ✅ What still fails:
+  - **L-queue was found 0 times in the 18 runs that could see it.** The queued instruction is in the condensed text of those arms and the engine filed nothing from it.
+  - **L-error is undercounted by the token check.** It was missed in 22 of 36 runs, and in 17 of those 22 a filed memory names the error's fix command but not the token. The lesson was filed; the check looks for the token.
+  - **L-ok-near was found 5 times in the 18 runs that could see it.**
+  - **The engine files few memories.** The mean per session is 1.7 (A0) to 3.0 (A5) and the most in any run is 4, so an arm that sees 5 or 6 lessons cannot reach 80% of them. The prompt says "Most sessions deserve 0 to 2" (`crates/harness-cli/src/adapters/fast_lane_prompt.md:22`).
+- ✅ The seeded L-talk was filed again in 11 of the 12 seeded runs. Search on the local server is keyword-only (Controls), so this may overstate what the live server would do.
+- ❓ 28 `memory_write` calls returned a tool error across the 36 runs. The run record keeps the tool name only, and the local server log shows no error line, so the cause is not known.
+
+Not run: dev, holdout, the judge, the spot check and the decision rule. No default was chosen. The gate measures whether the engine files every lesson an arm can see, and this prompt is written to file few; that is a disagreement between the gate and the product prompt, not a fault found in the condenser. The next step is the owner's (rule 8): accept a gate that the product prompt can pass (for example one lesson per added category, or a lower bar), or change the prompt, or run the real sessions without the gate. None of these was done.
 
 ## Controls
 
