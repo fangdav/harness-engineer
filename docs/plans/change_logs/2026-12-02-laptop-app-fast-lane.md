@@ -11,6 +11,7 @@ Builds sub-project 02 from `docs/plans/02-laptop-app-fast-lane/plan.md` (Tasks 1
 - Three synthetic test memories remain in the live project `acme-shop`: `parcelwren-chunk-37`, `fixtures-need-shop-env`, `nightly-export-tz-chatham`. `acme-shop` is a test-only project.
 - Deploy order matters from now on: the server refuses engine writes without `X-Harness-Project`, so a laptop binary older than `7254648` cannot file memories.
 - Unverified, recorded in spec decision 19: `NO_PROXY` is not copied for the daemon, and the daemon's own `GET /v1/me` does not use the recorded proxy.
+- **The condenser ablation (Task 10) started and stopped at its synthetic gate.** Only 4 real sessions qualify, not 16 (older transcripts are gone from this laptop). All 36 synthetic runs completed, and every arm failed the gate (4 to 8 visible lessons found per arm). The condenser is not the cause: each planted token is in the condensed text of exactly the arms that should see it (216 checks, 0 mismatches). The engine files about one memory per session, and its prompt tells it to skip what the repo's files already say. The condenser defaults therefore stay the base format, unproven. Details and the three ways forward are in `docs/plans/02-laptop-app-fast-lane/condenser-ablation.md`; the choice is the owner's. No dev, holdout or judge run was made.
 
 ## What changed
 
@@ -63,7 +64,7 @@ Live acceptance, run by the lead on 2026-12-01 (PT) against the deployed server:
 | B8 database | Through SSM as `fleet`, `psql` on the server machine with the server's own `DATABASE_URL` (never printed): the plan's three counts, then the matching access-log rows without their query text | `memories` 0; `memory_revisions` 0; `access_log` 2 at first count, 3 after this check's own search. Each matching row: `kind: search`, `source: agent`, query length 22 (the canary alone is 22 characters), at 19:12, 19:28 and 22:43 UTC, the times `harness search <canary>` was run by hand. Controls: 194 memories, 196 access-log rows in all. `grep -rn "reqwest\|client::" crates/harness-cli/src/daemon crates/harness-cli/src/adapters` printed nothing; `~/.harness/work` empty |
 | Engine limits, live | `GET /v1/search` with `X-Harness-Source: engine`, `X-Harness-Project: acme-shop` | `project=fight-stack` → 403; `project=acme-shop` → 200 |
 
-Not run: Task 10 (ablation); Codex sessions (out of v1 scope, spec decision 2).
+Not run: Task 10 past its synthetic stage (`e32968e`, `3b4cd7c`, `cd085cc`; 37 Sonnet runs, reported cost $0.94); Codex sessions (out of v1 scope, spec decision 2).
 
 ## Follow-ups
 
