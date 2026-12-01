@@ -4,11 +4,11 @@
   "design_footer": "Raw session transcripts never leave the laptop. The server holds only memories, each with a revision history.",
   "worked": [
     "What one agent learns, a different vendor's agent can use.",
-    "Small named facts the agent looks up itself beat one big instruction file.",
+    "Learning without being asked: after a real session ended, the laptop app filed the lesson by itself (13 s, about 4 cents).",
     "Replacing a fact instead of erasing it keeps agent-written knowledge safe to trust."
   ],
   "didnt": [
-    "Learning from finished sessions is only half built: one real run filed a memory by itself, but it isn't running daily yet.",
+    "The first unattended run failed: the background app had none of my shell's network settings. Only a real run could show that.",
     "Agent-written knowledge is messy: notes point at things that don't exist.",
     "My tests were built to need team knowledge. I have not yet measured ordinary tasks, or when more memory starts to hurt."
   ],
@@ -27,8 +27,8 @@
     [
       "02",
       "Laptop app",
-      "Reads a finished session on the laptop and files what it learned. First real run filed a memory by itself.",
-      "Half built"
+      "A background app reads each finished session on the laptop and files what it learned. Working on my laptop.",
+      "Working"
     ],
     [
       "03 + 05",
