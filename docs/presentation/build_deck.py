@@ -79,10 +79,10 @@ s = prs.slides.add_slide(BLANK)
 panel(s, 0, 0, 13.333, 7.5, fill=TERM, shape=MSO_SHAPE.RECTANGLE)
 text(s, 0.9, 1.5, 11.5, 0.5, f"TEAM {facts['team']}", size=16, color=RGBColor(0x8F, 0xB8, 0xF5), bold=True)
 text(s, 0.9, 2.0, 11.5, 1.2, "harness-engineer", size=60, color=PAPER, bold=True)
-text(s, 0.9, 3.3, 11.5, 1.2, "Shared long-term memory for a team's coding agents", size=28, color=RGBColor(0xD5, 0xDC, 0xE6))
+text(s, 0.9, 3.3, 11.5, 1.2, "Shared memory for a team's coding agents, and a harness that improves itself", size=28, color=RGBColor(0xD5, 0xDC, 0xE6))
 text(s, 0.9, 5.4, 11.5, 0.5, facts["authors"], size=20, color=PAPER)
-text(s, 0.9, 5.9, 11.5, 0.5, "One thin server. Claude Code and Codex both read and write it.", size=16, color=RGBColor(0x9A, 0xA5, 0xB4))
-s.notes_slide.notes_text_frame.text = "30 s. harness-engineer gives every coding agent on a team the same long-term memory: one small server that both Claude Code and Codex search and write to."
+text(s, 0.9, 5.9, 11.5, 0.5, "One thin server and a small app on each laptop. Claude Code and Codex both use it.", size=16, color=RGBColor(0x9A, 0xA5, 0xB4))
+s.notes_slide.notes_text_frame.text = "30 s. harness-engineer gives every coding agent on a team the same long-term memory: one small server that both Claude Code and Codex search and write to. A small app on each laptop files what each session learned, and every night it proposes improvements to the agents' own instructions as pull requests."
 
 # 2 Motivation
 s = slide("Motivation", "Every agent session starts from zero", "45 s. My own memory pool for one repo: 171 notes, written by agents, trapped on one laptop for one agent. A teammate's agent, or Codex on the same laptop, re-learns each of them. Not solved because transcripts are local and private, and each vendor's memory only serves its own agent.")
@@ -157,8 +157,8 @@ s.shapes.add_movie(str(here / facts["video"]), Inches(1.9), Inches(1.75), Inches
 text(s, 0.7, 7.08, 12, 0.35, facts["demo_caption"], size=12, color=MUTED, align=PP_ALIGN.CENTER)
 
 # 7 Takeaways
-s = slide("Takeaways", "What worked, what didn't, what I learned", "30 s. Worked: a small server and two real agents sharing memory. Didn't: only the first of five sub-projects is fully live. Learned: tests and reviews found a lot, but the bugs that would have broken a teammate only showed up against the real agents.")
-cols = [("Worked", GOOD, facts["worked"]), ("Didn't (yet)", WARN, facts["didnt"]), ("Learned", ACCENT, facts["learned"])]
+s = slide("Takeaways", "What worked, what didn't, what I learned", "30 s. Worked: two different agents share one memory, the laptop app files lessons with nobody asking, and the nightly lane opens pull requests with evidence and even merged a safe one. Limits: the agent may only remove stale instructions by itself, because it failed one safety test for adding rules. Learned: what the agent knows matters as much as the model, and only real runs and outside review found the real bugs.")
+cols = [("Worked", GOOD, facts["worked"]), ("Limits", WARN, facts["didnt"]), ("Learned", ACCENT, facts["learned"])]
 for i, (head, col, items) in enumerate(cols):
     x = 0.7 + i * 4.1
     panel(s, x, 2.0, 3.9, 4.6)
@@ -166,7 +166,7 @@ for i, (head, col, items) in enumerate(cols):
     text(s, x + 0.25, 2.7, 3.45, 3.8, items, size=15, gap=11)
 
 # 8 Next
-s = slide("What's next", "From shared memory to a harness that improves itself", "15 s. Next the laptop app files memories from finished sessions by itself, then a nightly lane proposes harness changes as pull requests, backed by evidence.")
+s = slide("What's next", "All four parts run today. Next: a real team", "15 s. Everything here runs today: the shared memory server, the laptop app, the nightly lane and the menu-bar app. Next I want to put it in front of a real team, and measure it on their ordinary work.")
 steps = facts["next"]
 for i, (n, head, body, state) in enumerate(steps):
     x = 0.7 + i * 3.05
@@ -176,7 +176,7 @@ for i, (n, head, body, state) in enumerate(steps):
     text(s, x + 0.2, 2.8, 2.5, 0.8, head, size=18, bold=True)
     text(s, x + 0.2, 3.7, 2.5, 1.3, body, size=14, color=MUTED)
     text(s, x + 0.2, 5.05, 2.5, 0.4, state, size=13, color=GOOD if done else WARN, bold=True)
-text(s, 0.7, 6.0, 12, 0.6, "Yes, I plan to keep building it and use it daily across my own repos.", size=17)
+text(s, 0.7, 6.0, 12, 0.6, "Yes, I'm keeping it: next I roll it out to teammates and measure it on their everyday work.", size=17)
 
 prs.save(out)
 print("saved", out, "slides:", len(prs.slides))

@@ -8,8 +8,8 @@
     "Improving its own instructions: it opened pull requests with evidence, merged a safe removal by itself, and when a person undid that, proposed switching its own merging off."
   ],
   "didnt": [
-    "A test I designed in advance broke before it could answer its question: I planted six lessons per session, but the agent is told to file few, and files about two.",
-    "One safety test failed: the agent proposed again a rule a person had already rejected. So adding rules stays off until it passes; only removing stale ones is allowed.",
+    "Adding rules still needs a person: in one safety test the agent proposed again a rule a person had already rejected. Only removing stale ones is automatic.",
+    "A test I designed in advance did not fit the agent: I planted six lessons per session, but it is told to file few, and files about two.",
     "My tests were built to need team knowledge. I have not yet measured ordinary tasks, or when more memory starts to hurt."
   ],
   "learned": [
@@ -21,26 +21,26 @@
     [
       "01",
       "Shared memory",
-      "Server, five tools, install, import. Reviewed end to end.",
-      "Live today"
+      "A server on AWS with five tools. Claude Code and Codex both search and write it.",
+      "Live on AWS"
     ],
     [
       "02",
       "Laptop app",
-      "A background app reads each finished session on the laptop and files what it learned. Working on my laptop.",
-      "Working"
+      "Reads each finished session on the laptop and files what it learned. Transcripts never leave the laptop.",
+      "Live on my laptop"
     ],
     [
       "03 + 05",
       "Nightly lane",
-      "Runs daily. Opened real pull requests with evidence, merged a safe one by itself, and when a person undid it, proposed switching its own merging off.",
-      "5 real PRs"
+      "Opens pull requests with evidence, merges safe removals by itself, and proposed switching that off when a person undid one.",
+      "Live · 5 real PRs"
     ],
     [
       "04",
       "Menu-bar app",
-      "Shows the background app's state, today's runs and cost, and the open proposals. Built, reviewed and running on my laptop.",
-      "Built"
+      "Shows the app's state, today's runs and cost, and the proposals waiting for review.",
+      "Live in my menu bar"
     ]
   ],
   "video": "harness-demo.mp4",
