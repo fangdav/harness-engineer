@@ -1,5 +1,9 @@
+use chrono::{DateTime, Duration, Utc};
 use harness_core::signals::SessionSignals;
 use std::{io::Write, os::unix::fs::OpenOptionsExt, path::Path};
+
+/// Longer than the longest window anything reads: 14 days before a merge plus 45 after.
+const KEEP_DAYS: i64 = 90;
 
 /// Writes `<session_id>-<from_offset>.json` through a temp name and a rename, so a reader never
 /// sees half a file and writing the same session part again replaces it.
@@ -31,9 +35,51 @@ pub fn read_all(dir: &Path) -> Vec<SessionSignals> {
     records
 }
 
+/// Deletes the records older than `KEEP_DAYS`. A file that does not parse is left alone.
+pub fn prune(dir: &Path, now: DateTime<Utc>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
+        let record = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<SessionSignals>(&text).ok());
+        if record.is_some_and(|r| now - r.at > Duration::days(KEEP_DAYS)) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prune_deletes_only_records_older_than_ninety_days() {
+        let dir = tempfile::tempdir().unwrap();
+        let now: DateTime<Utc> = "2026-12-02T03:00:00Z".parse().unwrap();
+        for (session, age_hours) in [("old", 90 * 24 + 1), ("edge", 90 * 24), ("new", 1)] {
+            let record = SessionSignals {
+                session_id: session.into(),
+                project: "acme-shop".into(),
+                from_offset: 0,
+                at: now - Duration::hours(age_hours),
+                user_prompts: 1,
+                signals: vec![],
+            };
+            write(dir.path(), &record).unwrap();
+        }
+        std::fs::write(dir.path().join("notes.txt"), "not a record").unwrap();
+        prune(dir.path(), now);
+        let kept: Vec<String> = read_all(dir.path())
+            .into_iter()
+            .map(|r| r.session_id)
+            .collect();
+        assert_eq!(kept, ["edge", "new"]);
+        assert!(dir.path().join("notes.txt").exists());
+        prune(&dir.path().join("missing"), now);
+    }
+
     use harness_core::signals::{Signal, SignalKind};
     use std::os::unix::fs::PermissionsExt;
 

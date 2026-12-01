@@ -133,7 +133,8 @@ pub struct NewPr<'a> {
     pub title: &'a str,
     /// The body is passed as a file, so nothing in it is ever an argument.
     pub body_file: &'a Path,
-    pub kind: ChangeKind,
+    /// The second label, beside `harness`: what kind of pull request this is.
+    pub label: &'a str,
 }
 
 /// Opens the pull request and returns its URL.
@@ -156,7 +157,7 @@ pub fn create_pr(run: &mut Runner, repo: &str, pr: &NewPr) -> anyhow::Result<Str
             "--label",
             LABEL,
             "--label",
-            &kind_label(pr.kind),
+            pr.label,
         ],
     )?;
     out.lines()
@@ -165,6 +166,31 @@ pub fn create_pr(run: &mut Runner, repo: &str, pr: &NewPr) -> anyhow::Result<Str
         .find(|line| line.starts_with("https://"))
         .map(String::from)
         .context("gh pr create printed no URL")
+}
+
+/// The number at the end of a pull request URL.
+pub fn pr_number(url: &str) -> Option<u64> {
+    url.trim_end_matches('/').rsplit('/').next()?.parse().ok()
+}
+
+/// Asks GitHub to squash-merge the pull request once its own requirements are met. Never
+/// `--admin`: the agent does not go around branch protection.
+pub fn merge_auto(run: &mut Runner, repo: &str, number: u64) -> anyhow::Result<()> {
+    let number = number.to_string();
+    gh(
+        run,
+        &["pr", "merge", &number, "--repo", repo, "--auto", "--squash"],
+    )
+    .map(drop)
+}
+
+pub fn add_label(run: &mut Runner, repo: &str, number: u64, label: &str) -> anyhow::Result<()> {
+    let number = number.to_string();
+    gh(
+        run,
+        &["pr", "edit", &number, "--repo", repo, "--add-label", label],
+    )
+    .map(drop)
 }
 
 #[cfg(test)]
@@ -339,6 +365,42 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_merge_is_auto_squash_and_never_admin() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut run = fake_gh(dir.path(), "", 0);
+        let number = pr_number("https://github.com/acme/shop/pull/15\n".trim()).unwrap();
+        merge_auto(&mut run, "acme/shop", number).unwrap();
+        add_label(&mut run, "acme/shop", number, "harness:auto-merged").unwrap();
+        assert_eq!(
+            calls(dir.path()),
+            [
+                vec![
+                    "pr",
+                    "merge",
+                    "15",
+                    "--repo",
+                    "acme/shop",
+                    "--auto",
+                    "--squash"
+                ],
+                vec![
+                    "pr",
+                    "edit",
+                    "15",
+                    "--repo",
+                    "acme/shop",
+                    "--add-label",
+                    "harness:auto-merged"
+                ],
+            ]
+        );
+        assert_eq!(pr_number("https://github.com/acme/shop/pull/15/"), Some(15));
+        assert_eq!(pr_number("https://github.com/acme/shop/pulls"), None);
+        let err = merge_auto(&mut fake_gh(dir.path(), "", 1), "acme/shop", 15).unwrap_err();
+        assert_eq!(err.to_string(), "gh failed: gh: boom");
+    }
+
+    #[test]
     fn create_pr_passes_exactly_these_arguments() {
         let dir = tempfile::tempdir().unwrap();
         let mut run = fake_gh(
@@ -355,7 +417,7 @@ mod tests {
                 head: "harness/22c7e144",
                 title: "Add a seeding skill; echo $(id) `id`",
                 body_file: Path::new("/work/pr-body.md"),
-                kind: ChangeKind::SkillAdd,
+                label: &kind_label(ChangeKind::SkillAdd),
             },
         )
         .unwrap();

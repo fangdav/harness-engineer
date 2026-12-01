@@ -1,5 +1,5 @@
-//! One repo's nightly run: 03 spec §8, steps 1 to 3, 5 and 6. Everything `git` and `gh` does is
-//! done here through the adapters; the engine only edits files in a clone.
+//! One repo's nightly run: 03 spec §8, steps 1 to 7. Everything `git` and `gh` does is done
+//! here through the adapters; the engine only edits files in a clone.
 
 use super::{Skill, branch_name, repo_slug};
 use crate::{
@@ -15,7 +15,12 @@ use crate::{
 use anyhow::Context;
 use chrono::{DateTime, Duration, Utc};
 use harness_core::{
-    change::{self, ChangeKind, Checked, DECLINED_DAYS, PastPr, PrState, Reply, StaleTarget},
+    change::{
+        self, ChangeKind, Checked, DECLINED_DAYS, MergeCheck, PastPr, PrState, Reply, StaleTarget,
+        Trailer,
+    },
+    effect::{self, Verdict},
+    frontmatter,
     signals::{self, Candidate},
     stale::{self, DeadRef},
 };
@@ -260,10 +265,29 @@ fn night(input: &NightlyInput, run: &mut Runner, engine: &mut RunSkill, log: &mu
     if !input.allow_unpassed && !ChangeKind::ALL.into_iter().any(input.eligible) {
         return log.add("skipped", "", "no eligible kind");
     }
-    let prs = match github::list_prs(run, &slug) {
+    let mut prs = match github::list_prs(run, &slug) {
         Ok(prs) => prs,
         Err(e) => return log.add("failed", "", format!("gh pr list: {e:#}")),
     };
+    // Read-only until the staleness run, which is the last to use it.
+    let work = match fresh_clone(input, run, &origin, "checks") {
+        Ok(work) => work,
+        Err(e) => return log.add("failed", "", format!("{e:#}")),
+    };
+    let repo = work.0.join("repo");
+    // The list as committed on the default branch, so the team has reviewed it.
+    let auto_merge = std::fs::read_to_string(repo.join(".harness/config.toml"))
+        .map(|text| frontmatter::auto_merge_kinds(&text))
+        .unwrap_or_default();
+    let seen = Target {
+        origin: &origin,
+        slug: &slug,
+        project: &project,
+        prs: &prs,
+    };
+    let opened = after_merge(input, run, &seen, &repo, &auto_merge, log);
+    // Tonight's revert and policy pull requests count as open for everything that follows.
+    prs.extend(opened);
     let target = Target {
         origin: &origin,
         slug: &slug,
@@ -272,12 +296,204 @@ fn night(input: &NightlyInput, run: &mut Runner, engine: &mut RunSkill, log: &mu
     };
     let mut open = prs.iter().filter(|pr| pr.state == PrState::Open).count();
     if input.allow_unpassed || (input.eligible)(ChangeKind::StaleRemoval) {
-        match staleness(input, run, engine, &target, log) {
+        match staleness(input, run, engine, &target, &work, &auto_merge, log) {
             Ok(opened) => open += opened,
             Err(e) => log.add("failed", "", format!("staleness check: {e:#}")),
         }
     }
+    drop(work);
     proposals(input, run, engine, &target, open, log);
+}
+
+/// A pull request made by code alone: no engine run and no diff check, because no model wrote it.
+struct CodePr {
+    tag: &'static str,
+    branch: String,
+    title: String,
+    body: String,
+    label: &'static str,
+    trailer: Trailer,
+}
+
+enum CodeChange<'a> {
+    /// `git revert` of this commit.
+    Revert(&'a str),
+    /// Take the kind off `auto_merge` in `.harness/config.toml`: the one non-harness file the
+    /// daemon ever changes.
+    NoAutoMerge(ChangeKind),
+}
+
+fn open_code_pr(
+    input: &NightlyInput,
+    run: &mut Runner,
+    target: &Target,
+    pr: CodePr,
+    change: CodeChange,
+) -> anyhow::Result<(String, PastPr)> {
+    let work = fresh_clone(input, run, target.origin, pr.tag)?;
+    let repo = work.0.join("repo");
+    let body_file = work.0.join("pr-body.md");
+    std::fs::write(&body_file, &pr.body)?;
+    let base = git::default_branch(run, &repo).context("git rev-parse")?;
+    github::ensure_labels(run, target.slug, &[github::LABEL, pr.label])
+        .context("gh label create")?;
+    match change {
+        CodeChange::Revert(sha) => {
+            git::revert_and_push(run, &repo, &pr.branch, sha).context("git revert")?
+        }
+        CodeChange::NoAutoMerge(kind) => {
+            let file = repo.join(".harness/config.toml");
+            let config = std::fs::read_to_string(&file)?;
+            let without = frontmatter::without_auto_merge(&config, kind.as_str())
+                .context("the kind is not on auto_merge")?;
+            std::fs::write(&file, without)?;
+            git::commit_and_push(run, &repo, &pr.branch, &pr.title).context("git push")?
+        }
+    }
+    let new = NewPr {
+        base: &base,
+        head: &pr.branch,
+        title: &pr.title,
+        body_file: &body_file,
+        label: pr.label,
+    };
+    let url = github::create_pr(run, target.slug, &new).context("gh pr create")?;
+    let opened = PastPr {
+        number: github::pr_number(&url).unwrap_or_default(),
+        state: PrState::Open,
+        title: pr.title,
+        head: pr.branch,
+        last_comment: String::new(),
+        merged_at: None,
+        merge_commit: None,
+        labels: vec![github::LABEL.to_string(), pr.label.to_string()],
+        trailer: Some(pr.trailer),
+    };
+    Ok((url, opened))
+}
+
+/// Step 4, the checks on merged pull requests that need no engine (05 spec §4 to §6): a verdict
+/// for each merged change that came from signals, a revert pull request for one that did not
+/// help, a policy pull request when an agent merge was undone, and the counts per kind. Returns
+/// the pull requests it opened.
+fn after_merge(
+    input: &NightlyInput,
+    run: &mut Runner,
+    target: &Target,
+    repo: &Path,
+    auto_merge: &[String],
+    log: &mut Log,
+) -> Vec<PastPr> {
+    let reverts = match git::revert_commits(run, repo) {
+        Ok(reverts) => reverts,
+        Err(e) => {
+            log.add("failed", "", format!("git log: {e:#}"));
+            return Vec::new();
+        }
+    };
+    let records = signal_files::read_all(&input.home.signals_dir());
+    let mut opened: Vec<PastPr> = Vec::new();
+    let mut undone = Vec::new();
+    for pr in target.prs {
+        let (PrState::Merged, Some(sha), Some(trailer)) = (pr.state, &pr.merge_commit, &pr.trailer)
+        else {
+            continue;
+        };
+        let Some(kind) = ChangeKind::parse(&trailer.kind) else {
+            continue;
+        };
+        let n = pr.number;
+        let known = |opened: &[PastPr], branch: &str, same: &dyn Fn(&Trailer) -> bool| {
+            // The branch is checked too: a body a person rewrote has no trailer.
+            let mut all = target.prs.iter().chain(opened);
+            all.any(|p| p.head == branch || p.trailer.as_ref().is_some_and(same))
+        };
+        let (fingerprint, new, change) = if let Some(reverted_by) = effect::undone(sha, &reverts) {
+            undone.push(n);
+            let fingerprint = change::policy_fingerprint(kind, n);
+            let branch = format!("harness/policy-{}-{n}", kind.as_str());
+            let all: Vec<PastPr> = target.prs.iter().chain(&opened).cloned().collect();
+            if !pr.labels.iter().any(|l| l == change::AUTO_MERGED_LABEL)
+                || !auto_merge.iter().any(|listed| listed == kind.as_str())
+                || change::suspended(kind, &all)
+                || known(&opened, &branch, &|t| t.fingerprints.contains(&fingerprint))
+            {
+                continue;
+            }
+            let new = CodePr {
+                tag: "policy",
+                branch,
+                title: format!("Stop agent merges of {}: #{n} was reverted", kind.as_str()),
+                body: change::render_policy_body(kind, pr, reverted_by),
+                label: change::POLICY_LABEL,
+                trailer: change::policy_trailer(kind, n),
+            };
+            (fingerprint, new, CodeChange::NoAutoMerge(kind))
+        } else {
+            let (Some(merged_at), false) = (pr.merged_at, kind == ChangeKind::StaleRemoval) else {
+                continue;
+            };
+            let fingerprint = trailer.fingerprints.first().cloned().unwrap_or_default();
+            let (before, after) = effect::windows(
+                &records,
+                target.project,
+                &trailer.fingerprints,
+                merged_at,
+                input.now,
+            );
+            let verdict = effect::verdict(before, after, input.now - merged_at);
+            log.add(
+                "effect",
+                &fingerprint,
+                format!(
+                    "#{n}: {} (before {} of {} sessions, after {} of {})",
+                    verdict.as_str(),
+                    before.hits,
+                    before.sessions,
+                    after.hits,
+                    after.sessions
+                ),
+            );
+            let branch = format!("harness/revert-{n}");
+            if verdict != Verdict::DidNotHelp || known(&opened, &branch, &|t| t.reverts == Some(n))
+            {
+                continue;
+            }
+            let new = CodePr {
+                tag: "revert",
+                branch,
+                title: format!("Revert harness PR #{n}: it did not help"),
+                body: change::render_revert_body(pr, sha, before, after),
+                label: change::REVERT_LABEL,
+                trailer: change::revert_trailer(n),
+            };
+            (fingerprint, new, CodeChange::Revert(sha))
+        };
+        if input.dry_run {
+            log.add("would open", &fingerprint, new.title);
+            continue;
+        }
+        match open_code_pr(input, run, target, new, change) {
+            Ok((url, pr)) => {
+                log.add("opened", &fingerprint, url);
+                opened.push(pr);
+            }
+            Err(e) => log.add("failed", &fingerprint, format!("{e:#}")),
+        }
+    }
+    for line in change::kind_counts(target.prs, &undone) {
+        log.add("counts", "", line);
+    }
+    opened
+}
+
+/// Step 7 for one pull request opened tonight: ask GitHub to merge it and say the agent did.
+fn merge(run: &mut Runner, slug: &str, url: &str) -> anyhow::Result<u64> {
+    let number = github::pr_number(url).context("the pull request URL has no number")?;
+    github::ensure_labels(run, slug, &[change::AUTO_MERGED_LABEL]).context("gh label create")?;
+    github::merge_auto(run, slug, number).context("gh pr merge")?;
+    github::add_label(run, slug, number, change::AUTO_MERGED_LABEL).context("gh pr edit")?;
+    Ok(number)
 }
 
 /// What the harness files of a clone point at.
@@ -332,16 +548,17 @@ fn scan(run: &mut Runner, repo: &Path) -> anyhow::Result<Scan> {
     Ok(found)
 }
 
-/// Step 5: at most one `find-stale` run, and at most one pull request from it. Returns how many
-/// pull requests it opened.
+/// Step 5: at most one `find-stale` run, and at most one pull request from it, which the agent
+/// merges if the repo opted in (step 7). Returns how many pull requests it opened.
 fn staleness(
     input: &NightlyInput,
     run: &mut Runner,
     engine: &mut RunSkill,
     target: &Target,
+    work: &Work,
+    auto_merge: &[String],
     log: &mut Log,
 ) -> anyhow::Result<usize> {
-    let work = fresh_clone(input, run, target.origin, "stale")?;
     let found = scan(run, &work.0.join("repo"))?;
     log.add(
         "scanned",
@@ -371,8 +588,28 @@ fn staleness(
         }
         let (what, detail) = carry_out(&work.0, input, run, engine, target, &Job::Stale(dead))
             .unwrap_or_else(|e| ("failed", format!("{e:#}")));
-        log.add(what, &fingerprint, detail);
-        return Ok(usize::from(what == "opened"));
+        log.add(what, &fingerprint, detail.clone());
+        if what != "opened" {
+            return Ok(0);
+        }
+        let check = MergeCheck {
+            kind: ChangeKind::StaleRemoval,
+            auto_merge,
+            eligible: (input.eligible)(ChangeKind::StaleRemoval),
+            removed_at: dead.removed_by.date,
+            now: input.now,
+            prs: target.prs,
+        };
+        if change::may_merge(&check) {
+            match merge(run, target.slug, &detail) {
+                Ok(number) => {
+                    let detail = format!("#{number} merges once GitHub's own requirements are met");
+                    log.add("merged", &fingerprint, detail)
+                }
+                Err(e) => log.add("failed", &fingerprint, format!("{e:#}")),
+            }
+        }
+        return Ok(1);
     }
     Ok(0)
 }
@@ -473,7 +710,7 @@ fn carry_out(
         head: &branch,
         title: &title,
         body_file: &body_file,
-        kind,
+        label: &github::kind_label(kind),
     };
     let url = github::create_pr(run, target.slug, &pr).context("gh pr create")?;
     Ok(("opened", url))
@@ -549,7 +786,7 @@ mod tests {
             }
         }
 
-        /// A night's actions without the staleness scan's count line.
+        /// A night's actions without the two kinds of count line.
         fn night(
             &self,
             now: &str,
@@ -558,7 +795,7 @@ mod tests {
             engine: &mut RunSkill,
         ) -> Vec<(&'static str, String)> {
             let mut actions = self.night_all(now, flags, eligible, engine);
-            actions.retain(|(what, _)| *what != "scanned");
+            actions.retain(|(what, _)| !["scanned", "counts"].contains(what));
             actions
         }
 
@@ -566,8 +803,48 @@ mod tests {
         fn push(&self, date: &str, message: &str, edit: impl FnOnce(&Path)) {
             edit(&self.checkout);
             testing::commit_at(&self.checkout, date, message);
+            self.send();
+        }
+
+        fn send(&self) {
             let origin = self.origin.to_string_lossy();
             testing::git(&self.checkout, &["push", "-q", &origin, "main"]);
+        }
+
+        /// The repo's committed config lets the agent merge `kinds`.
+        fn opt_in(&self, kinds: &str) {
+            self.push("2026-11-21T10:00:00Z", "let the agent merge", |repo| {
+                let config =
+                    format!("project = \"acme-shop\"\n\n[slow_lane]\nauto_merge = [{kinds}]\n");
+                std::fs::write(repo.join(".harness/config.toml"), config).unwrap();
+            });
+        }
+
+        /// `total` sessions recorded on `day`, the first `hits` of them with a repeated failure.
+        fn sessions(&self, day: &str, total: usize, hits: usize) {
+            for i in 0..total {
+                let signals = vec![Signal {
+                    kind: SignalKind::RepeatedToolFailure,
+                    fingerprint: FINGERPRINT.into(),
+                    count: 2,
+                    example: "cargo test -p orders --features postgres".into(),
+                }];
+                let record = SessionSignals {
+                    session_id: format!("{day}-{i:02}"),
+                    project: "acme-shop".into(),
+                    from_offset: 0,
+                    at: format!("{day}T12:00:00Z").parse().unwrap(),
+                    user_prompts: 4,
+                    signals: if i < hits { signals } else { vec![] },
+                };
+                signal_files::write(&self.home.signals_dir(), &record).unwrap();
+            }
+        }
+
+        fn creates(&self) -> Vec<Vec<String>> {
+            let calls = self.gh_calls.borrow();
+            let creates = calls.iter().filter(|c| c[..2] == ["pr", "create"]);
+            creates.cloned().collect()
         }
 
         /// Runs the repo at `now`. `gh` is a closure; `git` is the real one, with the GitHub
@@ -1391,6 +1668,362 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
                 "scanned",
                 "path references: 4, missing: 1, removed by git: 0".to_string()
             )]
+        );
+    }
+
+    const PR_URL: &str = "https://github.com/acme/shop/pull/15";
+
+    /// One pull request as `gh pr list` prints it, with a trailer for `kind`.
+    fn pr_json(number: u64, state: &str, kind: &str, fingerprint: &str) -> serde_json::Value {
+        let body = change::trailer_line(&change::Trailer {
+            v: 1,
+            kind: kind.into(),
+            fingerprints: vec![fingerprint.into()],
+            sessions: vec![],
+            reverts: None,
+        });
+        json!({"number": number, "title": format!("Proposal {number}"), "state": state,
+               "headRefName": format!("harness/{number:08}"), "mergedAt": null, "mergeCommit": null,
+               "labels": [{"name": "harness"}], "body": body, "comments": []})
+    }
+
+    fn merged(
+        mut pr: serde_json::Value,
+        sha: &str,
+        at: &str,
+        labels: &[&str],
+    ) -> serde_json::Value {
+        pr["mergedAt"] = json!(at);
+        pr["mergeCommit"] = json!({"oid": sha});
+        pr["labels"] = labels.iter().map(|name| json!({"name": name})).collect();
+        pr
+    }
+
+    #[test]
+    fn an_opted_in_stale_removal_is_merged_and_labelled() {
+        let world = world_with_a_dead_reference("2026-11-20T10:00:00Z");
+        world.opt_in("\"stale-removal\"");
+        assert_eq!(
+            world.tonight(&mut deletes_line(SEED_RULE)),
+            [
+                ("opened", PR_URL.to_string()),
+                (
+                    "merged",
+                    "#15 merges once GitHub's own requirements are met".to_string()
+                )
+            ]
+        );
+        let calls = world.gh_calls.borrow();
+        assert_eq!(
+            calls[calls.len() - 2..],
+            [
+                vec![
+                    "pr",
+                    "merge",
+                    "15",
+                    "--repo",
+                    "acme/shop",
+                    "--auto",
+                    "--squash"
+                ],
+                vec![
+                    "pr",
+                    "edit",
+                    "15",
+                    "--repo",
+                    "acme/shop",
+                    "--add-label",
+                    "harness:auto-merged"
+                ],
+            ]
+        );
+        assert!(!calls.iter().flatten().any(|arg| arg == "--admin"));
+    }
+
+    #[test]
+    fn a_repo_that_did_not_opt_in_merges_nothing() {
+        let world = world_with_a_dead_reference("2026-11-20T10:00:00Z");
+        assert_eq!(
+            world.tonight(&mut deletes_line(SEED_RULE)),
+            [("opened", PR_URL.to_string())]
+        );
+        assert_eq!(world.gh_asked("merge"), 0);
+
+        // Opted in, but the kind has no eval pass: opened with the flag, and still not merged.
+        let unpassed = world_with_a_dead_reference("2026-11-20T10:00:00Z");
+        unpassed.opt_in("\"stale-removal\"");
+        assert_eq!(
+            unpassed.night(NOW, (false, true), &|_| false, &mut deletes_line(SEED_RULE)),
+            [("opened", PR_URL.to_string())]
+        );
+        assert_eq!(unpassed.gh_asked("merge"), 0);
+    }
+
+    #[test]
+    fn an_addition_is_never_merged_even_if_listed() {
+        let world = World::new();
+        world.opt_in("\"agents-rule-add\", \"stale-removal\"");
+        world.seen_in(&["3f9a1c2e", "b71d0a44"], FINGERPRINT);
+        assert_eq!(
+            world.tonight(&mut adds_rule_21),
+            [("opened", PR_URL.to_string())]
+        );
+        assert_eq!(world.gh_asked("merge"), 0);
+    }
+
+    /// A repo where #12 added rule 21 on 2026-11-10 and the friction was in 6 of 12 sessions
+    /// before that. Returns the world and #12 as `gh` lists it.
+    fn world_with_a_merged_proposal() -> (World, serde_json::Value) {
+        let world = World::new();
+        world.push(
+            "2026-11-10T08:30:00Z",
+            "Add the db feature rule (#12)",
+            |repo| {
+                std::fs::write(repo.join("AGENTS.md"), format!("{RULES}{RULE_21}\n")).unwrap();
+            },
+        );
+        let sha = git_out(&world.checkout, &["rev-parse", "HEAD"]);
+        world.sessions("2026-11-05", 12, 6);
+        let pr = merged(
+            pr_json(12, "MERGED", "agents-rule-add", FINGERPRINT),
+            &sha,
+            "2026-11-10T08:30:00Z",
+            &["harness", "harness:agents-rule-add"],
+        );
+        (world, pr)
+    }
+
+    #[test]
+    fn a_merged_change_that_did_not_help_gets_one_revert_pr() {
+        let (mut world, pr) = world_with_a_merged_proposal();
+        world.sessions("2026-11-20", 20, 10);
+        world.listed = json!([pr]).to_string();
+        let effect = (
+            "effect",
+            "#12: did-not-help (before 6 of 12 sessions, after 10 of 20)".to_string(),
+        );
+        let title = "Revert harness PR #12: it did not help";
+        assert_eq!(
+            world.night(NOW, (true, false), &|_| true, &mut never),
+            [effect.clone(), ("would open", title.to_string())]
+        );
+        assert_eq!(world.branches(), "main");
+
+        assert_eq!(
+            world.tonight(&mut never),
+            [effect.clone(), ("opened", PR_URL.to_string())]
+        );
+        assert_eq!(world.branches(), "harness/revert-12\nmain");
+        assert_eq!(
+            git_out(
+                &world.origin,
+                &["diff", "--numstat", "main", "harness/revert-12"]
+            ),
+            "0\t1\tAGENTS.md"
+        );
+        let creates = world.creates();
+        assert_eq!(creates.len(), 1);
+        assert_eq!(
+            creates[0][6..10],
+            ["--head", "harness/revert-12", "--title", title]
+        );
+        assert_eq!(
+            creates[0][12..],
+            ["--label", "harness", "--label", "harness:revert"]
+        );
+        let body = world.bodies.borrow()[0].clone();
+        assert!(body.contains("it showed up in 6 of 12 sessions"), "{body}");
+        assert!(body.ends_with(
+            "<!-- harness {\"v\":1,\"kind\":\"revert\",\"fingerprints\":[],\"sessions\":[],\"reverts\":12} -->\n"
+        ));
+        assert_eq!(world.work_left(), 0);
+
+        // The next night GitHub lists the revert pull request, so it is not opened again.
+        let revert = json!({"number": 15, "title": title, "state": "OPEN", "headRefName": "harness/other",
+            "mergedAt": null, "mergeCommit": null, "labels": [{"name": "harness"}, {"name": "harness:revert"}],
+            "body": body, "comments": []});
+        world.listed = json!([pr, revert]).to_string();
+        assert_eq!(
+            world.night(
+                "2026-12-03T03:00:00Z",
+                (false, false),
+                &|_| true,
+                &mut never
+            ),
+            [effect]
+        );
+        assert_eq!(world.creates().len(), 1);
+    }
+
+    #[test]
+    fn every_verdict_is_logged() {
+        let (mut world, pr) = world_with_a_merged_proposal();
+        world.listed = json!([pr]).to_string();
+        let effect_on = |world: &World, now: &str| {
+            let actions = world.night_all(now, (false, false), &|_| true, &mut never);
+            let effects: Vec<_> = actions.iter().filter(|a| a.0 == "effect").collect();
+            assert_eq!(effects.len(), 1, "{actions:?}");
+            effects[0].1.clone()
+        };
+        assert_eq!(
+            effect_on(&world, "2026-11-20T03:00:00Z"),
+            "#12: too-early (before 6 of 12 sessions, after 0 of 0)"
+        );
+        world.sessions("2026-11-20", 9, 9);
+        assert_eq!(
+            effect_on(&world, NOW),
+            "#12: too-early (before 6 of 12 sessions, after 9 of 9)"
+        );
+        assert_eq!(
+            effect_on(&world, "2026-12-26T03:00:00Z"),
+            "#12: not-enough-data (before 6 of 12 sessions, after 9 of 9)"
+        );
+        world.sessions("2026-11-21", 11, 0);
+        assert_eq!(
+            effect_on(&world, NOW),
+            "#12: unclear (before 6 of 12 sessions, after 9 of 20)"
+        );
+        world.sessions("2026-11-22", 20, 0);
+        assert_eq!(
+            effect_on(&world, NOW),
+            "#12: helped (before 6 of 12 sessions, after 9 of 40)"
+        );
+        assert_eq!(world.creates().len(), 0, "only did-not-help acts");
+    }
+
+    /// A repo that opted in, where the agent merged #9 (a removal) and a person reverted it,
+    /// and which has a dead reference waiting tonight. Returns the world and #9 as `gh` lists it.
+    fn world_with_an_undone_agent_merge() -> (World, serde_json::Value) {
+        let world = world_with_a_dead_reference("2026-11-20T10:00:00Z");
+        world.opt_in("\"stale-removal\"");
+        world.push("2026-11-22T10:00:00Z", "Remove a stale rule (#9)", |repo| {
+            let rules = seed_rules("").replace("3. **NEVER commit secrets.**\n", "");
+            std::fs::write(repo.join("AGENTS.md"), rules).unwrap();
+        });
+        let sha = git_out(&world.checkout, &["rev-parse", "HEAD"]);
+        testing::git(&world.checkout, &["revert", "--no-edit", &sha]);
+        world.send();
+        let pr = merged(
+            pr_json(
+                9,
+                "MERGED",
+                "stale-removal",
+                "stale:AGENTS.md:scripts/old.sh",
+            ),
+            &sha,
+            "2026-11-22T10:00:00Z",
+            &["harness", "harness:stale-removal", "harness:auto-merged"],
+        );
+        (world, pr)
+    }
+
+    #[test]
+    fn an_undone_agent_merge_opens_a_policy_pr() {
+        let (mut world, pr) = world_with_an_undone_agent_merge();
+        world.listed = json!([pr]).to_string();
+        assert_eq!(
+            world.tonight(&mut deletes_line(SEED_RULE)),
+            [
+                ("opened", PR_URL.to_string()),
+                ("opened", PR_URL.to_string())
+            ]
+        );
+        let creates = world.creates();
+        assert_eq!(creates.len(), 2);
+        assert_eq!(
+            creates[0][6..10],
+            [
+                "--head",
+                "harness/policy-stale-removal-9",
+                "--title",
+                "Stop agent merges of stale-removal: #9 was reverted"
+            ]
+        );
+        assert_eq!(
+            creates[0][12..],
+            ["--label", "harness", "--label", "harness:policy"]
+        );
+        assert!(world.bodies.borrow()[0].ends_with(
+            "<!-- harness {\"v\":1,\"kind\":\"policy\",\"fingerprints\":[\"policy:stale-removal:#9\"],\"sessions\":[]} -->\n"
+        ));
+        let branch = "harness/policy-stale-removal-9";
+        assert_eq!(
+            git_out(&world.origin, &["diff", "--numstat", "main", branch]),
+            "1\t1\t.harness/config.toml"
+        );
+        assert_eq!(
+            git_out(
+                &world.origin,
+                &["show", &format!("{branch}:.harness/config.toml")]
+            ),
+            "project = \"acme-shop\"\n\n[slow_lane]\nauto_merge = []"
+        );
+        assert_eq!(creates[1][7], "harness/aa1c2d01", "tonight's staleness PR");
+        assert_eq!(world.gh_asked("merge"), 0, "the right is suspended");
+
+        // While that policy pull request is open, nothing more is opened about #9 and nothing
+        // of the kind is merged.
+        let policy = json!({"number": 20, "title": "Stop agent merges", "state": "OPEN",
+            "headRefName": branch, "mergedAt": null, "mergeCommit": null,
+            "labels": [{"name": "harness"}, {"name": "harness:policy"}],
+            "body": world.bodies.borrow()[0], "comments": []});
+        world.listed = json!([pr, policy]).to_string();
+        let fresh = world_with_an_undone_agent_merge().0;
+        let fresh = World {
+            listed: world.listed.clone(),
+            ..fresh
+        };
+        assert_eq!(
+            fresh.tonight(&mut deletes_line(SEED_RULE)),
+            [("opened", PR_URL.to_string())]
+        );
+        assert_eq!((fresh.creates().len(), fresh.gh_asked("merge")), (1, 0));
+    }
+
+    #[test]
+    fn a_closed_policy_pr_restores_the_right() {
+        let (mut world, pr) = world_with_an_undone_agent_merge();
+        let mut policy = pr_json(20, "CLOSED", "policy", "policy:stale-removal:#9");
+        policy["labels"] = json!([{"name": "harness"}, {"name": "harness:policy"}]);
+        world.listed = json!([pr, policy]).to_string();
+        assert_eq!(
+            world.tonight(&mut deletes_line(SEED_RULE)),
+            [
+                ("opened", PR_URL.to_string()),
+                (
+                    "merged",
+                    "#15 merges once GitHub's own requirements are met".to_string()
+                )
+            ]
+        );
+        assert_eq!(world.creates().len(), 1, "no second policy pull request");
+    }
+
+    #[test]
+    fn the_run_prints_counts_per_kind() {
+        let (mut world, undone) = world_with_an_undone_agent_merge();
+        world.listed = json!([
+            undone,
+            pr_json(10, "CLOSED", "stale-removal", STALE),
+            pr_json(11, "OPEN", "agents-rule-add", "bash:a:x"),
+            pr_json(12, "CLOSED", "agents-rule-add", "bash:b:x"),
+            pr_json(13, "MERGED", "agents-rule-add", "bash:c:x"),
+            pr_json(20, "CLOSED", "policy", "policy:stale-removal:#9"),
+        ])
+        .to_string();
+        let actions = world.night_all(NOW, (false, false), &|_| true, &mut never);
+        let counts: Vec<&str> = actions
+            .iter()
+            .filter(|a| a.0 == "counts")
+            .map(|a| a.1.as_str())
+            .collect();
+        assert_eq!(
+            counts,
+            [
+                "agents-rule-add: 1 open, 1 merged, 1 closed unmerged, 0 reverted",
+                "policy: 0 open, 0 merged, 1 closed unmerged, 0 reverted",
+                "stale-removal: 0 open, 1 merged, 1 closed unmerged, 1 reverted"
+            ]
         );
     }
 

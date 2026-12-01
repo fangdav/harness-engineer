@@ -78,6 +78,42 @@ pub fn commit_and_push(
     git(run, repo, &["checkout", "--quiet", "-b", branch])?;
     git(run, repo, &["add", "-A"])?;
     git(run, repo, &["commit", "--quiet", "-m", message])?;
+    push_branch(run, repo, branch)
+}
+
+/// Reverts commit `sha` on a new `branch` and pushes it, as `commit_and_push` does. The revert
+/// counts as a network command: in a clone made without blobs, git fetches the ones it needs.
+pub fn revert_and_push(
+    run: &mut Runner,
+    repo: &Path,
+    branch: &str,
+    sha: &str,
+) -> anyhow::Result<()> {
+    // The hash came from GitHub's JSON; anything else could be read by git as an option.
+    if sha.is_empty() || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
+        bail!("{sha} is not a commit hash");
+    }
+    git(run, repo, &["checkout", "--quiet", "-b", branch])?;
+    network(run, Some(repo), &["revert", "--no-edit", sha])?;
+    push_branch(run, repo, branch)
+}
+
+/// Each commit on the clone's branch whose message says it reverts another, as (hash, message).
+pub fn revert_commits(run: &mut Runner, repo: &Path) -> anyhow::Result<Vec<(String, String)>> {
+    let said = ["--fixed-strings", "--grep", "This reverts commit "];
+    let out = git(
+        run,
+        repo,
+        &["log", said[0], said[1], said[2], "--format=%H%x1f%B%x1e"],
+    )?;
+    Ok(out
+        .split('\x1e')
+        .filter_map(|commit| commit.trim().split_once('\x1f'))
+        .map(|(hash, message)| (hash.to_string(), message.to_string()))
+        .collect())
+}
+
+fn push_branch(run: &mut Runner, repo: &Path, branch: &str) -> anyhow::Result<()> {
     let head = format!("refs/heads/{branch}");
     let on_remote = network(run, Some(repo), &["ls-remote", "origin", &head])?;
     if !on_remote.is_empty() {
@@ -336,6 +372,14 @@ mod tests {
         )
         .unwrap();
         removed_by(&mut record, Path::new("/work/repo"), "scripts/seed.sh").unwrap();
+        revert_commits(&mut record, Path::new("/work/repo")).unwrap();
+        revert_and_push(
+            &mut record,
+            Path::new("/work/repo"),
+            "harness/revert-12",
+            "4c1d9e0f",
+        )
+        .unwrap();
 
         let guarded = [
             "GIT_TERMINAL_PROMPT=0",
@@ -360,6 +404,10 @@ mod tests {
                 "-C /work/repo ls-remote origin refs/heads/harness/abcd1234",
                 "-C /work/repo push --quiet origin --delete refs/heads/harness/abcd1234",
                 "-C /work/repo push --quiet origin refs/heads/harness/abcd1234",
+                "-C /work/repo revert --no-edit 4c1d9e0f",
+                "-C /work/repo ls-remote origin refs/heads/harness/revert-12",
+                "-C /work/repo push --quiet origin --delete refs/heads/harness/revert-12",
+                "-C /work/repo push --quiet origin refs/heads/harness/revert-12",
             ]
         );
         let local: Vec<String> = local
@@ -376,9 +424,54 @@ mod tests {
                 "checkout --quiet",
                 "add -A",
                 "commit --quiet",
-                "log --diff-filter=D"
+                "log --diff-filter=D",
+                "log --fixed-strings",
+                "checkout --quiet"
             ]
         );
+    }
+
+    #[test]
+    fn a_merge_commit_can_be_reverted_onto_a_branch_and_a_revert_is_seen() {
+        let dir = tempfile::tempdir().unwrap();
+        let (checkout, origin) = checkout_with_origin(dir.path(), &[("AGENTS.md", RULES)]);
+        std::fs::write(
+            checkout.join("AGENTS.md"),
+            format!("{RULES}2. Seed first.\n"),
+        )
+        .unwrap();
+        commit_at(&checkout, "2026-11-10T08:30:00Z", "Add the seed rule (#12)");
+        let merge = git_out(&checkout, &["rev-parse", "HEAD"]);
+        git(&checkout, &["push", "-q", "origin", "main"]);
+
+        let repo = dir.path().join("work/repo");
+        clone(&mut run, &origin.to_string_lossy(), &repo).unwrap();
+        assert_eq!(revert_commits(&mut run, &repo).unwrap(), vec![]);
+        revert_and_push(&mut run, &repo, "harness/revert-12", &merge).unwrap();
+        assert_eq!(
+            git_out(&origin, &["diff", "--numstat", "main", "harness/revert-12"]),
+            "0\t1\tAGENTS.md"
+        );
+        assert_eq!(
+            git_out(&origin, &["log", "--format=%s", "-1", "harness/revert-12"]),
+            "Revert \"Add the seed rule (#12)\""
+        );
+
+        // Someone merges that revert: the default branch now says the merge was undone.
+        git(&checkout, &["pull", "-q", "origin", "harness/revert-12"]);
+        git(&checkout, &["push", "-q", "origin", "main"]);
+        let again = dir.path().join("work/again");
+        clone(&mut run, &origin.to_string_lossy(), &again).unwrap();
+        let reverts = revert_commits(&mut run, &again).unwrap();
+        assert_eq!(reverts.len(), 1);
+        assert_eq!(
+            reverts[0].1,
+            format!("Revert \"Add the seed rule (#12)\"\n\nThis reverts commit {merge}.")
+        );
+        assert_eq!(reverts[0].0, git_out(&origin, &["rev-parse", "main"]));
+
+        let err = revert_and_push(&mut run, &again, "harness/x", "--abort").unwrap_err();
+        assert_eq!(err.to_string(), "--abort is not a commit hash");
     }
 
     #[test]

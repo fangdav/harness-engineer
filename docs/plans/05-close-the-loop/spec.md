@@ -124,6 +124,8 @@ Made on 2026-12-02 under the owner's standing instruction of 2026-12-01. "(was Q
 | 5 | Where the suspended state lives | **On GitHub: an open `harness:policy` PR.** No local file. | Every laptop sees the same answer, and the way to overrule it is the way teams already overrule things: close the PR. |
 | 6 | A 7-day wait before a removing commit counts | **Yes.** | The person who deleted the file may be about to fix the docs in their own follow-up. Racing them makes noise. |
 | 7 | Is the effect computed from one laptop's sessions or the team's? | **This laptop's**, because signals are local in v1 (03 decision 3). | Two laptops may reach different verdicts; the revert PR's trailer means at most one is opened. Team-wide rates arrive with the server table, when it is needed. |
+| 8 | 2026-12-02: how many policy PRs, and how a later run knows one was opened | **One per undone agent merge: the trailer fingerprint is `policy:<kind>:#<undone PR>`.** No new one is opened for a kind while one is open. | A policy PR closed unmerged means the team kept the right after seeing that one revert. A fingerprint of the kind alone would then hide every later revert of the same kind for good. Tested by `an_undone_agent_merge_opens_a_policy_pr` and `a_closed_policy_pr_restores_the_right` (`crates/harness-cli/src/slow_lane/nightly.rs`). |
+| 9 | 2026-12-02: a merged signal-driven change that someone already reverted | **No verdict and no revert PR.** | The change is no longer in the repo, so its after window measures nothing, and a second revert would re-apply nothing useful. |
 
 ## 10. Not verified
 

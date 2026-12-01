@@ -2,9 +2,10 @@
 //! the engine's reply protocol; and the pull request body. Pure: no files, no git, no model.
 
 use crate::{
+    effect::{self, Window},
     frontmatter, secrets,
     signals::{BAR_DAYS, Candidate, SignalKind},
-    stale::DeadRef,
+    stale::{self, DeadRef},
 };
 use chrono::{DateTime, Duration, Utc};
 use regex::Regex;
@@ -34,6 +35,10 @@ impl ChangeKind {
             ChangeKind::AgentsRuleAdd => "agents-rule-add",
             ChangeKind::StaleRemoval => "stale-removal",
         }
+    }
+
+    pub fn parse(name: &str) -> Option<ChangeKind> {
+        ChangeKind::ALL.into_iter().find(|k| k.as_str() == name)
     }
 
     /// The most lines a change of this kind may add or, for a removal, delete.
@@ -484,6 +489,137 @@ pub fn render_stale_body(dead: &DeadRef, checked: &Checked, passed: bool) -> Str
         reverts: None,
     };
     body(passed, &why, &what_changed(checked), &trailer)
+}
+
+/// The body of the pull request that reverts a merged change the signals say did not help
+/// (05 spec §4). `pr` is the merged pull request; its title is text a person may have edited.
+pub fn render_revert_body(pr: &PastPr, merge_sha: &str, before: Window, after: Window) -> String {
+    let n = pr.number;
+    let why = format!(
+        "#{n} (\"{}\") was merged to stop a problem that kept coming back, and it is coming back as often as before. \
+         In the {} days before the merge it showed up in {} of {} sessions. Since the merge it showed up in {} of {}.",
+        plain(&pr.title, TITLE_CHARS),
+        effect::BEFORE_DAYS,
+        before.hits,
+        before.sessions,
+        after.hits,
+        after.sessions,
+    );
+    let what = format!(
+        "Reverted the one commit of #{n} (`{}`), made by `git revert` with no model involved.",
+        merge_sha.get(..7).unwrap_or(merge_sha)
+    );
+    body(true, &why, &what, &revert_trailer(n))
+}
+
+/// Names the pull request a revert undoes, so it is opened once.
+pub fn revert_trailer(reverts: u64) -> Trailer {
+    Trailer {
+        v: 1,
+        kind: "revert".into(),
+        fingerprints: vec![],
+        sessions: vec![],
+        reverts: Some(reverts),
+    }
+}
+
+pub const AUTO_MERGED_LABEL: &str = "harness:auto-merged";
+pub const REVERT_LABEL: &str = "harness:revert";
+pub const POLICY_LABEL: &str = "harness:policy";
+
+/// What the trailer of a policy pull request carries: the kind it would switch off, and the
+/// undone pull request that is its evidence. One undone merge gets one policy pull request.
+pub fn policy_fingerprint(kind: ChangeKind, undone: u64) -> String {
+    format!("policy:{}:#{undone}", kind.as_str())
+}
+
+/// The body of the pull request that takes `kind` off the repo's `auto_merge` list after a
+/// person undid one of the agent's merges (05 spec §5).
+pub fn render_policy_body(kind: ChangeKind, undone: &PastPr, reverted_by: &str) -> String {
+    let (kind_name, n) = (kind.as_str(), undone.number);
+    let why = format!(
+        "The agent merged #{n} (\"{}\") by itself, as a `{kind_name}`. Commit `{}` on the default branch then reverted it.",
+        plain(&undone.title, TITLE_CHARS),
+        reverted_by.get(..7).unwrap_or(reverted_by),
+    );
+    let what = format!(
+        "Removed `{kind_name}` from `auto_merge` in `.harness/config.toml`. \
+         Merge this and the agent stops merging that kind of change; it will still open them for a person. \
+         Close this without merging and the agent keeps the right. While this is open, the agent merges none."
+    );
+    body(true, &why, &what, &policy_trailer(kind, n))
+}
+
+pub fn policy_trailer(kind: ChangeKind, undone: u64) -> Trailer {
+    Trailer {
+        v: 1,
+        kind: "policy".into(),
+        fingerprints: vec![policy_fingerprint(kind, undone)],
+        sessions: vec![],
+        reverts: None,
+    }
+}
+
+/// Everything the agent's right to merge one pull request rests on (03 spec §10).
+pub struct MergeCheck<'a> {
+    pub kind: ChangeKind,
+    /// `auto_merge` from the repo's committed `.harness/config.toml`.
+    pub auto_merge: &'a [String],
+    pub eligible: bool,
+    /// When the commit that removed the dead path was made.
+    pub removed_at: DateTime<Utc>,
+    pub now: DateTime<Utc>,
+    pub prs: &'a [PastPr],
+}
+
+/// True while an open policy pull request names `kind`: the team has not yet said whether the
+/// agent keeps the right to merge it (05 spec §5).
+pub fn suspended(kind: ChangeKind, prs: &[PastPr]) -> bool {
+    let policy = format!("policy:{}:", kind.as_str());
+    prs.iter().any(|pr| {
+        pr.state == PrState::Open
+            && pr.labels.iter().any(|label| label == POLICY_LABEL)
+            && pr
+                .trailer
+                .as_ref()
+                .is_some_and(|t| t.fingerprints.iter().any(|f| f.starts_with(&policy)))
+    })
+}
+
+/// True only when every condition holds. In v1 only a deletion may be merged without a person.
+pub fn may_merge(check: &MergeCheck) -> bool {
+    let kind_name = check.kind.as_str();
+    check.kind == ChangeKind::StaleRemoval
+        && check.auto_merge.iter().any(|listed| listed == kind_name)
+        && check.eligible
+        && check.now - check.removed_at >= Duration::days(stale::REMOVAL_AGE_DAYS)
+        && !suspended(check.kind, check.prs)
+}
+
+/// One line per kind of harness pull request: how the team has judged them so far (05 spec §6).
+/// `reverted` holds the numbers of merged pull requests that a later commit undid.
+pub fn kind_counts(prs: &[PastPr], reverted: &[u64]) -> Vec<String> {
+    let mut by_kind: std::collections::BTreeMap<&str, [usize; 4]> = Default::default();
+    for pr in prs {
+        let Some(trailer) = &pr.trailer else {
+            continue;
+        };
+        let counts = by_kind.entry(&trailer.kind).or_default();
+        match pr.state {
+            PrState::Open => counts[0] += 1,
+            PrState::Merged => counts[1] += 1,
+            PrState::Closed => counts[2] += 1,
+        }
+        counts[3] += usize::from(pr.state == PrState::Merged && reverted.contains(&pr.number));
+    }
+    by_kind
+        .into_iter()
+        .map(|(kind, [open, merged, closed, reverted])| {
+            format!(
+                "{kind}: {open} open, {merged} merged, {closed} closed unmerged, {reverted} reverted"
+            )
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -1152,6 +1288,173 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
             what_changed(&checked(ChangeKind::StaleRemoval, "AGENTS.md", 0, 2)),
             "Deleted one instruction from `AGENTS.md` (+0 −2):\n\n> x\n> x"
         );
+    }
+
+    fn labelled(
+        number: u64,
+        state: PrState,
+        kind: &str,
+        fingerprint: &str,
+        labels: &[&str],
+    ) -> PastPr {
+        PastPr {
+            number,
+            state,
+            title: format!("Proposal {number}, cc @dana"),
+            head: format!("harness/{number}"),
+            last_comment: String::new(),
+            merged_at: None,
+            merge_commit: None,
+            labels: labels.iter().map(|l| l.to_string()).collect(),
+            trailer: Some(Trailer {
+                v: 1,
+                kind: kind.into(),
+                fingerprints: vec![fingerprint.into()],
+                sessions: vec![],
+                reverts: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn the_agent_merges_only_when_every_condition_holds() {
+        let now: DateTime<Utc> = "2026-12-02T03:00:00Z".parse().unwrap();
+        let listed = ["skill-add".to_string(), "stale-removal".to_string()];
+        let closed_policy = [labelled(
+            20,
+            PrState::Closed,
+            "policy",
+            "policy:stale-removal:#9",
+            &["harness", POLICY_LABEL],
+        )];
+        let all_true = || MergeCheck {
+            kind: ChangeKind::StaleRemoval,
+            auto_merge: &listed,
+            eligible: true,
+            removed_at: now - Duration::days(7),
+            now,
+            prs: &closed_policy,
+        };
+        assert!(may_merge(&all_true()));
+
+        assert!(!may_merge(&MergeCheck {
+            kind: ChangeKind::SkillAdd,
+            ..all_true()
+        }));
+        assert!(!may_merge(&MergeCheck {
+            auto_merge: &listed[..1],
+            ..all_true()
+        }));
+        assert!(!may_merge(&MergeCheck {
+            auto_merge: &[],
+            ..all_true()
+        }));
+        assert!(!may_merge(&MergeCheck {
+            eligible: false,
+            ..all_true()
+        }));
+        assert!(!may_merge(&MergeCheck {
+            removed_at: now - Duration::days(6),
+            ..all_true()
+        }));
+        let open = |fingerprint: &str, labels: &[&str]| {
+            [labelled(21, PrState::Open, "policy", fingerprint, labels)]
+        };
+        assert!(!may_merge(&MergeCheck {
+            prs: &open("policy:stale-removal:#9", &["harness", POLICY_LABEL]),
+            ..all_true()
+        }));
+        // An open policy PR about another kind, or a PR that only looks like one, suspends nothing.
+        assert!(may_merge(&MergeCheck {
+            prs: &open("policy:skill-add:#9", &["harness", POLICY_LABEL]),
+            ..all_true()
+        }));
+        assert!(may_merge(&MergeCheck {
+            prs: &open("policy:stale-removal:#9", &["harness"]),
+            ..all_true()
+        }));
+    }
+
+    #[test]
+    fn the_revert_and_policy_bodies_are_exactly_these() {
+        let merged = labelled(
+            12,
+            PrState::Merged,
+            "agents-rule-add",
+            "bash:cargo test:x",
+            &[],
+        );
+        let before = Window {
+            sessions: 12,
+            hits: 6,
+        };
+        let after = Window {
+            sessions: 20,
+            hits: 10,
+        };
+        assert_eq!(
+            render_revert_body(&merged, "4c1d9e0f55aa", before, after),
+            r#"## Why (evidence)
+#12 ("Proposal 12, cc dana") was merged to stop a problem that kept coming back, and it is coming back as often as before. In the 14 days before the merge it showed up in 6 of 12 sessions. Since the merge it showed up in 10 of 20.
+
+## What changed
+Reverted the one commit of #12 (`4c1d9e0`), made by `git revert` with no model involved.
+
+## How to undo
+Close this pull request. If it is already merged, revert its one commit: `gh pr view <number> --json mergeCommit`, then `git revert <that sha>`.
+
+<!-- harness {"v":1,"kind":"revert","fingerprints":[],"sessions":[],"reverts":12} -->
+"#
+        );
+        let undone = labelled(
+            9,
+            PrState::Merged,
+            "stale-removal",
+            "stale:AGENTS.md:a/b",
+            &[],
+        );
+        assert_eq!(
+            render_policy_body(ChangeKind::StaleRemoval, &undone, "0a1b2c3d4e5f"),
+            r#"## Why (evidence)
+The agent merged #9 ("Proposal 9, cc dana") by itself, as a `stale-removal`. Commit `0a1b2c3` on the default branch then reverted it.
+
+## What changed
+Removed `stale-removal` from `auto_merge` in `.harness/config.toml`. Merge this and the agent stops merging that kind of change; it will still open them for a person. Close this without merging and the agent keeps the right. While this is open, the agent merges none.
+
+## How to undo
+Close this pull request. If it is already merged, revert its one commit: `gh pr view <number> --json mergeCommit`, then `git revert <that sha>`.
+
+<!-- harness {"v":1,"kind":"policy","fingerprints":["policy:stale-removal:#9"],"sessions":[]} -->
+"#
+        );
+    }
+
+    #[test]
+    fn pull_requests_are_counted_per_kind() {
+        let prs = [
+            labelled(1, PrState::Open, "agents-rule-add", "a", &[]),
+            labelled(2, PrState::Merged, "agents-rule-add", "b", &[]),
+            labelled(3, PrState::Merged, "agents-rule-add", "c", &[]),
+            labelled(4, PrState::Closed, "agents-rule-add", "d", &[]),
+            labelled(5, PrState::Closed, "stale-removal", "e", &[]),
+            labelled(6, PrState::Merged, "stale-removal", "f", &[]),
+            PastPr {
+                trailer: None,
+                ..labelled(7, PrState::Open, "", "", &[])
+            },
+        ];
+        assert_eq!(
+            kind_counts(&prs, &[3, 6, 4]),
+            [
+                "agents-rule-add: 1 open, 2 merged, 1 closed unmerged, 1 reverted",
+                "stale-removal: 0 open, 1 merged, 1 closed unmerged, 1 reverted"
+            ]
+        );
+        assert_eq!(
+            ChangeKind::parse("stale-removal"),
+            Some(ChangeKind::StaleRemoval)
+        );
+        assert_eq!(ChangeKind::parse("policy"), None);
     }
 
     #[test]

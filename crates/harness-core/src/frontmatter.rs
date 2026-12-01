@@ -84,9 +84,61 @@ pub fn parse_project_config(text: &str) -> Result<String, String> {
         .ok_or_else(|| "missing `project = \"<slug>\"` in .harness/config.toml".into())
 }
 
+/// The change kinds a repo lets the agent merge: `[slow_lane] auto_merge` in its committed
+/// `.harness/config.toml`. A file that cannot be read this way lists none.
+pub fn auto_merge_kinds(text: &str) -> Vec<String> {
+    let Ok(doc) = text.parse::<toml_edit::DocumentMut>() else {
+        return Vec::new();
+    };
+    doc.get("slow_lane")
+        .and_then(|lane| lane.get("auto_merge"))
+        .and_then(|kinds| kinds.as_array())
+        .map(|kinds| {
+            kinds
+                .iter()
+                .filter_map(|kind| kind.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The config with `kind` taken off `auto_merge` and nothing else touched. None if it is not
+/// listed.
+pub fn without_auto_merge(text: &str, kind: &str) -> Option<String> {
+    let mut doc = text.parse::<toml_edit::DocumentMut>().ok()?;
+    let kinds = doc
+        .get_mut("slow_lane")?
+        .get_mut("auto_merge")?
+        .as_array_mut()?;
+    let listed = kinds.len();
+    kinds.retain(|listed| listed.as_str() != Some(kind));
+    (kinds.len() < listed).then(|| doc.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_merge_is_read_from_and_removed_in_the_repo_config() {
+        let config = "# acme\nproject = \"acme-shop\"\n\n[slow_lane]\nauto_merge = [\"stale-removal\", \"skill-add\"] # reviewed\n";
+        assert_eq!(auto_merge_kinds(config), ["stale-removal", "skill-add"]);
+        assert_eq!(
+            without_auto_merge(config, "stale-removal").as_deref(),
+            Some(
+                "# acme\nproject = \"acme-shop\"\n\n[slow_lane]\nauto_merge = [ \"skill-add\"] # reviewed\n"
+            )
+        );
+        assert_eq!(without_auto_merge(config, "agents-rule-add"), None);
+        for none in [
+            "project = \"acme-shop\"\n",
+            "[slow_lane]\nauto_merge = \"stale-removal\"\n",
+            "[slow_lane\n",
+        ] {
+            assert_eq!(auto_merge_kinds(none), Vec::<String>::new(), "{none}");
+            assert_eq!(without_auto_merge(none, "stale-removal"), None, "{none}");
+        }
+    }
 
     const SAMPLE: &str = "---\nname: example-join-keys\ndescription: \"The only working join: a.x = b.y; obvious keys return zero rows\"\nmetadata: \n  node_type: memory\n  type: project\n  originSessionId: 00000000-0000-0000-0000-000000000000\n  modified: 2026-09-09T12:55:58.367Z\n---\n\nBody line 1 with [[other-memory]].\n";
 

@@ -5,7 +5,7 @@ use crate::{
         engine::{self, EngineResult},
         git, github,
     },
-    daemon::state,
+    daemon::{signal_files, state},
     process::Runner,
     settings::{self, Home},
     slow_lane::{
@@ -179,6 +179,9 @@ pub fn nightly(
             all.push(action);
         }
     }
+    if !opts.dry_run {
+        signal_files::prune(&home.signals_dir(), now);
+    }
     Ok(Some(all))
 }
 
@@ -284,7 +287,22 @@ echo '{"type":"result","subtype":"success","is_error":false,"num_turns":2,"resul
         );
     }
 
+    /// `night_once`, tried again while the lock looks taken. Other tests start `git` from other
+    /// threads, and a child forked while the previous call still had the lock file open keeps
+    /// that lock until it execs, a moment after the call returned.
     fn night(home: &Home, repo: Option<&Path>) -> anyhow::Result<Option<Vec<Action>>> {
+        for _ in 0..100 {
+            match night_once(home, repo) {
+                Err(e) if e.to_string() == "another nightly run is going" => {
+                    std::thread::sleep(std::time::Duration::from_millis(20))
+                }
+                done => return done,
+            }
+        }
+        night_once(home, repo)
+    }
+
+    fn night_once(home: &Home, repo: Option<&Path>) -> anyhow::Result<Option<Vec<Action>>> {
         let opts = NightlyOpts {
             repo: repo.map(Path::to_path_buf),
             dry_run: false,
@@ -331,7 +349,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"num_turns":2,"resul
 
         let held = state::lock_named(&home, "nightly.lock").unwrap();
         assert_eq!(
-            night(&home, Some(&repo)).unwrap_err().to_string(),
+            night_once(&home, Some(&repo)).unwrap_err().to_string(),
             "another nightly run is going"
         );
         drop(held);

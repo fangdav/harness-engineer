@@ -1340,6 +1340,16 @@ Keep the order of the two tests as written: with no hits after the merge, `2 * a
 
 The revert PR and the policy PR are made by code alone. The policy PR edits `.harness/config.toml` with `toml_edit`; it is the one place the daemon changes a non-harness file, and it never goes through `change::check` because no model wrote it.
 
+*As built (2026-12-02):*
+- Each repo's run now starts with one read-only clone. Step 4 reads the revert commits and the committed `auto_merge` list from it, and the staleness run (step 5) is the last to use it. A revert PR and a policy PR each get their own fresh clone, like every other PR.
+- The undone-merge check is `effect::undone` (pure) over `git::revert_commits`, one `git log --grep` for the whole night, in place of the plan's `git::reverted` per PR.
+- A merged change that a later commit already reverted gets no verdict and no revert PR: there is nothing left to judge.
+- A policy PR's trailer fingerprint is `policy:<kind>:#<undone PR>`, so each undone merge opens one policy PR, once. No second policy PR is opened for a kind while one is open.
+- A revert PR and a policy PR are also skipped when a PR already sits on their branch (`harness/revert-<n>`, `harness/policy-<kind>-<n>`), so a PR whose body a person rewrote is never replaced.
+- `harness nightly` deletes signal records older than 90 days after the repos have run (03 §8, step 8), except with `--dry-run`.
+- The counts line groups by the trailer's kind, so `revert` and `policy` PRs are counted too. A PR with no trailer is not counted.
+- With `--allow-unpassed`, a staleness PR is opened but never merged: a merge needs the recorded eval pass.
+
 - [ ] **Step 4: Gate and commit**
 
 `git commit -m "05 Task 8: agent merges for opted-in removals, after-merge verdicts, revert and policy PRs"`

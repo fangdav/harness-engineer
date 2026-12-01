@@ -3,6 +3,7 @@
 pub mod agent_config;
 pub mod change;
 pub mod condenser;
+pub mod effect;
 pub mod frontmatter;
 pub mod links;
 pub mod rrf;
