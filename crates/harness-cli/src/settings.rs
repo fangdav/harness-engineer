@@ -28,6 +28,9 @@ impl Home {
     pub fn queue_dir(&self) -> PathBuf {
         self.harness_dir().join("queue")
     }
+    pub fn signals_dir(&self) -> PathBuf {
+        self.harness_dir().join("signals")
+    }
     pub fn state_dir(&self) -> PathBuf {
         self.harness_dir().join("state")
     }

@@ -3,11 +3,13 @@ use crate::{
     daemon::{
         fast_lane::{self, Prepared},
         queue::{self, QueueItem},
+        signal_files,
         state::{self, RunRecord},
     },
     settings::{FastLane, Home},
 };
 use chrono::{DateTime, Duration, Utc};
+use harness_core::signals::SessionSignals;
 use std::path::Path;
 
 /// Due items for one project, oldest first.
@@ -142,7 +144,25 @@ pub fn run_pass(
         }
         let mut ready = Vec::new();
         for item in &batch.items {
-            match fast_lane::prepare(home, item, &lane.condenser) {
+            let prepared = fast_lane::prepare(home, item, &lane.condenser);
+            // Before the engine, so a failed or capped run still leaves the signals on disk.
+            if let Ok(Some(p)) = &prepared {
+                let record = SessionSignals {
+                    session_id: item.session_id.clone(),
+                    project: item.project.clone(),
+                    from_offset: p.new_offset - p.raw_bytes,
+                    at: now,
+                    user_prompts: p.user_prompts,
+                    signals: p.signals.clone(),
+                };
+                if let Err(e) = signal_files::write(&home.signals_dir(), &record) {
+                    report.notes.push(format!(
+                        "could not write the signals of {}: {e}",
+                        item.session_id
+                    ));
+                }
+            }
+            match prepared {
                 // Nothing new to read, as after a crash between the offset write and the delete.
                 Ok(Some(p)) if p.text.is_empty() => {
                     if state::set_offset(home, &item.session_id, p.new_offset).is_ok() {
@@ -953,5 +973,120 @@ mod tests {
             assert_eq!(state::offset(&w.home, id), w.transcript_len(id));
         }
         assert_eq!(state::runs(&w.home)[0].sessions.len(), 2);
+    }
+
+    fn signal_records(w: &World) -> Vec<(String, SessionSignals)> {
+        let mut found: Vec<(String, SessionSignals)> = std::fs::read_dir(w.home.signals_dir())
+            .unwrap()
+            .map(|e| e.unwrap())
+            .map(|e| {
+                let text = std::fs::read_to_string(e.path()).unwrap();
+                (
+                    e.file_name().into_string().unwrap(),
+                    serde_json::from_str(&text).unwrap(),
+                )
+            })
+            .collect();
+        found.sort_by_key(|(_, record)| record.from_offset);
+        found
+    }
+
+    #[test]
+    fn a_prepared_session_leaves_a_signal_record_even_when_the_engine_fails() {
+        use harness_core::signals::{Signal, SignalKind};
+        let w = world();
+        w.session("11111111-aaaa", "acme-shop", 3, 60);
+        for (id, command, error) in [
+            (
+                "t1",
+                "cargo test -p orders --features postgres",
+                Some("Exit code 101\nerror: no such feature: postgres"),
+            ),
+            ("t2", "cargo test -p orders --features db", None),
+        ] {
+            w.append(
+                "11111111-aaaa",
+                serde_json::json!({"type": "assistant", "message": {"content": [
+                    {"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command}}
+                ]}}),
+            );
+            w.append(
+                "11111111-aaaa",
+                serde_json::json!({"type": "user", "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": id, "content": error.unwrap_or("14 passed"), "is_error": error.is_some()}
+                ]}}),
+            );
+        }
+        let report = w.pass(MEMBER, &mut |_, _| Ok(EngineResult::failed("timeout")));
+        assert_eq!((report.runs, report.filed_sessions), (1, 0));
+        assert_eq!(
+            signal_records(&w),
+            vec![(
+                "11111111-aaaa-0.json".to_string(),
+                SessionSignals {
+                    session_id: "11111111-aaaa".into(),
+                    project: "acme-shop".into(),
+                    from_offset: 0,
+                    at: at(NOW),
+                    user_prompts: 3,
+                    signals: vec![Signal {
+                        kind: SignalKind::RediscoveredFact,
+                        fingerprint: "bash:cargo test:error: no such feature: postgres".into(),
+                        count: 1,
+                        example: "cargo test -p orders --features postgres ⇒ cargo test -p orders --features db".into(),
+                    }],
+                }
+            )]
+        );
+    }
+
+    #[test]
+    fn a_session_with_no_signals_still_leaves_a_record_and_so_does_each_later_part() {
+        let w = world();
+        let item = w.session("11111111-aaaa", "acme-shop", 3, 60);
+        w.pass(MEMBER, &mut |_, _| reply("nothing to file"));
+        let first_part = w.transcript_len("11111111-aaaa");
+        w.append(
+            "11111111-aaaa",
+            serde_json::json!({"type": "user", "message": {"content": "one more thing"}}),
+        );
+        queue::write(&w.home.queue_dir(), &item).unwrap();
+        let later = at(NOW) + Duration::hours(1);
+        w.pass_at(later, MEMBER, &mut |_, _| reply("nothing to file"));
+
+        let part = |from_offset, at, user_prompts| SessionSignals {
+            session_id: "11111111-aaaa".into(),
+            project: "acme-shop".into(),
+            from_offset,
+            at,
+            user_prompts,
+            signals: vec![],
+        };
+        assert_eq!(
+            signal_records(&w),
+            vec![
+                ("11111111-aaaa-0.json".to_string(), part(0, at(NOW), 3)),
+                (
+                    format!("11111111-aaaa-{first_part}.json"),
+                    part(first_part, later, 1)
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn signals_that_cannot_be_written_are_a_note_and_the_run_goes_on() {
+        let w = world();
+        w.session("11111111-aaaa", "acme-shop", 3, 60);
+        std::fs::create_dir_all(w.home.root.join(".harness")).unwrap();
+        std::fs::write(w.home.signals_dir(), "a file where the folder should be").unwrap();
+        let report = w.pass(MEMBER, &mut |_, _| reply("nothing to file"));
+        assert_eq!((report.runs, report.filed_sessions), (1, 1));
+        assert_eq!(report.notes.len(), 1);
+        assert!(
+            report.notes[0].starts_with("could not write the signals of 11111111-aaaa: "),
+            "{:?}",
+            report.notes
+        );
     }
 }

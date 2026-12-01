@@ -96,6 +96,12 @@ enum Cmd {
         #[arg(long)]
         out: Option<std::path::PathBuf>,
     },
+    /// Developer command: count the signals in these transcripts; prints counts, never text
+    #[command(hide = true)]
+    Signals {
+        #[arg(required = true)]
+        transcripts: Vec<std::path::PathBuf>,
+    },
     /// Agent hook entry points (installed by `harness setup`)
     Hook {
         #[command(subcommand)]
@@ -302,6 +308,10 @@ async fn main() -> anyhow::Result<()> {
             let sizes =
                 commands::engine_run::condense_file(&transcript, &keep.into(), out.as_deref())?;
             println!("{}", serde_json::to_string(&sizes)?);
+        }
+        Cmd::Signals { transcripts } => {
+            let counts = commands::slow::signal_counts(&transcripts, chrono::Utc::now())?;
+            println!("{}", serde_json::to_string(&counts)?);
         }
         Cmd::Hook { .. } => unreachable!("handled above"),
     }

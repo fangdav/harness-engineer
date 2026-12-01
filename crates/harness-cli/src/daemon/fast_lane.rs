@@ -4,7 +4,10 @@ use crate::{
     settings::{FastLane, Home},
 };
 use chrono::{DateTime, Utc};
-use harness_core::condenser::{CondenserConfig, condense};
+use harness_core::{
+    condenser::{self, CondenserConfig},
+    signals::{self, Signal},
+};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 
 /// The new part of one session, condensed and ready for the engine.
@@ -14,6 +17,7 @@ pub struct Prepared {
     pub raw_bytes: u64,
     pub new_offset: u64,
     pub user_prompts: usize,
+    pub signals: Vec<Signal>,
 }
 
 /// Reads the transcript from the stored offset. A file shorter than the offset starts again from 0.
@@ -30,13 +34,14 @@ pub fn prepare(
     };
     let stored = state::offset(home, &item.session_id) as usize;
     let start = if stored <= bytes.len() { stored } else { 0 };
-    let out = condense(&bytes[start..], cfg);
+    let parsed = condenser::parse(&bytes[start..]);
     Ok(Some(Prepared {
         item: item.clone(),
-        raw_bytes: out.consumed as u64,
-        new_offset: (start + out.consumed) as u64,
-        user_prompts: out.user_prompts,
-        text: out.text,
+        text: condenser::render(&parsed, cfg),
+        raw_bytes: parsed.consumed as u64,
+        new_offset: (start + parsed.consumed) as u64,
+        user_prompts: parsed.user_prompts,
+        signals: signals::detect(&parsed.entries),
     }))
 }
 
