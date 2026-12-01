@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import HarnessMenuBar
 
@@ -24,15 +25,18 @@ final class HarnessMenuBarTests: XCTestCase {
         return try Harness.decode(Status.self, from: JSONSerialization.data(withJSONObject: json))
     }
 
-    /// A stand-in `harness` in a temp folder: prints the status fixture, shows its PATH for
-    /// `proposals`, and fails for anything else.
-    private func fakeHarness() throws -> String {
+    /// A stand-in `harness` in a temp folder. It writes each command it is given to `calls`,
+    /// prints the status fixture, shows its PATH for `proposals`, and fails for anything else.
+    /// `cases` are more `case` arms, tried first.
+    private func fakeHarness(_ cases: String = "") throws -> (env: [String: String], calls: () -> [String]) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
         let script = """
             #!/bin/sh
+            echo "$1" >> '\(dir.path)/calls'
             case "$1" in
+              \(cases)
               status) cat '\(try fixtureURL("status").path)' ;;
               proposals) echo "$PATH" ;;
               *) echo "stand-in: no $1" >&2; exit 2 ;;
@@ -42,7 +46,24 @@ final class HarnessMenuBarTests: XCTestCase {
         let path = dir.appendingPathComponent("harness").path
         try script.write(toFile: path, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
-        return path
+        let calls = {
+            ((try? String(contentsOfFile: "\(dir.path)/calls", encoding: .utf8)) ?? "")
+                .split(separator: "\n").map(String.init)
+        }
+        return (["HARNESS_BIN": path, "PATH": "/usr/bin:/bin"], calls)
+    }
+
+    /// `count` proposals in the shape of the fixture's one, as a file the stand-in can print.
+    private func manyProposals(_ count: Int, title: String) throws -> String {
+        let rows = (1...count).map { n in
+            ["repo": "acme/shop", "number": n, "title": title, "kind": "agents-rule-add", "sessions": 2,
+             "url": "https://github.com/acme/shop/pull/\(n)"] as [String: Any]
+        }
+        let json: [String: Any] = ["proposals": rows, "problems": [], "note": NSNull()]
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        try JSONSerialization.data(withJSONObject: json).write(to: file)
+        return file.path
     }
 
     func test_status_decodes_what_the_cli_prints() throws {
@@ -59,11 +80,31 @@ final class HarnessMenuBarTests: XCTestCase {
 
     func test_proposals_decode_what_the_cli_prints() throws {
         let p = try proposals()
-        XCTAssertEqual(p.proposals.map(\.url.absoluteString), ["https://github.com/acme/shop/pull/14"])
+        XCTAssertEqual(p.proposals.map(\.link?.absoluteString), ["https://github.com/acme/shop/pull/14"])
         XCTAssertEqual(p.proposals.first?.kind, "agents-rule-add")
         XCTAssertEqual(p.proposals.first?.sessions, 2)
         XCTAssertEqual(p.problems, [.init(repo: "acme/docs", detail: "gh pr list: gh failed: gh: boom")])
         XCTAssertNil(p.note)
+    }
+
+    func test_a_proposal_with_an_empty_link_still_decodes() throws {
+        let json = String(decoding: try fixture("proposals"), as: UTF8.self)
+            .replacingOccurrences(of: "https://github.com/acme/shop/pull/14", with: "")
+        let p = try Harness.decode(Proposals.self, from: Data(json.utf8))
+        XCTAssertEqual(p.proposals.map(\.number), [14])
+    }
+
+    func test_a_click_opens_only_an_https_page_on_github() {
+        let link = { (url: String) in
+            Proposals.Proposal(repo: "acme/shop", number: 14, title: "t", kind: "k", sessions: 0, url: url).link
+        }
+        XCTAssertEqual(link("https://github.com/acme/shop/pull/14")?.absoluteString, "https://github.com/acme/shop/pull/14")
+        XCTAssertNil(link(""))
+        XCTAssertNil(link("http://github.com/acme/shop/pull/14"))
+        XCTAssertNil(link("https://github.com.evil.example/acme/shop/pull/14"))
+        XCTAssertNil(link("https://evil.example/github.com/acme/shop/pull/14"))
+        XCTAssertNil(link("file:///Applications/Calculator.app"))
+        XCTAssertNil(link("x-apple.systempreferences:com.apple.preference.security"))
     }
 
     func test_json_in_another_shape_is_a_plain_failure() {
@@ -85,8 +126,9 @@ final class HarnessMenuBarTests: XCTestCase {
     func test_the_glance_shows_failure_pause_and_the_count() throws {
         let ok = try status()
         let none = Proposals(proposals: [], problems: [], note: nil)
+        let now = Date(timeIntervalSince1970: 1_796_206_440)
         let glance = { (s: Result<Status, Harness.Failed>?, p: Result<Proposals, Harness.Failed>?) in
-            Glance(status: s, proposals: p)
+            Glance(status: s, statusAt: now, proposals: p, now: now)
         }
         XCTAssertEqual(glance(nil, nil).icon, Tokens.Icon.unknown)
         XCTAssertEqual(glance(.success(ok), .success(none)).icon, Tokens.Icon.ok)
@@ -99,10 +141,22 @@ final class HarnessMenuBarTests: XCTestCase {
         XCTAssertEqual(glance(.success(try status(with: ["last_run": failedRun])), .success(none)).icon, Tokens.Icon.failure)
         XCTAssertEqual(glance(.failure(.init(message: "x")), .success(none)).icon, Tokens.Icon.failure)
         XCTAssertEqual(glance(.success(ok), .failure(.init(message: "x"))).icon, Tokens.Icon.failure)
+
+        XCTAssertEqual(glance(.failure(.init(message: "x")), nil).icon, Tokens.Icon.failure, "before GitHub has answered")
+        XCTAssertEqual(glance(.success(try status(with: ["daemon": "not_running"])), nil).icon, Tokens.Icon.failure)
+        XCTAssertEqual(glance(.success(ok), nil).icon, Tokens.Icon.unknown)
+
+        let aged = { (seconds: TimeInterval) in
+            Glance(status: .success(ok), statusAt: now.addingTimeInterval(-seconds), proposals: .success(none), now: now)
+        }
+        XCTAssertEqual(aged(120).icon, Tokens.Icon.ok)
+        XCTAssertEqual(aged(121).icon, Tokens.Icon.failure, "a status nobody has refreshed for two minutes")
+        XCTAssertEqual(aged(121).spoken, "Harness: needs attention")
+        XCTAssertEqual(aged(0).spoken, "Harness: running")
     }
 
     func test_running_harness_returns_what_it_printed_or_says_why_it_failed() throws {
-        let env = ["HARNESS_BIN": try fakeHarness(), "PATH": "/usr/bin:/bin"]
+        let env = try fakeHarness().env
         XCTAssertEqual(try Harness.decode(Status.self, from: Harness.run(["status", "--json"], env: env)), try status())
         XCTAssertEqual(
             String(decoding: try Harness.run(["proposals", "--json"], env: env), as: UTF8.self),
@@ -115,5 +169,128 @@ final class HarnessMenuBarTests: XCTestCase {
             let message = (error as? Harness.Failed)?.message ?? ""
             XCTAssertTrue(message.hasPrefix("Could not start /nonexistent/harness: "), message)
         }
+    }
+
+    func test_a_harness_that_complains_at_length_is_still_read_to_the_end() throws {
+        let env = try fakeHarness("loud) head -c 300000 /dev/zero | tr '\\0' 'e' >&2; echo done ;;").env
+        XCTAssertEqual(String(decoding: try Harness.run(["loud"], env: env), as: UTF8.self), "done\n")
+    }
+
+    func test_a_harness_that_never_finishes_is_stopped() throws {
+        let env = try fakeHarness("hang) exec sleep 30 ;;").env
+        let started = Date()
+        XCTAssertThrowsError(try Harness.run(["hang"], env: env, timeout: 1)) { error in
+            XCTAssertEqual(
+                (error as? Harness.Failed)?.message, "harness hang did not finish in 1 seconds, so it was stopped.")
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+        XCTAssertGreaterThan(Harness.limit(for: ["proposals", "--json"]), Harness.limit(for: ["status", "--json"]))
+    }
+
+    @MainActor
+    func test_two_refreshes_at_once_make_one_call() async throws {
+        let (env, calls) = try fakeHarness("status) sleep 0.3; cat '\(try fixtureURL("status").path)' ;;")
+        let model = Model(env: env)
+        async let first: Void = model.refreshStatus()
+        async let second: Void = model.refreshStatus()
+        _ = await (first, second)
+        XCTAssertEqual(calls(), ["status"])
+        XCTAssertEqual(try model.status?.get(), try status())
+        XCTAssertNotNil(model.statusAt)
+        await model.refreshStatus()
+        XCTAssertEqual(calls(), ["status", "status"])
+    }
+
+    @MainActor
+    func test_a_slow_github_does_not_hold_back_status() async throws {
+        let (env, calls) = try fakeHarness("proposals) sleep 3 ;;")
+        let model = Model(env: env)
+        let loop = Task { await model.keepFresh(every: 0.2) }
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+        loop.cancel()
+        XCTAssertGreaterThanOrEqual(calls().filter { $0 == "status" }.count, 3, "\(calls())")
+        XCTAssertEqual(calls().filter { $0 == "proposals" }.count, 1)
+        XCTAssertNil(model.proposals)
+        XCTAssertEqual(try model.status?.get(), try status())
+    }
+
+    @MainActor
+    func test_a_failed_pause_keeps_the_status_and_says_why() async throws {
+        let model = Model(env: try fakeHarness().env)
+        await model.refreshStatus()
+        await model.setPaused(true)
+        XCTAssertEqual(try model.status?.get(), try status())
+        XCTAssertEqual(model.lastGood, try status())
+        XCTAssertEqual(model.actionFailed, "harness pause failed: stand-in: no pause")
+    }
+
+    @MainActor
+    func test_a_pause_that_works_reloads_status_and_clears_the_last_error() async throws {
+        let (env, calls) = try fakeHarness("resume) ;;")
+        let model = Model(env: env)
+        await model.setPaused(true)
+        XCTAssertEqual(model.actionFailed, "harness pause failed: stand-in: no pause")
+        await model.setPaused(false)
+        XCTAssertNil(model.actionFailed)
+        XCTAssertEqual(calls(), ["pause", "resume", "status"])
+    }
+
+    /// Lays the panel out as a window would, and saves a picture of it when
+    /// `HARNESS_PANEL_PICTURES` names a folder.
+    @MainActor
+    private func panelHeight(_ model: Model, picture: String) -> CGFloat {
+        let host = NSHostingView(rootView: Panel(model: model).background(Color.white))
+        host.appearance = NSAppearance(named: .aqua)
+        let size = host.fittingSize
+        // Never put on screen: a window only so the view draws as it would in one.
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: true)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        if let folder = ProcessInfo.processInfo.environment["HARNESS_PANEL_PICTURES"],
+           let image = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: image)
+            try? image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(folder)/\(picture).png"))
+        }
+        return size.height
+    }
+
+    @MainActor
+    func test_the_panel_stays_short_enough_to_keep_its_buttons_on_screen() async throws {
+        let few = Model(env: try fakeHarness("proposals) cat '\(try fixtureURL("proposals").path)' ;;").env)
+        await few.refreshStatus()
+        await few.refreshProposals()
+        let short = panelHeight(few, picture: "few")
+        XCTAssertGreaterThan(short, 150)
+        XCTAssertLessThan(short, 400, "a short report is not padded out to the full height")
+
+        let long = String(repeating: "A very long title that somebody pushed. ", count: 5)
+        let many = Model(env: try fakeHarness("proposals) cat '\(try manyProposals(40, title: long))' ;;").env)
+        await many.refreshStatus()
+        await many.refreshProposals()
+        XCTAssertEqual(try many.proposals?.get().proposals.count, 40)
+        XCTAssertEqual(panelHeight(many, picture: "many"), Tokens.Space.panelHeight)
+    }
+
+    func test_the_bundle_script_refuses_an_argument_and_deletes_nothing() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let kept = dir.appendingPathComponent("kept.txt")
+        try Data("mine".utf8).write(to: kept)
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../bundle.sh").standardizedFileURL
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = [script.path, dir.path]
+        let err = Pipe()
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = err
+        try process.run()
+        let said = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 2)
+        XCTAssertEqual(said, "bundle.sh takes no argument: it always builds ~/Applications/Harness.app\n")
+        XCTAssertEqual(try String(contentsOf: kept, encoding: .utf8), "mine")
     }
 }

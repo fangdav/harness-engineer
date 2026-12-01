@@ -28,14 +28,20 @@ struct Status: Decodable, Equatable {
 
 /// What `harness proposals --json` prints.
 struct Proposals: Decodable, Equatable {
-    struct Proposal: Decodable, Equatable, Identifiable {
+    struct Proposal: Decodable, Equatable {
         let repo: String
         let number: Int
         let title: String
         let kind: String
         let sessions: Int
-        let url: URL
-        var id: URL { url }
+        let url: String
+
+        /// Where a click goes. `harness` already keeps only a pull request's own page (04 spec
+        /// §4); the app still opens nothing but an https page on github.com.
+        var link: URL? {
+            guard let link = URL(string: url), link.scheme == "https", link.host == "github.com" else { return nil }
+            return link
+        }
     }
     struct Problem: Decodable, Equatable {
         let repo: String
@@ -71,8 +77,40 @@ enum Harness {
         }
     }
 
-    static func run(_ args: [String], env: [String: String] = ProcessInfo.processInfo.environment) throws -> Data {
+    /// How long a command may take before it is stopped. Only `proposals` goes to the network,
+    /// and `harness` gives each `gh` call 120 s of its own.
+    static func limit(for args: [String]) -> TimeInterval {
+        args.first == "proposals" ? 150 : 20
+    }
+
+    /// Reads a pipe to its end on another thread, so a child that fills one pipe is never left
+    /// waiting while the app reads the other. `data` is written once, before `done` is signalled.
+    private final class Drain: @unchecked Sendable {
+        private var data = Data()
+        private let done = DispatchSemaphore(value: 0)
+
+        init(_ pipe: Pipe) {
+            let end = pipe.fileHandleForReading
+            DispatchQueue.global().async { [self] in
+                data = end.readDataToEndOfFile()
+                done.signal()
+            }
+        }
+
+        func all() -> Data {
+            done.wait()
+            return data
+        }
+    }
+
+    static func run(
+        _ args: [String],
+        env: [String: String] = ProcessInfo.processInfo.environment,
+        timeout: TimeInterval? = nil
+    ) throws -> Data {
         var env = env
+        let timeout = timeout ?? limit(for: args)
+        let command = "harness \(args.joined(separator: " "))"
         guard let bin = binary(env, isExecutable: FileManager.default.isExecutableFile(atPath:)) else {
             throw Failed(message: "Could not find the harness command. Looked in \(places.joined(separator: ", ")).")
         }
@@ -85,26 +123,35 @@ enum Harness {
         let (out, err) = (Pipe(), Pipe())
         process.standardOutput = out
         process.standardError = err
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
         do {
             try process.run()
         } catch {
             throw Failed(message: "Could not start \(bin): \(error.localizedDescription)")
         }
-        // stdout is read first: a `harness` error is a line or two, far below a pipe's buffer.
-        let printed = out.fileHandleForReading.readDataToEndOfFile()
-        let complaint = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            let why = complaint.trimmingCharacters(in: .whitespacesAndNewlines)
-            throw Failed(message: "harness \(args.joined(separator: " ")) failed: \(why)")
+        let (printed, complaint) = (Drain(out), Drain(err))
+        guard exited.wait(timeout: .now() + timeout) == .success else {
+            kill(process.processIdentifier, SIGKILL)
+            // The pipes are not waited for: something `harness` started may still hold them.
+            throw Failed(message: "\(command) did not finish in \(Int(timeout)) seconds, so it was stopped.")
         }
-        return printed
+        guard process.terminationStatus == 0 else {
+            let why = String(decoding: complaint.all().prefix(2000), as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            throw Failed(message: "\(command) failed: \(why)")
+        }
+        return printed.all()
     }
 
-    static func load<T: Decodable & Sendable>(_ type: T.Type, _ args: [String]) async -> Result<T, Failed> {
+    static func load<T: Decodable & Sendable>(
+        _ type: T.Type,
+        _ args: [String],
+        env: [String: String] = ProcessInfo.processInfo.environment
+    ) async -> Result<T, Failed> {
         await Task.detached {
             do {
-                return .success(try decode(type, from: try run(args)))
+                return .success(try decode(type, from: try run(args, env: env)))
             } catch let failed as Failed {
                 return .failure(failed)
             } catch {

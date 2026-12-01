@@ -26,7 +26,7 @@ One icon, and a number beside it when proposals wait.
 |---|---|
 | `checkmark.circle` | Running, nothing wrong |
 | `pause.circle` | Paused, nothing wrong |
-| `exclamationmark.triangle.fill` | The daemon is not running, the last run failed, there is a warning, a repo could not be read, or `harness` itself could not be run |
+| `exclamationmark.triangle.fill` | The daemon is not running, the last run failed, there is a warning, a repo could not be read, `harness` itself could not be run, or status has not been refreshed for 2 minutes. A status failure shows at once, without waiting for GitHub (decision 15). |
 | `circle.dotted` | Not checked yet (the first moment after launch) |
 
 ### In the panel (after a click)
@@ -149,11 +149,16 @@ One fixture file per contract, kept in `menubar/Tests/HarnessMenuBarTests/Fixtur
 - `title` is text anyone with push access can write. It is cut to 200 characters as `list_prs` already does (✅ `github.rs:13`, `:58`, `:89`), and the app shows it as plain text, never as markdown.
 - `note` is a sentence to show quietly, or `null`. Today it is set only when no repo is listed: "no repo is listed under [slow_lane] repos in ~/.config/harness/config.toml". That is not a failure, so it does not turn the icon into a warning.
 - Without `--json` the command prints one line per pull request, for people at a terminal.
+- A repo listed twice, or listed again through a worktree, is asked about once (decision 15).
+- `url` is always `https://github.com/<owner>/<name>/pull/<number>`. A pull request whose link from `gh` is anything else is left out, and the repo gets one `problems` entry saying how many were (decision 15).
+- `detail` is cut to 300 characters. In `harness status --json`, `said` and each `nightly_actions` line are cut to 200. Cutting also replaces control characters with spaces (decision 15).
 
 ### Refresh
 
 - Status: at launch, every 30 seconds, when the panel opens, and after Pause or Resume.
 - Proposals: at launch, every 10 minutes, and when the panel opens. It is the only call that goes to the network.
+- The two never wait for each other, each has at most one call in flight, and each call is stopped after a time limit: 20 seconds for status, Pause and Resume, 150 seconds for proposals (decision 15).
+- Each section of the panel says "as of" the time its data arrived.
 
 ### Finding `harness` and `gh`
 
@@ -270,6 +275,8 @@ All dated 2026-12-02. The owner's instruction of 2026-12-01 was to resolve each 
 | 12 | How is the kind shown? | **As the slug on the PR's label, for example `agents-rule-add`.** | It is the same word the person sees on GitHub. A second, friendlier name would be one more table to keep in step. The title already says what the change is in plain words. |
 | 14 | Does the panel show the nightly run? | **Yes: the day it last started and the last five actions, exactly as `harness status` prints them.** | 03 added these lines to `harness status` on 2026-12-02 (✅ `status.rs:104`–`112`). They are already made, so showing them is two JSON fields and a few view lines, and the terminal and the app keep saying the same thing (✅ `design.md:15`). They are small and grey, so the panel stays quiet. |
 | 13 | Where does the app's code go? | **`menubar/` at the repo root.** | It is not a crate, so `crates/` would be wrong. Plan Task 5 adds the row to `architecture.md` and the folder to `conventions.md`. |
+| 15 | What changes after the code review of 2026-12-02? (2 bugs, 10 risks; line numbers as of the review-fix commits) | **Time limits, independent refresh, a sign of stale data, links and long text checked in Rust, and a panel of bounded height.** (a) The app stops a `harness` command after 20 s (status, Pause, Resume) or 150 s (proposals), and reads its stdout and stderr at the same time (✅ `menubar/Sources/HarnessMenuBar/Harness.swift:82`, `:88`, `:135`). (b) The refresh loop starts status and proposals without waiting for either, and each has at most one call in flight (✅ `menubar/Sources/HarnessMenuBar/HarnessMenuBarApp.swift:29`, `:59`). (c) Each section says "as of HH:mm" (✅ `:184`). A status older than 2 minutes, or a failed status before GitHub has answered, shows the warning icon (✅ `:90`, `:111`). (d) `harness proposals` asks about each repo once (✅ `crates/harness-cli/src/commands/proposals.rs:80`), keeps a pull request only when its link is exactly `https://github.com/<owner>/<name>/pull/<number>`, compared without case, and reports the rest as one problem (✅ `:92`). It says why git could not read a checkout, and names a macOS permission refusal plainly (✅ `:46`). The app opens only `https` links on `github.com` (✅ `menubar/Sources/HarnessMenuBar/Harness.swift:41`). (e) `said`, each nightly line and each problem `detail` are cut in Rust, and `cut` replaces control characters with spaces (✅ `crates/harness-cli/src/commands/status.rs:14`, `crates/harness-cli/src/commands/proposals.rs:16`, `crates/harness-core/src/text.rs:6`). (f) The panel shows at most 8 proposals and then "and N more", at most 3 lines of any text someone else wrote, and is at most 600 pt tall: the report scrolls and the buttons stay (✅ `menubar/Sources/HarnessMenuBar/HarnessMenuBarApp.swift:142`, `:249`; `menubar/Sources/HarnessMenuBar/Tokens.swift:22`). A failed Pause or Resume keeps the last status and shows its error beside the button (✅ `menubar/Sources/HarnessMenuBar/HarnessMenuBarApp.swift:79`, `:148`). (g) `bundle.sh` takes no argument and stops while the app is running (✅ `menubar/bundle.sh:5`, `:9`). | A hung `harness` froze the panel with no sign of it, and a slow GitHub delayed status. A repo listed twice gave two rows with one id. An empty link made the whole list unreadable, and any link at all would have been opened on a click. Text of any length could push the buttons off the screen. The rules stay in Rust (decision 6). Two checks are in Swift because only the app can make them: how old its own data is, and a last look at a link at the moment of the click. The link rule is stricter than "starts with the repo's pull path" so that nothing can follow the number. |
+| 16 | Should the app check the `harness` it runs? (review finding 10) | **No. It runs the first `harness` in `~/.cargo/bin`, `/opt/homebrew/bin` or `/usr/local/bin`, or `HARNESS_BIN`, and trusts those folders.** | Anyone who can write to those folders, or set the app's environment, can already run code as this person. A check here would add code and protect nothing. |
 
 ## 11. Probes run for this spec
 

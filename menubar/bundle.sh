@@ -2,7 +2,15 @@
 # Builds the app and wraps it in a bundle, so it has no Dock icon and can be a Login Item.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-app="${1:-$HOME/Applications/Harness.app}"
+if [ $# -ne 0 ]; then
+  echo "bundle.sh takes no argument: it always builds ~/Applications/Harness.app" >&2
+  exit 2
+fi
+if pgrep -x HarnessMenuBar >/dev/null; then
+  echo "Harness is running: quit the running app first, then run this again" >&2
+  exit 1
+fi
+app="$HOME/Applications/Harness.app"
 swift build --package-path "$here" -c release
 bin=$(swift build --package-path "$here" -c release --show-bin-path)
 rm -rf "$app"

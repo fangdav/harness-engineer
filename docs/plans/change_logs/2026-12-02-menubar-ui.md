@@ -4,8 +4,8 @@ Builds sub-project 04 from `docs/plans/04-menubar-ui/plan.md` (Tasks 1–5) and 
 
 ## Attention
 
-- `Not reviewed:` no separate reviewer has read the 04 code or this log yet.
-- **Nobody has seen the panel drawn.** The app launches and stays up, and the two commands it draws from return the real status and the two real open PRs. But `screencapture` returned an all-black image and a scripted click on the menu-bar icon opened no window, which is what a locked or sleeping display does. Layout, light and dark mode, row click, Pause and Resume from the panel (D2–D7) are **unverified**. The owner needs to open the menu once and look.
+- Reviewed by a separate Sonnet reviewer (same model family as the builder): 2 bugs and 10 risks; fixed in `c1d6213` and the commit that adds this line. Not fixed: colour contrast (waits for the visual check).
+- **Nobody has seen the panel drawn.** The app launches and stays up, and the two commands it draws from return the real status and the two real open PRs. But `screencapture` returned an all-black image and a scripted click on the menu-bar icon opened no window, which is what a locked or sleeping display does. Layout, light and dark mode, row click, Pause and Resume from the panel (D2–D7) are **unverified**. The owner needs to open the menu once and look. Also not verified: `gh` login when the app is started by Finder or Login Items; panel refresh on open.
 - macOS will probably ask for Documents access the first time the app reads a checkout under `~/Documents`. Until Allow is clicked, the proposals list may show "not a checkout with a GitHub remote" (builder's report; not observed live).
 - The app is installed at `~/Applications/Harness.app` and was left running. Quit it from its panel or with `pkill -x HarnessMenuBar`. It is not in Login Items.
 
@@ -25,6 +25,7 @@ Builds sub-project 04 from `docs/plans/04-menubar-ui/plan.md` (Tasks 1–5) and 
 | 12-02 | No Approve/Reject, no notifications, no start-at-login code in v1 | "Done" is "shows status and proposals"; GitHub already merges, closes and notifies | spec §10 | Built |
 | 12-02 | Tasks 1–5 built | Plan order | `565407c`, `3f39b27`, `1479ccd`, `0b75075`, `e2d9a6e` | Both gates green |
 | 12-02 | Live check stopped at the panel | Screenshot black and no window opens by script; display locked or asleep | commands below | D2–D7 left for the owner |
+| 12-02 | Review (separate Sonnet reviewer, same family as the builder): 2 bugs, 10 risks; fixed in `c1d6213` and the commit that adds this line | Each finding was checked against the code first and all held. Each fix has a test that fails without it. PATH trust (finding 10) is recorded as spec decision 16 and not changed | spec §10 decision 15; "Review fixes" below | Both gates green |
 
 ## Where it runs
 
@@ -45,9 +46,22 @@ Live, run by the lead:
 | Proposals data | `harness proposals --json` | The two real open PRs on `fangdav/harness-scratch`: #2 `stale-removal`, #1 `agents-rule-add` (2 sessions), no problems |
 | D2–D7 panel | `screencapture -x`; scripted click through System Events | Image all black; click returns but no window. **Not verified** |
 
+## Review fixes — 2026-12-02
+
+What changed is listed in spec §10, decision 15. `cut` moved from the GitHub adapter to [text.rs](../../../crates/harness-core/src/text.rs), because `status.rs` now uses it too.
+
+Verification:
+
+- Seen failing before the fix: the four new Rust tests (a repo listed twice, a bad link, an unreadable checkout, a long reply); in Swift, an empty link (the whole list failed to decode), a failed status with no GitHub answer yet (dotted icon, not the warning), and 300 KB on stderr (the test never returned and had to be killed).
+- For the fixes whose tests need the new code to compile, each fix was switched off in turn and its test failed: the time limit, independent refresh, the 2-minute rule, one call in flight, a failed Pause keeping the status, the panel's height limit (986 pt without it, 600 with), and the link's host check.
+- Rust gate on a clean export of `c1d6213` (the shared tree held another agent's unfinished work): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --workspace` (441 pass, 1 ignored). `cargo sqlx prepare --workspace --check` passed in the shared tree.
+- Swift gate: `swift build --package-path menubar && swift test --package-path menubar` (16 tests pass).
+- The panel was drawn off screen by the test `test_the_panel_stays_short_enough_to_keep_its_buttons_on_screen` and the two pictures were looked at: with one proposal the panel is as tall as its content; with 40 long-titled proposals it stops at 600 pt, the report scrolls, and Pause and Quit are in view. This is the light appearance only, and not the real menu-bar window. The "and N more" line is below the fold in that picture and was not seen.
+- `sh menubar/bundle.sh` with the owner's copy running printed "Harness is running: quit the running app first, then run this again" and exited 1 before building anything.
+- Launch smoke with a stand-in `harness`: the debug build stayed up and called `status` and `proposals` (17 of 17 runs on a quiet machine). While `cargo test -p harness-cli` looped in the background, the first call sometimes came later than 4 seconds, at the same rate for the old build (7 of 15) and the new (6 of 15), and always within 12 seconds (6 of 6). Not caused by these fixes; the cause was not looked for.
+
 ## Follow-ups
 
 - Owner: open the menu once, confirm it matches `harness status`, click a proposal, try Pause and Resume, and capture a screenshot for this log and for the deck.
-- Separate review of the 04 code.
-- Decide whether the status refresh should wait behind the proposals call (`keepFresh` runs them in sequence), and whether a failed `git remote get-url` should be shown as a permission problem.
-- `Harness.run` has no timeout of its own.
+- Colour contrast (review finding 12) waits for the owner's visual check.
+- Done in the review fixes: the separate review, independent refresh, the permission wording for a failed `git remote get-url`, and the time limit in `Harness.run`.

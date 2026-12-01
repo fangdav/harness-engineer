@@ -6,7 +6,6 @@ enum Tokens {
     enum Colour {
         static let text = Color.primary
         static let quiet = Color.secondary
-        static let ok = Color.green
         static let warning = Color.orange
         static let failure = Color.red
     }
@@ -20,6 +19,12 @@ enum Tokens {
         static let row: CGFloat = 8
         static let section: CGFloat = 12
         static let panelWidth: CGFloat = 360
+        static let panelHeight: CGFloat = 600
+    }
+    /// How much of a line someone else wrote the panel shows, so the buttons stay on screen.
+    enum Limit {
+        static let proposals = 8
+        static let lines = 3
     }
     enum Icon {
         static let ok = "checkmark.circle"
