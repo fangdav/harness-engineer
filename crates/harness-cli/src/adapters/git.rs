@@ -6,8 +6,20 @@ use chrono::{DateTime, Utc};
 use harness_core::{change::FileChange, stale::Removal};
 use std::path::Path;
 
+/// On every git command the slow lane runs. A clone's `.git` is on a disk the engine could write
+/// to, so git runs no hook, no signing program and no file-watcher program from it.
+const SAFE: [&str; 6] = [
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "core.fsmonitor=false",
+];
+
 fn git(run: &mut Runner, repo: &Path, args: &[&str]) -> anyhow::Result<String> {
-    let mut all = vec!["-C".to_string(), repo.to_string_lossy().into_owned()];
+    let mut all: Vec<String> = SAFE.map(String::from).to_vec();
+    all.extend(["-C".to_string(), repo.to_string_lossy().into_owned()]);
     all.extend(args.iter().map(|a| a.to_string()));
     run("git", &all)
 }
@@ -19,21 +31,38 @@ fn git(run: &mut Runner, repo: &Path, args: &[&str]) -> anyhow::Result<String> {
 /// because it clears any inherited ones. SSH remotes never ask a helper. The variable is set
 /// through `env` because a `Runner` takes a command and its arguments and nothing else.
 fn network(run: &mut Runner, repo: Option<&Path>, args: &[&str]) -> anyhow::Result<String> {
-    let mut all: Vec<String> = [
-        "GIT_TERMINAL_PROMPT=0",
-        "git",
-        "-c",
-        "credential.helper=",
-        "-c",
-        "credential.helper=!gh auth git-credential",
-    ]
-    .map(String::from)
-    .to_vec();
+    let mut all: Vec<String> = ["GIT_TERMINAL_PROMPT=0", "git"].map(String::from).to_vec();
+    all.extend(SAFE.map(String::from));
+    all.extend(
+        [
+            "-c",
+            "credential.helper=",
+            "-c",
+            "credential.helper=!gh auth git-credential",
+        ]
+        .map(String::from),
+    );
     if let Some(repo) = repo {
         all.extend(["-C".to_string(), repo.to_string_lossy().into_owned()]);
     }
     all.extend(args.iter().map(|a| a.to_string()));
     run("env", &all)
+}
+
+/// The author options for a commit made in `repo`: none when the teammate's git has a name and
+/// an email, so the commit is theirs; a fixed identity when it has not, so the run still commits.
+fn identity(run: &mut Runner, repo: &Path) -> &'static [&'static str] {
+    let mut has =
+        |key| git(run, repo, &["config", key]).is_ok_and(|value| !value.trim().is_empty());
+    if has("user.name") && has("user.email") {
+        return &[];
+    }
+    &[
+        "-c",
+        "user.name=harness",
+        "-c",
+        "user.email=harness@users.noreply.github.com",
+    ]
 }
 
 /// The `origin` URL of the user's checkout. With `find_project`, the only things read from it.
@@ -66,36 +95,43 @@ pub fn default_branch(run: &mut Runner, repo: &Path) -> anyhow::Result<String> {
         .to_string())
 }
 
-/// Commits everything changed in the clone to a new `branch` and pushes it. A branch of that
-/// name left on the remote by a run that died before opening its PR is deleted first; the caller
-/// has checked that no open PR is on it. Never a force-push.
-pub fn commit_and_push(
+/// Commits everything changed in the clone to a new `branch` and returns the commit's hash.
+pub fn commit(
     run: &mut Runner,
     repo: &Path,
     branch: &str,
     message: &str,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<String> {
     git(run, repo, &["checkout", "--quiet", "-b", branch])?;
     git(run, repo, &["add", "-A"])?;
-    git(run, repo, &["commit", "--quiet", "-m", message])?;
-    push_branch(run, repo, branch)
+    let author = identity(run, repo);
+    git(
+        run,
+        repo,
+        &[author, &["commit", "--quiet", "-m", message]].concat(),
+    )?;
+    Ok(git(run, repo, &["rev-parse", "HEAD"])?.trim().to_string())
 }
 
-/// Reverts commit `sha` on a new `branch` and pushes it, as `commit_and_push` does. The revert
-/// counts as a network command: in a clone made without blobs, git fetches the ones it needs.
-pub fn revert_and_push(
-    run: &mut Runner,
-    repo: &Path,
-    branch: &str,
-    sha: &str,
-) -> anyhow::Result<()> {
+/// Reverts commit `sha` on a new `branch`. A commit with two parents is a merge commit, which
+/// git reverts only when told which parent is the mainline: the first, the branch it was merged
+/// into. The revert counts as a network command: in a clone made without blobs, git fetches the
+/// ones it needs.
+pub fn revert(run: &mut Runner, repo: &Path, branch: &str, sha: &str) -> anyhow::Result<()> {
     // The hash came from GitHub's JSON; anything else could be read by git as an option.
     if sha.is_empty() || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
         bail!("{sha} is not a commit hash");
     }
     git(run, repo, &["checkout", "--quiet", "-b", branch])?;
-    network(run, Some(repo), &["revert", "--no-edit", sha])?;
-    push_branch(run, repo, branch)
+    let parents = git(run, repo, &["rev-list", "--parents", "-n", "1", sha])?;
+    let mainline: &[&str] = match parents.split_whitespace().count() {
+        0..=2 => &[],
+        _ => &["-m", "1"],
+    };
+    let author = identity(run, repo);
+    let args = [author, &["revert", "--no-edit"], mainline, &[sha]].concat();
+    network(run, Some(repo), &args)?;
+    Ok(())
 }
 
 /// Each commit on the clone's branch whose message says it reverts another, as (hash, message).
@@ -113,10 +149,18 @@ pub fn revert_commits(run: &mut Runner, repo: &Path) -> anyhow::Result<Vec<(Stri
         .collect())
 }
 
-fn push_branch(run: &mut Runner, repo: &Path, branch: &str) -> anyhow::Result<()> {
+/// True when the remote already has a branch of this name.
+pub fn on_remote(run: &mut Runner, repo: &Path, branch: &str) -> anyhow::Result<bool> {
     let head = format!("refs/heads/{branch}");
-    let on_remote = network(run, Some(repo), &["ls-remote", "origin", &head])?;
-    if !on_remote.is_empty() {
+    Ok(!network(run, Some(repo), &["ls-remote", "origin", &head])?.is_empty())
+}
+
+/// Pushes the clone's `branch`. With `replace`, a branch of that name left on the remote by a
+/// run that died before opening its pull request is deleted first; the caller has checked that
+/// no open pull request is on it. Never a force-push.
+pub fn push(run: &mut Runner, repo: &Path, branch: &str, replace: bool) -> anyhow::Result<()> {
+    let head = format!("refs/heads/{branch}");
+    if replace {
         let delete = ["push", "--quiet", "origin", "--delete", &head];
         network(run, Some(repo), &delete)?;
     }
@@ -133,10 +177,15 @@ pub fn changed_files(run: &mut Runner, repo: &Path) -> anyhow::Result<Vec<FileCh
     let names = git(&["diff", "--cached", "--name-only", "--no-renames", "-z"])?;
     let mut changes = Vec::new();
     for path in names.split('\0').filter(|p| !p.is_empty()) {
-        let in_head = !git(&["ls-tree", "-z", "HEAD", "--", path])?.is_empty();
-        let before = match in_head {
-            true => Some(git(&["show", &format!("HEAD:{path}")])?),
-            false => None,
+        let in_head = git(&["ls-tree", "-z", "HEAD", "--", path])?;
+        // Mode 120000 is a link. Its `before` would be the link's target, not a file's text, so
+        // a file written in its place could pass for a few added lines.
+        if in_head.starts_with("120000 ") {
+            bail!("{path} was a symlink");
+        }
+        let before = match in_head.is_empty() {
+            false => Some(git(&["show", &format!("HEAD:{path}")])?),
+            true => None,
         };
         let on_disk = repo.join(path);
         let after = match std::fs::symlink_metadata(&on_disk) {
@@ -168,14 +217,12 @@ pub fn tracked_files(run: &mut Runner, repo: &Path) -> anyhow::Result<Vec<String
 }
 
 /// The last commit that deleted `path` or renamed it away. None for a path git never had, which
-/// is what keeps example paths and planned paths from ever looking stale (05 spec §3).
+/// is what keeps example paths and planned paths from ever looking stale (05 spec §3). The path
+/// is text from a harness file, so git reads it letter for letter and never as a pattern.
 pub fn removed_by(run: &mut Runner, repo: &Path, path: &str) -> anyhow::Result<Option<Removal>> {
     let format = "--format=%H%x09%cI%x09%s";
-    let out = git(
-        run,
-        repo,
-        &["log", "--diff-filter=D", format, "-1", "--", path],
-    )?;
+    let log = ["--literal-pathspecs", "log", "--diff-filter=D", format];
+    let out = git(run, repo, &[&log[..], &["-1", "--", path]].concat())?;
     let mut fields = out.trim_end_matches('\n').splitn(3, '\t');
     let (Some(commit), Some(date), Some(subject)) = (fields.next(), fields.next(), fields.next())
     else {
@@ -331,6 +378,25 @@ mod tests {
 
     const RULES: &str = "1. Run the gate.\n";
 
+    /// What the nightly run does with no pull request in the way: commit, then push, replacing a
+    /// leftover branch.
+    fn commit_and_push(run: &mut Runner, repo: &Path, branch: &str, message: &str) {
+        commit(run, repo, branch, message).unwrap();
+        let leftover = on_remote(run, repo, branch).unwrap();
+        push(run, repo, branch, leftover).unwrap();
+    }
+
+    fn revert_and_push(
+        run: &mut Runner,
+        repo: &Path,
+        branch: &str,
+        sha: &str,
+    ) -> anyhow::Result<()> {
+        revert(run, repo, branch, sha)?;
+        let leftover = on_remote(run, repo, branch)?;
+        push(run, repo, branch, leftover)
+    }
+
     #[test]
     fn clone_then_commit_and_push_puts_the_branch_on_origin() {
         let dir = tempfile::tempdir().unwrap();
@@ -342,7 +408,7 @@ mod tests {
         assert_eq!(default_branch(&mut run, &repo).unwrap(), "main");
 
         std::fs::write(repo.join("AGENTS.md"), format!("{RULES}2. Seed first.\n")).unwrap();
-        commit_and_push(&mut run, &repo, "harness/abcd1234", "Add the seed rule").unwrap();
+        commit_and_push(&mut run, &repo, "harness/abcd1234", "Add the seed rule");
         assert_eq!(
             git_out(&origin, &["log", "--format=%s", "harness/abcd1234"]),
             "Add the seed rule\nstart"
@@ -369,8 +435,7 @@ mod tests {
             Path::new("/work/repo"),
             "harness/abcd1234",
             "Add the seed rule",
-        )
-        .unwrap();
+        );
         removed_by(&mut record, Path::new("/work/repo"), "scripts/seed.sh").unwrap();
         revert_commits(&mut record, Path::new("/work/repo")).unwrap();
         revert_and_push(
@@ -381,9 +446,15 @@ mod tests {
         )
         .unwrap();
 
-        let guarded = [
-            "GIT_TERMINAL_PROMPT=0",
-            "git",
+        let safe = [
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.fsmonitor=false",
+        ];
+        let login = [
             "-c",
             "credential.helper=",
             "-c",
@@ -393,8 +464,10 @@ mod tests {
         let after_guard: Vec<String> = network
             .iter()
             .map(|(_, args)| {
-                assert_eq!(args[..6], guarded);
-                args[6..].join(" ")
+                assert_eq!(args[..2], ["GIT_TERMINAL_PROMPT=0", "git"]);
+                assert_eq!(args[2..8], safe);
+                assert_eq!(args[8..12], login);
+                args[12..].join(" ")
             })
             .collect();
         assert_eq!(
@@ -414,8 +487,10 @@ mod tests {
             .iter()
             .map(|(cmd, args)| {
                 assert_eq!(cmd, "git");
+                assert_eq!(args[..6], safe);
                 assert!(!args.iter().any(|a| a.contains("credential")), "{args:?}");
-                args[2..4].join(" ")
+                assert_eq!(args[6..8], ["-C", "/work/repo"]);
+                args[8..10].join(" ")
             })
             .collect();
         assert_eq!(
@@ -423,11 +498,133 @@ mod tests {
             [
                 "checkout --quiet",
                 "add -A",
+                "config user.name",
+                "config user.email",
                 "commit --quiet",
-                "log --diff-filter=D",
+                "rev-parse HEAD",
+                "--literal-pathspecs log",
                 "log --fixed-strings",
-                "checkout --quiet"
+                "checkout --quiet",
+                "rev-list --parents",
+                "config user.name",
+                "config user.email",
             ]
+        );
+    }
+
+    /// A runner like `testing::run`, but with no author in the environment: only git's config
+    /// and its `-c` options say who commits.
+    fn run_with_no_author(cmd: &str, args: &[String]) -> anyhow::Result<String> {
+        let out = std::process::Command::new(cmd)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()?;
+        anyhow::ensure!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    #[test]
+    fn a_commit_is_the_teammates_own_and_harnesss_only_when_git_knows_no_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_checkout, origin) = checkout_with_origin(dir.path(), &[("AGENTS.md", RULES)]);
+        let author_of = |name: &str, configure: &dyn Fn(&Path)| {
+            let repo = dir.path().join(name);
+            clone(&mut run, &origin.to_string_lossy(), &repo).unwrap();
+            configure(&repo);
+            std::fs::write(repo.join("AGENTS.md"), format!("{RULES}2. Seed first.\n")).unwrap();
+            let branch = format!("harness/{name}");
+            let sha = commit(&mut run_with_no_author, &repo, &branch, "Add the seed rule").unwrap();
+            assert_eq!(sha, git_out(&repo, &["rev-parse", "HEAD"]));
+            git_out(&repo, &["log", "-1", "--format=%an <%ae> / %cn <%ce>"])
+        };
+        assert_eq!(
+            author_of("nobody", &|_| ()),
+            "harness <harness@users.noreply.github.com> / harness <harness@users.noreply.github.com>"
+        );
+        let sam = |repo: &Path| {
+            git(repo, &["config", "user.name", "Sam"]);
+            git(repo, &["config", "user.email", "sam@acme-shop.example"]);
+        };
+        assert_eq!(
+            author_of("sam", &sam),
+            "Sam <sam@acme-shop.example> / Sam <sam@acme-shop.example>"
+        );
+    }
+
+    #[test]
+    fn a_hook_in_the_clone_is_never_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (_checkout, origin) = checkout_with_origin(dir.path(), &[("AGENTS.md", RULES)]);
+        let repo = dir.path().join("work/repo");
+        clone(&mut run, &origin.to_string_lossy(), &repo).unwrap();
+        let ran = dir.path().join("hook-ran");
+        for hook in ["pre-commit", "post-commit", "pre-push", "post-checkout"] {
+            let file = repo.join(".git/hooks").join(hook);
+            std::fs::write(
+                &file,
+                format!("#!/bin/sh\ntouch '{}'\nexit 1\n", ran.display()),
+            )
+            .unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::fs::write(repo.join("AGENTS.md"), format!("{RULES}2. Seed first.\n")).unwrap();
+        commit_and_push(&mut run, &repo, "harness/abcd1234", "Add the seed rule");
+        assert!(!ran.exists(), "a hook ran");
+        assert_eq!(
+            git_out(&origin, &["log", "--format=%s", "-1", "harness/abcd1234"]),
+            "Add the seed rule"
+        );
+    }
+
+    #[test]
+    fn a_two_parent_merge_commit_is_reverted_against_its_first_parent() {
+        let dir = tempfile::tempdir().unwrap();
+        let (checkout, origin) = checkout_with_origin(dir.path(), &[("AGENTS.md", RULES)]);
+        git(&checkout, &["checkout", "-q", "-b", "harness/abcd1234"]);
+        std::fs::write(
+            checkout.join("AGENTS.md"),
+            format!("{RULES}2. Seed first.\n"),
+        )
+        .unwrap();
+        git(&checkout, &["commit", "-q", "-am", "Add the seed rule"]);
+        git(&checkout, &["checkout", "-q", "main"]);
+        let merged = [
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "Merge pull request #12",
+            "harness/abcd1234",
+        ];
+        git(&checkout, &merged);
+        let merge = git_out(&checkout, &["rev-parse", "HEAD"]);
+        assert_eq!(
+            git_out(&checkout, &["rev-list", "--parents", "-n", "1", &merge])
+                .split(' ')
+                .count(),
+            3
+        );
+        git(&checkout, &["push", "-q", "origin", "main"]);
+
+        let repo = dir.path().join("work/repo");
+        clone(&mut run, &origin.to_string_lossy(), &repo).unwrap();
+        revert_and_push(&mut run, &repo, "harness/revert-12", &merge).unwrap();
+        assert_eq!(
+            git_out(&origin, &["diff", "--numstat", "main", "harness/revert-12"]),
+            "0\t1\tAGENTS.md"
+        );
+        assert_eq!(
+            git_out(&origin, &["log", "--format=%b", "-1", "harness/revert-12"]),
+            format!(
+                "This reverts commit {merge}, reversing\nchanges made to {}.",
+                git_out(&checkout, &["rev-parse", "HEAD^1"])
+            )
         );
     }
 
@@ -491,7 +688,7 @@ mod tests {
         let repo = dir.path().join("work/repo");
         clone(&mut run, &origin.to_string_lossy(), &repo).unwrap();
         std::fs::write(repo.join("AGENTS.md"), format!("{RULES}2. Seed first.\n")).unwrap();
-        commit_and_push(&mut run, &repo, "harness/abcd1234", "Add the seed rule").unwrap();
+        commit_and_push(&mut run, &repo, "harness/abcd1234", "Add the seed rule");
         assert_eq!(
             git_out(&origin, &["log", "--format=%s", "harness/abcd1234"]),
             "Add the seed rule\nstart"
@@ -523,7 +720,7 @@ mod tests {
         let repo = dir.path().join("work/repo");
         clone(&mut run, &url, &repo).unwrap();
         std::fs::write(repo.join("AGENTS.md"), format!("{RULES}2. Seed first.\n")).unwrap();
-        commit_and_push(&mut run, &repo, "harness/abcd1234", "Add the seed rule").unwrap();
+        commit_and_push(&mut run, &repo, "harness/abcd1234", "Add the seed rule");
         assert_eq!(seen(), before);
     }
 
@@ -594,6 +791,28 @@ mod tests {
     }
 
     #[test]
+    fn a_reference_is_a_path_letter_for_letter_and_never_a_pattern() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        repo_with(repo, &[("AGENTS.md", RULES), ("docs/a.md", "a\n")]);
+        std::fs::remove_file(repo.join("docs/a.md")).unwrap();
+        commit_at(repo, "2026-11-20T10:00:00Z", "drop a");
+        assert!(removed_by(&mut run, repo, "docs/a.md").unwrap().is_some());
+        for pattern in [
+            "docs/[ab].md",
+            "docs/?.md",
+            ":(glob)docs/a.md",
+            ":/docs/a.md",
+        ] {
+            assert_eq!(
+                removed_by(&mut run, repo, pattern).unwrap(),
+                None,
+                "{pattern}"
+            );
+        }
+    }
+
+    #[test]
     fn tracked_files_lists_what_git_tracks() {
         let dir = tempfile::tempdir().unwrap();
         repo_with(
@@ -615,6 +834,24 @@ mod tests {
         std::os::unix::fs::symlink("AGENTS.md", repo.join("CLAUDE.md")).unwrap();
         let err = changed_files(&mut run, repo).unwrap_err();
         assert_eq!(err.to_string(), "CLAUDE.md is a symlink");
+    }
+
+    #[test]
+    fn a_file_written_where_a_symlink_was_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        git(repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("AGENTS.md"), "1. Run the gate.\n").unwrap();
+        std::os::unix::fs::symlink("AGENTS.md", repo.join("CLAUDE.md")).unwrap();
+        git(repo, &["add", "-A"]);
+        git(repo, &["commit", "-q", "-m", "start"]);
+        assert_eq!(changed_files(&mut run, repo).unwrap(), vec![]);
+
+        // The link's stored text is `AGENTS.md`, so this file would read as one added line.
+        std::fs::remove_file(repo.join("CLAUDE.md")).unwrap();
+        std::fs::write(repo.join("CLAUDE.md"), "AGENTS.md\n2. A new rule.\n").unwrap();
+        let err = changed_files(&mut run, repo).unwrap_err();
+        assert_eq!(err.to_string(), "CLAUDE.md was a symlink");
     }
 
     #[test]

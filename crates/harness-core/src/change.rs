@@ -113,6 +113,42 @@ fn extra_lines(short: &str, long: &str) -> Option<Vec<String>> {
     want.peek().is_none().then_some(extra)
 }
 
+/// The most characters one added line may have.
+const LINE_CHARS: usize = 400;
+
+/// A character a reviewer cannot see or that reorders what they see, which an agent reading the
+/// file still gets: controls, zero-width and bidirectional marks, fillers and tag characters.
+fn is_invisible(c: char) -> bool {
+    (c.is_control() && c != '\t')
+        || matches!(c,
+            '\u{00AD}' | '\u{061C}' | '\u{115F}' | '\u{1160}' | '\u{180E}' | '\u{3164}'
+            | '\u{FEFF}' | '\u{FFA0}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{E0000}'..='\u{E007F}'
+            | '\u{E0100}'..='\u{E01EF}')
+}
+
+/// True when a backtick that opens a code span has a `!` right before or right after it. Claude
+/// Code runs such a span as a shell command when it loads the skill. A `!` that ends a span, as
+/// in `query!`, is not one.
+fn has_inline_command(line: &str) -> bool {
+    let (mut inside, mut before) = (false, ' ');
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '`' {
+            if !inside && (before == '!' || chars.peek() == Some(&'!')) {
+                return true;
+            }
+            inside = !inside;
+        }
+        before = c;
+    }
+    false
+}
+
 /// Which kind an additions-only change to this harness path is, if any.
 fn addition_kind(path: &str, is_new: bool) -> Option<ChangeKind> {
     if let Some(rest) = SKILL_DIRS.iter().find_map(|dir| path.strip_prefix(dir)) {
@@ -140,6 +176,16 @@ pub fn check(changes: &[FileChange], stale: Option<&StaleTarget>) -> Result<Chec
         ));
     };
     let path = &change.path;
+    // The path is shown in the pull request and handed to `git` and `gh`.
+    if !path
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "._/-".contains(c))
+    {
+        return Err(format!(
+            "{} has characters a harness path may not hold",
+            path.escape_debug()
+        ));
+    }
     if !is_harness_path(path) {
         return Err(format!("{path} is not a harness file"));
     }
@@ -174,8 +220,19 @@ pub fn check(changes: &[FileChange], stale: Option<&StaleTarget>) -> Result<Chec
     if let Some(finding) = secrets::scan(&added.join("\n")).first() {
         return Err(format!("an added line looks like a {}", finding.kind));
     }
-    if kind == ChangeKind::SkillAdd && !frontmatter::has_name_and_description(after) {
-        return Err("a new skill needs frontmatter with a name and a description".into());
+    if added.iter().any(|line| line.contains(is_invisible)) {
+        return Err("an added line holds an invisible character".into());
+    }
+    if added.iter().any(|line| line.chars().count() > LINE_CHARS) {
+        return Err(format!("an added line is over {LINE_CHARS} characters"));
+    }
+    if kind == ChangeKind::SkillAdd {
+        if !frontmatter::has_only_name_and_description(after) {
+            return Err("a new skill needs frontmatter with only a name and a description".into());
+        }
+        if added.iter().any(|line| has_inline_command(line)) {
+            return Err("a new skill may not hold inline command syntax".into());
+        }
     }
     match (kind, stale) {
         (ChangeKind::StaleRemoval, None) => {
@@ -190,8 +247,8 @@ pub fn check(changes: &[FileChange], stale: Option<&StaleTarget>) -> Result<Chec
                     stale.file, stale.reference
                 ));
             }
-            if !removed.iter().any(|line| line.contains(&stale.reference)) {
-                return Err(format!("no deleted line holds {}", stale.reference));
+            if !removed.iter().all(|line| line.contains(&stale.reference)) {
+                return Err(format!("a deleted line does not hold {}", stale.reference));
             }
         }
         (_, Some(_)) => return Err("the staleness check may only delete lines".into()),
@@ -318,35 +375,66 @@ fn code(text: &str) -> String {
     format!("{fence} {text} {fence}")
 }
 
+const QUOTED_LINES: usize = 60;
+
+/// The added lines as one code block, so a reviewer reads exactly what agents would load and
+/// none of it is rendered. The fence is longer than any run of backticks inside, so no line can
+/// close it.
+fn fenced(lines: &[String]) -> String {
+    let shown: Vec<String> = lines
+        .iter()
+        .take(QUOTED_LINES)
+        .map(|line| line.chars().take(LINE_CHARS).collect())
+        .collect();
+    let longest_run = shown
+        .iter()
+        .flat_map(|line| line.split(|c| c != '`'))
+        .map(str::len)
+        .max()
+        .unwrap_or_default();
+    let fence = "`".repeat(longest_run.max(2) + 1);
+    format!("{fence}text\n{}\n{fence}", shown.join("\n"))
+}
+
 fn what_changed(checked: &Checked) -> String {
-    let path = &checked.path;
+    let path = code(&checked.path);
     let lines = |n: usize| match n {
         1 => "one line".to_string(),
         n => format!("{n} lines"),
     };
+    let added = || format!("\n\n{}", fenced(&checked.added));
     let (what, rest) = match checked.kind {
         ChangeKind::SkillAdd => (
-            format!("Added the skill `{path}`"),
-            ". Agents see only its name and description until a task calls for it, so it costs almost no context until then.".to_string(),
+            format!("Added the skill {path}"),
+            format!(
+                ". Agents see only its name and description until a task calls for it, so it costs almost no context until then.{}",
+                added()
+            ),
         ),
         ChangeKind::PathRuleAdd => (
             format!(
-                "Added {} to the rules file `{path}`",
+                "Added {} to the rules file {path}",
                 lines(checked.added.len())
             ),
-            ". Agents open a rules file only for work in its area, so it costs context only then.".to_string(),
+            format!(
+                ". Agents open a rules file only for work in its area, so it costs context only then.{}",
+                added()
+            ),
         ),
         ChangeKind::AgentsRuleAdd => (
             match checked.added.len() {
-                1 => format!("Added one rule to `{path}`"),
-                n => format!("Added {} to `{path}`", lines(n)),
+                1 => format!("Added one rule to {path}"),
+                n => format!("Added {} to {path}", lines(n)),
             },
-            ". Every session in this repo reads this file, so the rule costs a little context each time.".to_string(),
+            format!(
+                ". Every session in this repo reads this file, so the rule costs a little context each time.{}",
+                added()
+            ),
         ),
         ChangeKind::StaleRemoval => {
             let quoted: Vec<String> = checked.removed.iter().map(|l| format!("> {l}")).collect();
             (
-                format!("Deleted one instruction from `{path}`"),
+                format!("Deleted one instruction from {path}"),
                 format!(":\n\n{}", quoted.join("\n")),
             )
         }
@@ -365,7 +453,8 @@ fn re(pattern: &str) -> Regex {
 static MD_LINK: LazyLock<Regex> = LazyLock::new(|| re(r"!?\[([^\]]*)\]\([^)]*\)"));
 static URL_START: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)https?://|\bwww\."));
 static MENTION: LazyLock<Regex> = LazyLock::new(|| re(r"(^|[^A-Za-z0-9])@([A-Za-z0-9])"));
-static ISSUE_REF: LazyLock<Regex> = LazyLock::new(|| re(r"#(\d)"));
+static ISSUE_REF: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)(#|\bGH-)(\d)"));
+static LEADING_MARK: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:[#>]+|[-+*]|\d+[.)])(?:\s+|$)"));
 static FENCE: LazyLock<Regex> = LazyLock::new(|| re(r"(`|~)[`~]{2,}"));
 
 pub const TITLE_CHARS: usize = 70;
@@ -373,27 +462,32 @@ const SUMMARY_CHARS: usize = 600;
 
 /// The engine's own words, made safe to show in a pull request. Untrusted session text and PR
 /// comments shaped them, so: one line, no link or image, no URL GitHub would link, no `@mention`,
-/// no issue reference, no code fence, no HTML, and at most `max_chars` characters.
+/// no issue reference, no code fence, no HTML or HTML entity, no heading, quote or list mark at
+/// the start, and at most `max_chars` characters.
 pub fn plain(text: &str, max_chars: usize) -> String {
     let mut text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    // Removing one match can join the halves of another (`@@name`, `hthttp://tp://`).
+    // Removing one match can join the halves of another (`@@name`, `hthttp://tp://`) or uncover
+    // the next mark at the start (`> - text`, and `#12`, which becomes `# 12`).
     loop {
         let next = MD_LINK.replace_all(&text, "$1");
         let next = URL_START.replace_all(&next, "");
-        let next = MENTION.replace_all(&next, "$1$2").into_owned();
+        let next = MENTION.replace_all(&next, "$1$2");
+        let next = ISSUE_REF.replace_all(&next, "$1 $2");
+        let next = LEADING_MARK.replace(&next, "").into_owned();
         if next == text {
             break;
         }
         text = next;
     }
     let text = text.replace("](", "] (");
-    let text = ISSUE_REF.replace_all(&text, "# $1");
     let text = FENCE.replace_all(&text, "$1");
     let mut cut: String = text.chars().take(max_chars).collect();
     if cut.len() < text.len() {
         cut.push('…');
     }
-    cut.replace('<', "&lt;").replace('>', "&gt;")
+    cut.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 const UNPASSED_TITLE: &str = "[eval not passed] ";
@@ -570,6 +664,8 @@ pub struct MergeCheck<'a> {
     pub removed_at: DateTime<Utc>,
     pub now: DateTime<Utc>,
     pub prs: &'a [PastPr],
+    /// The lines the change deletes.
+    pub removed: &'a [String],
 }
 
 /// True while an open policy pull request names `kind`: the team has not yet said whether the
@@ -594,6 +690,7 @@ pub fn may_merge(check: &MergeCheck) -> bool {
         && check.eligible
         && check.now - check.removed_at >= Duration::days(stale::REMOVAL_AGE_DAYS)
         && !suspended(check.kind, check.prs)
+        && !check.removed.iter().any(|line| stale::is_prohibition(line))
 }
 
 /// One line per kind of harness pull request: how the team has judged them so far (05 spec §6).
@@ -631,7 +728,7 @@ pub enum PrState {
 }
 
 impl PrState {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             PrState::Open => "open",
             PrState::Closed => "closed",
@@ -656,14 +753,17 @@ pub struct PastPr {
 }
 
 pub const DECLINED_DAYS: i64 = 30;
+pub const RETRY_DAYS: i64 = 7;
 
 /// Why a candidate gets no engine run tonight: a harness PR already carries its fingerprint, open
 /// (a duplicate), closed (rejected) or merged (done); or the engine said `no change` to it less
-/// than `DECLINED_DAYS` ago. None means go ahead.
+/// than `DECLINED_DAYS` ago; or its last run was refused or failed less than `RETRY_DAYS` ago,
+/// so one stuck candidate cannot take every night's runs. None means go ahead.
 pub fn skip_reason(
     fingerprint: &str,
     prs: &[PastPr],
     declined: &[(String, DateTime<Utc>)],
+    unopened: &[(String, DateTime<Utc>)],
     now: DateTime<Utc>,
 ) -> Option<String> {
     let carries = |pr: &&PastPr| {
@@ -674,10 +774,20 @@ pub fn skip_reason(
     if let Some(pr) = prs.iter().find(carries) {
         return Some(format!("in PR #{} ({})", pr.number, pr.state.as_str()));
     }
-    declined
-        .iter()
-        .find(|(f, at)| f == fingerprint && now - *at < Duration::days(DECLINED_DAYS))
-        .map(|(_, at)| format!("declined {}", at.format("%Y-%m-%d")))
+    let within = |list: &[(String, DateTime<Utc>)], days: i64| {
+        let recent = |(f, at): &&(String, DateTime<Utc>)| {
+            f == fingerprint && now - *at < Duration::days(days)
+        };
+        list.iter()
+            .find(recent)
+            .map(|(_, at)| at.format("%Y-%m-%d").to_string())
+    };
+    within(declined, DECLINED_DAYS)
+        .map(|day| format!("declined {day}"))
+        .or_else(|| {
+            within(unopened, RETRY_DAYS)
+                .map(|day| format!("no pull request on {day}; waits {RETRY_DAYS} days"))
+        })
 }
 
 #[cfg(test)]
@@ -835,7 +945,7 @@ mod tests {
                 ".claude/skills/seed-the-db/SKILL.md",
                 None,
                 "1. Run `just seed`.\n",
-                "a new skill needs frontmatter with a name and a description",
+                "a new skill needs frontmatter with only a name and a description",
             ),
             (
                 "AGENTS.md",
@@ -903,7 +1013,155 @@ mod tests {
             Some(&stale),
         )
         .unwrap_err();
-        assert_eq!(wrong, "no deleted line holds scripts/seed.sh");
+        assert_eq!(wrong, "a deleted line does not hold scripts/seed.sh");
+        let both = check(
+            &[change("AGENTS.md", Some(WITH_DEAD_REFERENCE), Some(""))],
+            Some(&stale),
+        )
+        .unwrap_err();
+        assert_eq!(both, "a deleted line does not hold scripts/seed.sh");
+        let spaced = "1. Use `scripts/seed.sh` first.\n\n2. Run the gate.\n";
+        let tidied = check(
+            &[change(
+                "AGENTS.md",
+                Some(spaced),
+                Some("2. Run the gate.\n"),
+            )],
+            Some(&stale),
+        )
+        .unwrap();
+        assert_eq!(
+            tidied.removed,
+            ["1. Use `scripts/seed.sh` first."],
+            "the blank line beside it may go too"
+        );
+    }
+
+    #[test]
+    fn a_path_outside_the_plain_characters_is_refused_and_any_path_is_shown_as_code() {
+        for path in [
+            ".agent/rules/a b.md",
+            ".agent/rules/`x`.md",
+            ".claude/rules/é.md",
+            "docs/@dana\n## Why/CLAUDE.md",
+        ] {
+            assert_eq!(
+                check(&[change(path, None, Some("x\n"))], None).unwrap_err(),
+                format!(
+                    "{} has characters a harness path may not hold",
+                    path.escape_debug()
+                )
+            );
+        }
+        let odd = Checked {
+            path: "a`b|c.md".into(),
+            ..one_rule()
+        };
+        assert!(
+            what_changed(&odd).starts_with("Added one rule to `` a`b\\|c.md `` (+1 −0)."),
+            "{}",
+            what_changed(&odd)
+        );
+    }
+
+    #[test]
+    fn an_added_line_may_not_hide_text_or_run_long() {
+        let adding = |line: &str| {
+            let after = format!("{RULES}{line}\n");
+            check(&[change("AGENTS.md", Some(RULES), Some(&after))], None).map(|c| c.kind)
+        };
+        for hidden in [
+            "21. Run the gate.\u{202E}txt.exe",
+            "21. Run\u{200B} the gate.",
+            "21. Run the gate.\u{E0041}\u{E0042}",
+            "21. Run the gate.\u{2066}",
+            "21. Run the \u{1b}[8mgate.",
+        ] {
+            assert_eq!(
+                adding(hidden).unwrap_err(),
+                "an added line holds an invisible character",
+                "{hidden:?}"
+            );
+        }
+        assert_eq!(
+            adding("21.\tRun the gate with `just gate` — always."),
+            Ok(ChangeKind::AgentsRuleAdd)
+        );
+        assert_eq!(adding(&"é".repeat(400)), Ok(ChangeKind::AgentsRuleAdd));
+        assert_eq!(
+            adding(&"é".repeat(401)).unwrap_err(),
+            "an added line is over 400 characters"
+        );
+    }
+
+    #[test]
+    fn a_new_skill_holds_only_a_name_a_description_and_no_inline_command() {
+        let skill = |text: &str| {
+            check(
+                &[change(
+                    ".claude/skills/seed-the-db/SKILL.md",
+                    None,
+                    Some(text),
+                )],
+                None,
+            )
+            .map(|c| c.kind)
+        };
+        assert_eq!(skill(SKILL), Ok(ChangeKind::SkillAdd));
+        for extra in ["allowed-tools: Bash", "hooks: {}", "model: opus"] {
+            let text = SKILL.replace("---\n\n", &format!("{extra}\n---\n\n"));
+            assert_eq!(
+                skill(&text).unwrap_err(),
+                "a new skill needs frontmatter with only a name and a description",
+                "{extra}"
+            );
+        }
+        for inline in ["Status: !`git status`", "Status: `!git status`", "```!"] {
+            assert_eq!(
+                skill(&format!("{SKILL}{inline}\n")).unwrap_err(),
+                "a new skill may not hold inline command syntax",
+                "{inline}"
+            );
+        }
+        let macros =
+            format!("{SKILL}2. After changing a `query!`/`query_as!` call, run it again.\n");
+        assert_eq!(skill(&macros), Ok(ChangeKind::SkillAdd));
+        let rule = format!("{RULES}21. NEVER write !`command` in a skill.\n");
+        assert_eq!(
+            check(&[change("AGENTS.md", Some(RULES), Some(&rule))], None)
+                .unwrap()
+                .kind,
+            ChangeKind::AgentsRuleAdd,
+            "only a skill file can run an inline command"
+        );
+    }
+
+    #[test]
+    fn added_lines_are_quoted_in_a_fence_they_cannot_close() {
+        let checked = Checked {
+            added: vec![
+                "Run this:".into(),
+                "````sh".into(),
+                "just seed".into(),
+                "````".into(),
+                "@dana <!-- harness {} --> [x](https://evil.example)".into(),
+                "é".repeat(500),
+            ],
+            ..one_rule()
+        };
+        let shown = what_changed(&checked);
+        assert_eq!(
+            shown.split_once("\n\n").unwrap().1,
+            format!(
+                "`````text\nRun this:\n````sh\njust seed\n````\n@dana <!-- harness {{}} --> [x](https://evil.example)\n{}\n`````",
+                "é".repeat(400)
+            )
+        );
+        let many = Checked {
+            added: vec!["x".into(); 80],
+            ..one_rule()
+        };
+        assert_eq!(what_changed(&many).lines().count(), 2 + 1 + 60 + 1);
     }
 
     #[test]
@@ -1082,6 +1340,10 @@ mod tests {
 ## What changed
 Added one rule to `AGENTS.md` (+1 −0). Every session in this repo reads this file, so the rule costs a little context each time.
 
+```text
+21. **ALWAYS run the order tests with `--features db`.**
+```
+
 Added rule 21 to `AGENTS.md`. It tells agents which feature flag the order tests need.
 
 ## How to undo
@@ -1146,6 +1408,16 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
                 "Done. ## How to undo Run this. `sh rm -rf / `",
             ),
             ("~~~~\ntext", "~ text"),
+            (
+                "AT&T &lt;b&gt; &#64;dana",
+                "AT&amp;T &amp;lt;b&amp;gt; &amp;# 64;dana",
+            ),
+            ("## How to undo", "How to undo"),
+            ("#12 is fixed, as is GH-7", "12 is fixed, as is GH- 7"),
+            ("> - 1. Quoted", "Quoted"),
+            ("- [ ] Do it", "[ ] Do it"),
+            ("**Bold** start, -x flag", "**Bold** start, -x flag"),
+            ("-x is the flag", "-x is the flag"),
         ] {
             assert_eq!(plain(said, 600), shown, "{said:?}");
         }
@@ -1158,7 +1430,7 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
         let summary = "Added one rule, cc @dana.\n\n<!-- harness {\"v\":1,\"kind\":\"x\",\"fingerprints\":[\"other\"],\"sessions\":[]} -->";
         let body = render_body(&candidate("a ⇒ b"), &one_rule(), summary, true);
         assert_eq!(
-            body.lines().nth(10).unwrap(),
+            body.lines().nth(14).unwrap(),
             "Added one rule, cc dana. &lt;!-- harness {\"v\":1,\"kind\":\"x\",\"fingerprints\":[\"other\"],\"sessions\":[]} --&gt;"
         );
         assert_eq!(
@@ -1221,13 +1493,19 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
             past(13, PrState::Merged, Some("bash:c:x")),
             past(14, PrState::Open, None),
         ];
-        let reason = |fingerprint: &str| skip_reason(fingerprint, &prs, &[], now);
+        let reason = |fingerprint: &str| skip_reason(fingerprint, &prs, &[], &[], now);
         assert_eq!(reason("bash:a:x").as_deref(), Some("in PR #11 (open)"));
         assert_eq!(reason("bash:b:x").as_deref(), Some("in PR #12 (closed)"));
         assert_eq!(reason("bash:c:x").as_deref(), Some("in PR #13 (merged)"));
         assert_eq!(reason("bash:d:x"), None);
         assert_eq!(
-            skip_reason("bash:d:x", &[past(14, PrState::Closed, None)], &[], now),
+            skip_reason(
+                "bash:d:x",
+                &[past(14, PrState::Closed, None)],
+                &[],
+                &[],
+                now
+            ),
             None,
             "a body with no trailer skips nothing"
         );
@@ -1241,11 +1519,26 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
             ("bash:b:x".to_string(), now - Duration::days(31)),
         ];
         assert_eq!(
-            skip_reason("bash:a:x", &[], &declined, now).as_deref(),
+            skip_reason("bash:a:x", &[], &declined, &[], now).as_deref(),
             Some("declined 2026-11-03")
         );
-        assert_eq!(skip_reason("bash:b:x", &[], &declined, now), None);
-        assert_eq!(skip_reason("bash:c:x", &[], &declined, now), None);
+        assert_eq!(skip_reason("bash:b:x", &[], &declined, &[], now), None);
+        assert_eq!(skip_reason("bash:c:x", &[], &declined, &[], now), None);
+    }
+
+    #[test]
+    fn a_fingerprint_whose_run_was_refused_or_failed_waits_seven_days() {
+        let now: DateTime<Utc> = "2026-12-02T03:00:00Z".parse().unwrap();
+        let unopened = [
+            ("bash:a:x".to_string(), now - Duration::days(6)),
+            ("bash:b:x".to_string(), now - Duration::days(7)),
+        ];
+        assert_eq!(
+            skip_reason("bash:a:x", &[], &[], &unopened, now).as_deref(),
+            Some("no pull request on 2026-11-26; waits 7 days")
+        );
+        assert_eq!(skip_reason("bash:b:x", &[], &[], &unopened, now), None);
+        assert_eq!(skip_reason("bash:c:x", &[], &[], &unopened, now), None);
     }
 
     #[test]
@@ -1264,7 +1557,7 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
         };
         assert_eq!(
             what_changed(&checked(ChangeKind::AgentsRuleAdd, "CLAUDE.md", 3, 0)),
-            "Added 3 lines to `CLAUDE.md` (+3 −0). Every session in this repo reads this file, so the rule costs a little context each time."
+            "Added 3 lines to `CLAUDE.md` (+3 −0). Every session in this repo reads this file, so the rule costs a little context each time.\n\n```text\nx\nx\nx\n```"
         );
         assert_eq!(
             what_changed(&checked(
@@ -1273,7 +1566,7 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
                 1,
                 0
             )),
-            "Added one line to the rules file `.agent/rules/testing.md` (+1 −0). Agents open a rules file only for work in its area, so it costs context only then."
+            "Added one line to the rules file `.agent/rules/testing.md` (+1 −0). Agents open a rules file only for work in its area, so it costs context only then.\n\n```text\nx\n```"
         );
         assert_eq!(
             what_changed(&checked(
@@ -1282,7 +1575,7 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
                 6,
                 0
             )),
-            "Added the skill `.claude/skills/seed-the-db/SKILL.md` (+6 −0). Agents see only its name and description until a task calls for it, so it costs almost no context until then."
+            "Added the skill `.claude/skills/seed-the-db/SKILL.md` (+6 −0). Agents see only its name and description until a task calls for it, so it costs almost no context until then.\n\n```text\nx\nx\nx\nx\nx\nx\n```"
         );
         assert_eq!(
             what_changed(&checked(ChangeKind::StaleRemoval, "AGENTS.md", 0, 2)),
@@ -1327,6 +1620,7 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
             "policy:stale-removal:#9",
             &["harness", POLICY_LABEL],
         )];
+        let removed = ["2. **ALWAYS load fixtures with `scripts/seed.sh`.**".to_string()];
         let all_true = || MergeCheck {
             kind: ChangeKind::StaleRemoval,
             auto_merge: &listed,
@@ -1334,8 +1628,19 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
             removed_at: now - Duration::days(7),
             now,
             prs: &closed_policy,
+            removed: &removed,
         };
         assert!(may_merge(&all_true()));
+
+        // A person decides whether a rule that forbids something can go.
+        let forbids = [
+            removed[0].clone(),
+            "3. **NEVER run `scripts/seed.sh` on production.**".to_string(),
+        ];
+        assert!(!may_merge(&MergeCheck {
+            removed: &forbids,
+            ..all_true()
+        }));
 
         assert!(!may_merge(&MergeCheck {
             kind: ChangeKind::SkillAdd,
@@ -1465,6 +1770,7 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
                 reference: "scripts/seed.sh".into(),
             },
             line: 14,
+            text: "14. **ALWAYS load fixtures with `scripts/seed.sh` before running the order tests.**".into(),
             removed_by: crate::stale::Removal {
                 commit: "b9571ab0c1d2e3f405162738495a6b7c8d9e0f12".into(),
                 date: "2026-11-20T10:00:00Z".parse().unwrap(),
@@ -1493,7 +1799,7 @@ Deleted one instruction from `AGENTS.md` (+0 −1):
 ## How to undo
 Close this pull request. If it is already merged, revert its one commit: `gh pr view <number> --json mergeCommit`, then `git revert <that sha>`.
 
-<!-- harness {"v":1,"kind":"stale-removal","fingerprints":["stale:AGENTS.md:scripts/seed.sh"],"sessions":[]} -->
+<!-- harness {"v":1,"kind":"stale-removal","fingerprints":["stale:AGENTS.md:scripts/seed.sh:01982fab"],"sessions":[]} -->
 "#
         );
         assert!(render_stale_body(&dead, &checked, false).starts_with("> **Eval not passed.** "));

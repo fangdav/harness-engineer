@@ -18,7 +18,6 @@ reqwest = { workspace = true, features = ["query"] }
 clap.workspace = true
 chrono.workspace = true
 dirs.workspace = true
-sha2.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

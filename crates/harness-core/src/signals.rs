@@ -1,7 +1,7 @@
 //! Finds friction in one parsed session, and decides which friction has come back often enough
 //! to propose a change for. Pure: no clock, no files, no model.
 
-use crate::{condenser::Entry, secrets};
+use crate::{condenser::Entry, hash::sha256_hex, secrets};
 use chrono::{DateTime, Duration, Utc};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,7 @@ use std::{
 
 const EXAMPLE_CHARS: usize = 300;
 const CLASS_CHARS: usize = 80;
+const FINGERPRINT_CHARS: usize = 200;
 const CANDIDATE_EXAMPLES: usize = 3;
 
 /// Declared strongest evidence first: a candidate lists its kinds and examples in this order.
@@ -89,6 +90,17 @@ fn command_key(command: &str) -> Option<String> {
     })
 }
 
+/// A fingerprint goes into a branch name's hash, a state file and a pull request body, so it has
+/// a top length. A longer one keeps its start and ends in a hash of the whole, so two long
+/// commands that start alike stay two fingerprints.
+fn capped(fingerprint: String) -> String {
+    if fingerprint.chars().count() <= FINGERPRINT_CHARS {
+        return fingerprint;
+    }
+    let start: String = fingerprint.chars().take(FINGERPRINT_CHARS - 9).collect();
+    format!("{start}:{}", &sha256_hex(&fingerprint)[..8])
+}
+
 fn error_class(text: &str) -> String {
     let line = text
         .lines()
@@ -150,7 +162,7 @@ pub fn detect(entries: &[Entry]) -> Vec<Signal> {
                     continue;
                 };
                 if result.is_error {
-                    let fingerprint = format!("bash:{key}:{}", error_class(&result.text));
+                    let fingerprint = capped(format!("bash:{key}:{}", error_class(&result.text)));
                     failures.push((fingerprint.clone(), command.to_string()));
                     open.push((key, fingerprint, command.to_string()));
                 } else if let Some(i) = open
@@ -170,7 +182,7 @@ pub fn detect(entries: &[Entry]) -> Vec<Signal> {
                 let fingerprint = BACKTICKED
                     .captures_iter(text)
                     .find_map(|c| command_key(&c[1]))
-                    .map(|key| format!("correction:{key}"))
+                    .map(|key| capped(format!("correction:{key}")))
                     .unwrap_or_default();
                 add(SignalKind::UserCorrection, fingerprint, text.trim());
             }
@@ -426,6 +438,28 @@ mod tests {
                 .count(),
             80
         );
+    }
+
+    #[test]
+    fn a_long_fingerprint_is_cut_to_two_hundred_characters_and_stays_distinct() {
+        let failed_twice = |program: &str| {
+            let failing = bash(&format!("{program} --check"), Some(NO_FEATURE));
+            detect(&[failing.clone(), failing])[0].fingerprint.clone()
+        };
+        let (one, other) = (
+            failed_twice(&format!("{}a", "tool-".repeat(80))),
+            failed_twice(&format!("{}b", "tool-".repeat(80))),
+        );
+        // The last 8 characters: SHA-256 of the whole key, `bash:<tool- 80 times>a:error: none
+        // of the selected packages contains this feature: postgres`.
+        assert_eq!(one, format!("bash:{}t:b083c7a1", "tool-".repeat(37)));
+        assert_eq!((one.chars().count(), other.chars().count()), (200, 200));
+        assert_ne!(one, other);
+        let correction = detect(&[
+            Entry::Claude("Done.".into()),
+            Entry::You(format!("No. Use `{} now`.", "tool-".repeat(80))),
+        ]);
+        assert_eq!(correction[0].fingerprint.chars().count(), 200);
     }
 
     #[test]

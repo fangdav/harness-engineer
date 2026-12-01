@@ -1,5 +1,5 @@
 use crate::types::MemoryType;
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedMemory {
@@ -40,7 +40,16 @@ fn split_at_closing_fence(rest: &str) -> Option<(&str, String)> {
     None
 }
 
-fn front_and_body(text: &str) -> Result<(Front, String), String> {
+/// What a skill the agent proposes may declare. Any other key is refused: Claude Code reads
+/// keys such as `allowed-tools` and `hooks` as permissions.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkillFront {
+    name: String,
+    description: String,
+}
+
+fn front_and_body<F: DeserializeOwned>(text: &str) -> Result<(F, String), String> {
     let rest = text
         .strip_prefix("---\n")
         .or_else(|| text.strip_prefix("---\r\n"))
@@ -50,16 +59,16 @@ fn front_and_body(text: &str) -> Result<(Front, String), String> {
     Ok((front, body))
 }
 
-/// True when `text` opens with frontmatter that gives a `name` and a `description`: what a
-/// `SKILL.md` needs for both Claude Code and Codex to load it.
-pub fn has_name_and_description(text: &str) -> bool {
-    front_and_body(text).is_ok_and(|(front, _)| {
+/// True when `text` opens with frontmatter that gives a `name`, a `description` and nothing
+/// else: what a `SKILL.md` needs for both Claude Code and Codex to load it.
+pub fn has_only_name_and_description(text: &str) -> bool {
+    front_and_body::<SkillFront>(text).is_ok_and(|(front, _)| {
         !front.name.trim().is_empty() && !front.description.trim().is_empty()
     })
 }
 
 pub fn parse_memory_file(text: &str) -> Result<ParsedMemory, String> {
-    let (front, body) = front_and_body(text)?;
+    let (front, body): (Front, String) = front_and_body(text)?;
     let meta = front.metadata;
     let memory_type = match meta.as_ref().and_then(|m| m.memory_type.as_deref()) {
         Some(t) => Some(t.parse::<MemoryType>()?),
@@ -195,16 +204,19 @@ mod tests {
     }
 
     #[test]
-    fn a_skill_needs_a_name_and_a_description() {
-        let skill = "---\nname: seed-the-db\ndescription: Use when order tests need data.\nallowed-tools: Bash\n---\n\n1. Run `just seed`.\n";
-        assert!(has_name_and_description(skill));
+    fn a_skill_needs_a_name_and_a_description_and_may_hold_no_other_key() {
+        let skill = "---\nname: seed-the-db\ndescription: Use when order tests need data.\n---\n\n1. Run `just seed`.\n";
+        assert!(has_only_name_and_description(skill));
         for bad in [
             "1. Run `just seed`.\n",
             "---\nname: seed-the-db\n---\nbody",
             "---\nname: seed-the-db\ndescription: \"\"\n---\nbody",
             "---\nname: seed-the-db\ndescription: d\n",
+            "---\nname: seed-the-db\ndescription: d\nallowed-tools: Bash\n---\nbody",
+            "---\nname: seed-the-db\ndescription: d\nhooks:\n  PreToolUse: []\n---\nbody",
+            "---\nname: seed-the-db\ndescription: d\nname: other\n---\nbody",
         ] {
-            assert!(!has_name_and_description(bad), "{bad:?}");
+            assert!(!has_only_name_and_description(bad), "{bad:?}");
         }
     }
 

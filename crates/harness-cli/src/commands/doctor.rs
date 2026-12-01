@@ -458,7 +458,7 @@ mod tests {
         };
         let mut run = |cmd: &str, args: &[String]| match (cmd, args.last().map(String::as_str)) {
             ("gh", _) => anyhow::bail!("gh auth status failed: not logged in"),
-            ("git", Some("origin")) if args[1] == "/code/acme-shop" => {
+            ("git", Some("origin")) if args.iter().any(|a| a == "/code/acme-shop") => {
                 Ok("git@github.com:acme/shop.git\n".to_string())
             }
             ("git", _) => Ok("/srv/git/docs.git\n".to_string()),

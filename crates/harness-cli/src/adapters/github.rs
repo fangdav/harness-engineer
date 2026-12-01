@@ -13,6 +13,8 @@ use std::path::Path;
 pub const LABEL: &str = "harness";
 const LIST_FIELDS: &str =
     "number,title,state,headRefName,mergedAt,closedAt,mergeCommit,labels,body,comments,url";
+/// `gh` lists the newest first and stops here.
+const LIST_LIMIT: &str = "1000";
 const TITLE_CHARS: usize = 200;
 const COMMENT_CHARS: usize = 500;
 
@@ -60,11 +62,21 @@ struct Comment {
     body: String,
 }
 
-/// The repo's last 100 `harness` pull requests in any state. Titles and comments are text anyone
-/// who can comment wrote: they are cut short here and only ever handed to the engine as data.
+/// The repo's `harness` pull requests: the open ones first, then the closed and merged ones.
+/// The open ones are asked for by themselves, so that however many old ones there are, an open
+/// policy pull request or a duplicate is never the one that falls off the end of a list. Titles
+/// and comments are text anyone who can comment wrote: they are cut short here and only ever
+/// handed to the engine as data.
 pub fn list_prs(run: &mut Runner, repo: &str) -> anyhow::Result<Vec<PastPr>> {
-    Ok(listed(run, repo, "all")?
+    let open = listed(run, repo, "open")?;
+    let all = listed(run, repo, "all")?;
+    let closed = all
         .into_iter()
+        .filter(|pr| pr.state != PrState::Open && open.iter().all(|o| o.number != pr.number))
+        .collect::<Vec<_>>();
+    Ok(open
+        .into_iter()
+        .chain(closed)
         .map(|pr| PastPr {
             number: pr.number,
             state: pr.state,
@@ -96,12 +108,26 @@ fn listed(run: &mut Runner, repo: &str, state: &str) -> anyhow::Result<Vec<Liste
             "--state",
             state,
             "--limit",
-            "100",
+            LIST_LIMIT,
             "--json",
             LIST_FIELDS,
         ],
     )?;
     serde_json::from_str(&out).context("gh pr list printed JSON in an unexpected shape")
+}
+
+/// True when any open pull request, labelled or not, has `branch` as its head.
+pub fn has_open_pr(run: &mut Runner, repo: &str, branch: &str) -> anyhow::Result<bool> {
+    let out = gh(
+        run,
+        &[
+            "pr", "list", "--repo", repo, "--head", branch, "--state", "open", "--limit", "1",
+            "--json", "number",
+        ],
+    )?;
+    let open: Vec<serde_json::Value> =
+        serde_json::from_str(&out).context("gh pr list printed JSON in an unexpected shape")?;
+    Ok(!open.is_empty())
 }
 
 /// One open harness pull request, as `harness proposals` lists it (04 spec §4).
@@ -209,24 +235,55 @@ pub fn pr_number(url: &str) -> Option<u64> {
     url.trim_end_matches('/').rsplit('/').next()?.parse().ok()
 }
 
-/// Asks GitHub to squash-merge the pull request once its own requirements are met. Never
-/// `--admin`: the agent does not go around branch protection.
-pub fn merge_auto(run: &mut Runner, repo: &str, number: u64) -> anyhow::Result<()> {
+/// Asks GitHub to squash-merge the pull request once its own requirements are met, and only
+/// while its head is still `head`, the commit the diff check read. Never `--admin`: the agent
+/// does not go around branch protection.
+pub fn merge_auto(run: &mut Runner, repo: &str, number: u64, head: &str) -> anyhow::Result<()> {
     let number = number.to_string();
     gh(
         run,
-        &["pr", "merge", &number, "--repo", repo, "--auto", "--squash"],
+        &[
+            "pr",
+            "merge",
+            &number,
+            "--repo",
+            repo,
+            "--auto",
+            "--squash",
+            "--match-head-commit",
+            head,
+        ],
+    )
+    .map(drop)
+}
+
+/// Takes back a `merge_auto` that GitHub has not carried out yet.
+pub fn disable_auto_merge(run: &mut Runner, repo: &str, number: u64) -> anyhow::Result<()> {
+    let number = number.to_string();
+    gh(
+        run,
+        &["pr", "merge", &number, "--repo", repo, "--disable-auto"],
     )
     .map(drop)
 }
 
 pub fn add_label(run: &mut Runner, repo: &str, number: u64, label: &str) -> anyhow::Result<()> {
+    edit_label(run, repo, number, "--add-label", label)
+}
+
+pub fn remove_label(run: &mut Runner, repo: &str, number: u64, label: &str) -> anyhow::Result<()> {
+    edit_label(run, repo, number, "--remove-label", label)
+}
+
+fn edit_label(
+    run: &mut Runner,
+    repo: &str,
+    number: u64,
+    flag: &str,
+    label: &str,
+) -> anyhow::Result<()> {
     let number = number.to_string();
-    gh(
-        run,
-        &["pr", "edit", &number, "--repo", repo, "--add-label", label],
-    )
-    .map(drop)
+    gh(run, &["pr", "edit", &number, "--repo", repo, flag, label]).map(drop)
 }
 
 #[cfg(test)]
@@ -355,23 +412,63 @@ mod tests {
                 },
             ]
         );
+        let asked: Vec<String> = calls(dir.path()).iter().map(|c| c.join(" ")).collect();
+        let fields =
+            "number,title,state,headRefName,mergedAt,closedAt,mergeCommit,labels,body,comments,url";
         assert_eq!(
-            calls(dir.path()),
-            [[
-                "pr",
-                "list",
-                "--repo",
-                "acme/shop",
-                "--label",
-                "harness",
-                "--state",
-                "all",
-                "--limit",
-                "100",
-                "--json",
-                "number,title,state,headRefName,mergedAt,closedAt,mergeCommit,labels,body,comments,url"
-            ]]
+            asked,
+            ["open", "all"].map(|state| format!(
+                "pr list --repo acme/shop --label harness --state {state} --limit 1000 --json {fields}"
+            ))
         );
+    }
+
+    #[test]
+    fn open_pull_requests_are_listed_by_themselves_so_old_ones_cannot_crowd_them_out() {
+        let pr = |number: u64, state: &str| {
+            serde_json::json!({"number": number, "title": "t", "state": state,
+                "headRefName": format!("harness/{number}"), "mergedAt": null, "mergeCommit": null,
+                "labels": [], "body": "", "comments": []})
+        };
+        // The list of every state is full of old pull requests and has lost the open one.
+        let mut run = |_: &str, args: &[String]| {
+            let state = &args[args.iter().position(|a| a == "--state").unwrap() + 1];
+            Ok(match state.as_str() {
+                "open" => serde_json::json!([pr(40, "OPEN")]),
+                _ => serde_json::json!([pr(39, "CLOSED"), pr(38, "MERGED"), pr(37, "OPEN")]),
+            }
+            .to_string())
+        };
+        let prs = list_prs(&mut run, "acme/shop").unwrap();
+        let seen: Vec<(u64, PrState)> = prs.iter().map(|pr| (pr.number, pr.state)).collect();
+        assert_eq!(
+            seen,
+            [
+                (40, PrState::Open),
+                (39, PrState::Closed),
+                (38, PrState::Merged)
+            ],
+            "only the open list says what is open"
+        );
+        let mut open_fails = |_: &str, args: &[String]| match args.iter().any(|a| a == "open") {
+            true => anyhow::bail!("gh: rate limited"),
+            false => Ok("[]".to_string()),
+        };
+        let err = list_prs(&mut open_fails, "acme/shop").unwrap_err();
+        assert_eq!(err.to_string(), "gh: rate limited");
+    }
+
+    #[test]
+    fn a_branch_is_asked_about_by_name_in_any_open_pull_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut some = fake_gh(dir.path(), r#"[{"number": 14}]"#, 0);
+        assert!(has_open_pr(&mut some, "acme/shop", "harness/abcd1234").unwrap());
+        assert_eq!(
+            calls(dir.path())[0].join(" "),
+            "pr list --repo acme/shop --head harness/abcd1234 --state open --limit 1 --json number"
+        );
+        assert!(!has_open_pr(&mut fake_gh(dir.path(), "[]", 0), "acme/shop", "harness/x").unwrap());
+        assert!(has_open_pr(&mut fake_gh(dir.path(), "", 1), "acme/shop", "harness/x").is_err());
     }
 
     #[test]
@@ -443,34 +540,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut run = fake_gh(dir.path(), "", 0);
         let number = pr_number("https://github.com/acme/shop/pull/15\n".trim()).unwrap();
-        merge_auto(&mut run, "acme/shop", number).unwrap();
         add_label(&mut run, "acme/shop", number, "harness:auto-merged").unwrap();
+        merge_auto(&mut run, "acme/shop", number, "4c1d9e0f55aa").unwrap();
+        disable_auto_merge(&mut run, "acme/shop", number).unwrap();
+        remove_label(&mut run, "acme/shop", number, "harness:auto-merged").unwrap();
+        let asked: Vec<String> = calls(dir.path()).iter().map(|c| c.join(" ")).collect();
         assert_eq!(
-            calls(dir.path()),
+            asked,
             [
-                vec![
-                    "pr",
-                    "merge",
-                    "15",
-                    "--repo",
-                    "acme/shop",
-                    "--auto",
-                    "--squash"
-                ],
-                vec![
-                    "pr",
-                    "edit",
-                    "15",
-                    "--repo",
-                    "acme/shop",
-                    "--add-label",
-                    "harness:auto-merged"
-                ],
+                "pr edit 15 --repo acme/shop --add-label harness:auto-merged",
+                "pr merge 15 --repo acme/shop --auto --squash --match-head-commit 4c1d9e0f55aa",
+                "pr merge 15 --repo acme/shop --disable-auto",
+                "pr edit 15 --repo acme/shop --remove-label harness:auto-merged",
             ]
         );
         assert_eq!(pr_number("https://github.com/acme/shop/pull/15/"), Some(15));
         assert_eq!(pr_number("https://github.com/acme/shop/pulls"), None);
-        let err = merge_auto(&mut fake_gh(dir.path(), "", 1), "acme/shop", 15).unwrap_err();
+        let err = merge_auto(&mut fake_gh(dir.path(), "", 1), "acme/shop", 15, "4c1d").unwrap_err();
         assert_eq!(err.to_string(), "gh failed: gh: boom");
     }
 

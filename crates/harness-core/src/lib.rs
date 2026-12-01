@@ -5,6 +5,7 @@ pub mod change;
 pub mod condenser;
 pub mod effect;
 pub mod frontmatter;
+pub mod hash;
 pub mod links;
 pub mod rrf;
 pub mod secrets;

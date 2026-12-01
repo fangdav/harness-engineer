@@ -1,7 +1,7 @@
 //! Instructions that point at a path the repo no longer has (05 spec §3). Pure: the caller asks
 //! the file system which paths are missing and git which commit removed them.
 
-use crate::change::StaleTarget;
+use crate::{change::StaleTarget, hash::sha256_hex};
 use chrono::{DateTime, Utc};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -47,6 +47,23 @@ pub fn path_refs(text: &str) -> Vec<PathRef> {
     refs
 }
 
+const PROHIBITIONS: [&str; 7] = [
+    "never",
+    "do not",
+    "don't",
+    "don’t",
+    "avoid",
+    "must not",
+    "no longer",
+];
+
+/// True for a line that tells agents not to do something. Deleting one because its path is gone
+/// can turn "never use X" into silence, so a person decides (03 spec §10).
+pub fn is_prohibition(line: &str) -> bool {
+    let line = line.to_lowercase();
+    PROHIBITIONS.iter().any(|phrase| line.contains(phrase))
+}
+
 /// The commit that deleted or renamed a path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Removal {
@@ -66,13 +83,22 @@ impl Removal {
 pub struct DeadRef {
     pub target: StaleTarget,
     pub line: usize,
+    /// The whole line the reference is on.
+    pub text: String,
     pub removed_by: Removal,
 }
 
 impl DeadRef {
     /// Goes through the same skip rules as a signal's fingerprint, so a closed staleness PR is
-    /// not opened again.
+    /// not opened again. It ends in a hash of the line's text and not its number: a second line
+    /// naming the same path is its own candidate, and a line that only moved is the same one.
     pub fn fingerprint(&self) -> String {
+        let line = &sha256_hex(self.text.trim())[..8];
+        format!("{}:{line}", self.fingerprint_without_line())
+    }
+
+    /// What `fingerprint` was before 2026-12-02. Pull requests opened then still carry it.
+    pub fn fingerprint_without_line(&self) -> String {
         format!("stale:{}:{}", self.target.file, self.target.reference)
     }
 
@@ -127,6 +153,26 @@ mod tests {
     }
 
     #[test]
+    fn a_line_that_forbids_something_is_a_prohibition() {
+        for line in [
+            "4. **NEVER run `scripts/seed.sh` against production.**",
+            "Do not edit `gen/api.rs` by hand.",
+            "Don't call `tools/snap.py`; don’t trust its output.",
+            "Avoid `scripts/old.sh`.",
+            "You MUST NOT import `legacy/db.py`.",
+            "`scripts/seed.sh` is no longer needed.",
+        ] {
+            assert!(is_prohibition(line), "{line}");
+        }
+        for line in [
+            "2. **ALWAYS load fixtures with `scripts/seed.sh`.**",
+            "Run `scripts/lint.sh` before a commit.",
+        ] {
+            assert!(!is_prohibition(line), "{line}");
+        }
+    }
+
+    #[test]
     fn a_dead_reference_writes_the_input_the_skill_reads() {
         let dead = DeadRef {
             target: StaleTarget {
@@ -134,13 +180,36 @@ mod tests {
                 reference: "scripts/seed.sh".into(),
             },
             line: 14,
+            text: "1. Seed with `scripts/seed.sh`.".into(),
             removed_by: Removal {
                 commit: "b9571ab0c1d2e3f405162738495a6b7c8d9e0f12".into(),
                 date: "2026-11-20T23:30:00Z".parse().unwrap(),
                 subject: "drop seed".into(),
             },
         };
-        assert_eq!(dead.fingerprint(), "stale:AGENTS.md:scripts/seed.sh");
+        // printf '%s' '1. Seed with `scripts/seed.sh`.' | shasum -a 256
+        assert_eq!(
+            dead.fingerprint(),
+            "stale:AGENTS.md:scripts/seed.sh:ff710cb5"
+        );
+        let moved = DeadRef {
+            line: 20,
+            text: "  1. Seed with `scripts/seed.sh`.  ".into(),
+            ..dead.clone()
+        };
+        assert_eq!(moved.fingerprint(), dead.fingerprint());
+        let second = DeadRef {
+            text: "4. Seed again with `scripts/seed.sh` after a reset.".into(),
+            ..dead.clone()
+        };
+        assert_eq!(
+            second.fingerprint(),
+            "stale:AGENTS.md:scripts/seed.sh:22905d62"
+        );
+        assert_eq!(
+            second.fingerprint_without_line(),
+            "stale:AGENTS.md:scripts/seed.sh"
+        );
         assert_eq!(
             dead.input(),
             json!({"file": "AGENTS.md", "line": 14, "reference": "scripts/seed.sh",

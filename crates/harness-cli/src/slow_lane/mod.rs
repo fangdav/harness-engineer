@@ -3,9 +3,8 @@
 pub mod nightly;
 
 use crate::adapters::engine::{self, EngineResult, SkillRun};
-use harness_core::change::ChangeKind;
+use harness_core::{change::ChangeKind, hash::sha256_hex};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use std::{collections::HashMap, fs::File, io::ErrorKind, path::Path};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -89,13 +88,6 @@ struct Passed {
 #[derive(Deserialize)]
 struct SuitePass {
     pass: bool,
-}
-
-fn sha256_hex(text: &str) -> String {
-    Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 fn eligible_with(

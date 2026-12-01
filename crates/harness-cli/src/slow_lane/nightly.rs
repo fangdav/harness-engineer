@@ -67,23 +67,46 @@ fn declined_file(home: &Home, project: &str) -> PathBuf {
         .join(format!("{project}.json"))
 }
 
-/// Fingerprints the engine answered `no change` to, with when. An unreadable file is none.
-fn read_declined(path: &Path) -> BTreeMap<String, DateTime<Utc>> {
+/// Where fingerprints whose run was refused or failed are kept, in the shape of `declined_file`.
+fn unopened_file(home: &Home, project: &str) -> PathBuf {
+    home.state_dir()
+        .join("unopened")
+        .join(format!("{project}.json"))
+}
+
+/// Fingerprints with when the engine was last asked about each. An unreadable file is none.
+fn read_remembered(path: &Path) -> BTreeMap<String, DateTime<Utc>> {
     std::fs::read_to_string(path)
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default()
 }
 
-fn remember_declined(path: &Path, fingerprint: &str, now: DateTime<Utc>) -> anyhow::Result<()> {
-    let mut declined = read_declined(path);
-    declined.retain(|_, at| now - *at < Duration::days(DECLINED_DAYS));
-    declined.insert(fingerprint.to_string(), now);
+fn remember(path: &Path, fingerprint: &str, now: DateTime<Utc>) -> anyhow::Result<()> {
+    let mut remembered = read_remembered(path);
+    remembered.retain(|_, at| now - *at < Duration::days(DECLINED_DAYS));
+    remembered.insert(fingerprint.to_string(), now);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, serde_json::to_string(&declined)?)?;
+    std::fs::write(path, serde_json::to_string(&remembered)?)?;
     Ok(())
+}
+
+/// What this laptop remembers of earlier runs that opened nothing.
+struct Memory {
+    /// The engine answered `no change`.
+    declined: Vec<(String, DateTime<Utc>)>,
+    /// The run was refused or failed.
+    unopened: Vec<(String, DateTime<Utc>)>,
+}
+
+fn memory(input: &NightlyInput, project: &str) -> Memory {
+    let read = |file: PathBuf| read_remembered(&file).into_iter().collect();
+    Memory {
+        declined: read(declined_file(input.home, project)),
+        unopened: read(unopened_file(input.home, project)),
+    }
 }
 
 struct Target<'a> {
@@ -206,25 +229,15 @@ impl Job<'_> {
 }
 
 /// Why `fingerprint` gets no engine run tonight, if it does not.
-fn skip(
-    fingerprint: &str,
-    prs: &[PastPr],
-    declined: &[(String, DateTime<Utc>)],
-    now: DateTime<Utc>,
-) -> Option<String> {
+fn skip(fingerprint: &str, prs: &[PastPr], memory: &Memory, now: DateTime<Utc>) -> Option<String> {
     let branch = branch_name(fingerprint);
-    change::skip_reason(fingerprint, prs, declined, now).or_else(|| {
-        // A hand-edited body has no trailer, but replacing its branch would close the PR.
+    change::skip_reason(fingerprint, prs, &memory.declined, &memory.unopened, now).or_else(|| {
+        // A hand-edited body has no trailer. Open, its branch must not be replaced; closed or
+        // merged, a person has already judged this candidate.
         prs.iter()
-            .find(|pr| pr.state == PrState::Open && pr.head == branch)
-            .map(|pr| format!("its branch is in open PR #{}", pr.number))
+            .find(|pr| pr.head == branch)
+            .map(|pr| format!("its branch is in PR #{} ({})", pr.number, pr.state.as_str()))
     })
-}
-
-fn declined(input: &NightlyInput, project: &str) -> Vec<(String, DateTime<Utc>)> {
-    read_declined(&declined_file(input.home, project))
-        .into_iter()
-        .collect()
 }
 
 /// Runs what it may for one repo and returns what it did, one action each. It never fails: a
@@ -294,6 +307,9 @@ fn night(input: &NightlyInput, run: &mut Runner, engine: &mut RunSkill, log: &mu
         project: &project,
         prs: &prs,
     };
+    if !input.dry_run {
+        stop_suspended_merges(run, &target, log);
+    }
     let mut open = prs.iter().filter(|pr| pr.state == PrState::Open).count();
     if input.allow_unpassed || (input.eligible)(ChangeKind::StaleRemoval) {
         match staleness(input, run, engine, &target, &work, &auto_merge, log) {
@@ -303,6 +319,56 @@ fn night(input: &NightlyInput, run: &mut Runner, engine: &mut RunSkill, log: &mu
     }
     drop(work);
     proposals(input, run, engine, &target, open, log);
+}
+
+/// While a policy pull request is open, a merge the agent asked for earlier and GitHub has not
+/// carried out yet is taken back, and the label that says the agent merged it comes off.
+fn stop_suspended_merges(run: &mut Runner, target: &Target, log: &mut Log) {
+    for kind in ChangeKind::ALL {
+        if !change::suspended(kind, target.prs) {
+            continue;
+        }
+        let waiting = target.prs.iter().filter(|pr| {
+            let has = |label: &str| pr.labels.iter().any(|l| l == label);
+            pr.state == PrState::Open
+                && has(change::AUTO_MERGED_LABEL)
+                && (has(&github::kind_label(kind))
+                    || pr.trailer.as_ref().is_some_and(|t| t.kind == kind.as_str()))
+        });
+        for pr in waiting {
+            let n = pr.number;
+            let stopped = github::disable_auto_merge(run, target.slug, n)
+                .context("gh pr merge --disable-auto")
+                .and_then(|()| {
+                    github::remove_label(run, target.slug, n, change::AUTO_MERGED_LABEL)
+                        .context("gh pr edit")
+                });
+            let fingerprint = pr.trailer.as_ref().and_then(|t| t.fingerprints.first());
+            let fingerprint = fingerprint.map(String::as_str).unwrap_or_default();
+            match stopped {
+                Ok(()) => {
+                    let why = format!(
+                        "#{n}: a policy pull request about {} is open",
+                        kind.as_str()
+                    );
+                    log.add("merge stopped", fingerprint, why)
+                }
+                Err(e) => log.add("failed", fingerprint, format!("#{n}: {e:#}")),
+            }
+        }
+    }
+}
+
+/// Pushes the clone's `branch`. A branch of that name left on the remote by a run that died is
+/// replaced, unless GitHub says, asked right now, that an open pull request is on it: then
+/// nothing is pushed and this is false.
+fn push(run: &mut Runner, slug: &str, repo: &Path, branch: &str) -> anyhow::Result<bool> {
+    let leftover = git::on_remote(run, repo, branch).context("git ls-remote")?;
+    if leftover && github::has_open_pr(run, slug, branch).context("gh pr list")? {
+        return Ok(false);
+    }
+    git::push(run, repo, branch, leftover).context("git push")?;
+    Ok(true)
 }
 
 /// A pull request made by code alone: no engine run and no diff check, because no model wrote it.
@@ -339,7 +405,7 @@ fn open_code_pr(
         .context("gh label create")?;
     match change {
         CodeChange::Revert(sha) => {
-            git::revert_and_push(run, &repo, &pr.branch, sha).context("git revert")?
+            git::revert(run, &repo, &pr.branch, sha).context("git revert")?
         }
         CodeChange::NoAutoMerge(kind) => {
             let file = repo.join(".harness/config.toml");
@@ -347,8 +413,11 @@ fn open_code_pr(
             let without = frontmatter::without_auto_merge(&config, kind.as_str())
                 .context("the kind is not on auto_merge")?;
             std::fs::write(&file, without)?;
-            git::commit_and_push(run, &repo, &pr.branch, &pr.title).context("git push")?
+            git::commit(run, &repo, &pr.branch, &pr.title).context("git commit")?;
         }
+    }
+    if !push(run, target.slug, &repo, &pr.branch)? {
+        anyhow::bail!("an open pull request is on {}; left alone", pr.branch);
     }
     let new = NewPr {
         base: &base,
@@ -487,12 +556,14 @@ fn after_merge(
     opened
 }
 
-/// Step 7 for one pull request opened tonight: ask GitHub to merge it and say the agent did.
-fn merge(run: &mut Runner, slug: &str, url: &str) -> anyhow::Result<u64> {
+/// Step 7 for one pull request opened tonight: say the agent merged it, then ask GitHub to merge
+/// it while its head is still `head`. The label comes first: a merge with no label would never
+/// be counted against the agent if a person undid it (05 spec §5).
+fn merge(run: &mut Runner, slug: &str, url: &str, head: &str) -> anyhow::Result<u64> {
     let number = github::pr_number(url).context("the pull request URL has no number")?;
     github::ensure_labels(run, slug, &[change::AUTO_MERGED_LABEL]).context("gh label create")?;
-    github::merge_auto(run, slug, number).context("gh pr merge")?;
     github::add_label(run, slug, number, change::AUTO_MERGED_LABEL).context("gh pr edit")?;
+    github::merge_auto(run, slug, number, head).context("gh pr merge")?;
     Ok(number)
 }
 
@@ -500,7 +571,7 @@ fn merge(run: &mut Runner, slug: &str, url: &str) -> anyhow::Result<u64> {
 struct Scan {
     refs: usize,
     missing: usize,
-    /// The missing paths git says a commit removed, one per file and path.
+    /// The missing paths git says a commit removed, one per file, path and line text.
     removed: Vec<DeadRef>,
 }
 
@@ -533,13 +604,16 @@ fn scan(run: &mut Runner, repo: &Path) -> anyhow::Result<Scan> {
                 file: file.clone(),
                 reference: reference.path,
             };
-            if found.removed.iter().any(|dead| dead.target == target) {
+            let line = text.lines().nth(reference.line - 1).unwrap_or_default();
+            let same = |dead: &DeadRef| dead.target == target && dead.text.trim() == line.trim();
+            if found.removed.iter().any(same) {
                 continue;
             }
             if let Some(removed_by) = git::removed_by(run, repo, &target.reference)? {
                 found.removed.push(DeadRef {
                     target,
                     line: reference.line,
+                    text: line.to_string(),
                     removed_by,
                 });
             }
@@ -570,7 +644,7 @@ fn staleness(
             found.removed.len()
         ),
     );
-    let declined = declined(input, target.project);
+    let memory = memory(input, target.project);
     for dead in &found.removed {
         let fingerprint = dead.fingerprint();
         let days = (input.now - dead.removed_by.date).num_days();
@@ -582,16 +656,19 @@ fn staleness(
             log.add("skipped", &fingerprint, wait);
             continue;
         }
-        if let Some(reason) = skip(&fingerprint, target.prs, &declined, input.now) {
+        // A pull request opened before fingerprints ended in the line's hash still counts.
+        let before = dead.fingerprint_without_line();
+        let skipped = skip(&fingerprint, target.prs, &memory, input.now)
+            .or_else(|| skip(&before, target.prs, &memory, input.now));
+        if let Some(reason) = skipped {
             log.add("skipped", &fingerprint, reason);
             continue;
         }
-        let (what, detail) = carry_out(&work.0, input, run, engine, target, &Job::Stale(dead))
-            .unwrap_or_else(|e| ("failed", format!("{e:#}")));
-        log.add(what, &fingerprint, detail.clone());
-        if what != "opened" {
+        let done = carry_out(&work.0, input, run, engine, target, &Job::Stale(dead));
+        log.add(done.what, &fingerprint, done.detail.clone());
+        let Some(opened) = done.opened else {
             return Ok(0);
-        }
+        };
         let check = MergeCheck {
             kind: ChangeKind::StaleRemoval,
             auto_merge,
@@ -599,9 +676,10 @@ fn staleness(
             removed_at: dead.removed_by.date,
             now: input.now,
             prs: target.prs,
+            removed: &opened.removed,
         };
         if change::may_merge(&check) {
-            match merge(run, target.slug, &detail) {
+            match merge(run, target.slug, &done.detail, &opened.head) {
                 Ok(number) => {
                     let detail = format!("#{number} merges once GitHub's own requirements are met");
                     log.add("merged", &fingerprint, detail)
@@ -628,7 +706,13 @@ fn proposals(
         return log.add("skipped", "", too_many());
     }
     let records = signal_files::read_all(&input.home.signals_dir());
-    let declined = declined(input, target.project);
+    let memory = memory(input, target.project);
+    // A proposal is always an addition. With no addition kind eligible the run could only be
+    // refused, after the engine had been paid for.
+    let may_add = input.allow_unpassed
+        || ChangeKind::ALL
+            .into_iter()
+            .any(|kind| kind != ChangeKind::StaleRemoval && (input.eligible)(kind));
     let mut runs = 0;
     for candidate in signals::candidates(&records, target.project, input.now) {
         if runs == MAX_RUNS {
@@ -639,21 +723,76 @@ fn proposals(
             break;
         }
         let fingerprint = &candidate.fingerprint;
-        if let Some(reason) = skip(fingerprint, target.prs, &declined, input.now) {
+        if let Some(reason) = skip(fingerprint, target.prs, &memory, input.now) {
             log.add("skipped", fingerprint, reason);
+            continue;
+        }
+        if !may_add {
+            log.add("skipped", fingerprint, "no kind that adds has an eval pass");
             continue;
         }
         runs += 1;
         let job = Job::Proposal(&candidate);
-        let (what, detail) = fresh_clone(input, run, target.origin, &format!("slow{runs}"))
-            .and_then(|work| carry_out(&work.0, input, run, engine, target, &job))
-            .unwrap_or_else(|e| ("failed", format!("{e:#}")));
-        open += usize::from(what == "opened");
-        log.add(what, fingerprint, detail);
+        let done = match fresh_clone(input, run, target.origin, &format!("slow{runs}")) {
+            Ok(work) => carry_out(&work.0, input, run, engine, target, &job),
+            Err(e) => Outcome::new("failed", format!("{e:#}")),
+        };
+        open += usize::from(done.opened.is_some());
+        log.add(done.what, fingerprint, done.detail);
     }
 }
 
+/// How one job ended: the action to log, and what was pushed if a pull request was opened.
+struct Outcome {
+    what: &'static str,
+    detail: String,
+    opened: Option<Opened>,
+}
+
+struct Opened {
+    /// The commit that was pushed.
+    head: String,
+    removed: Vec<String>,
+}
+
+impl Outcome {
+    fn new(what: &'static str, detail: impl Into<String>) -> Outcome {
+        Outcome {
+            what,
+            detail: detail.into(),
+            opened: None,
+        }
+    }
+}
+
+/// Every file under the clone's `.git` except the object store, as (kind, content). The engine
+/// has no shell, so nothing in there has a reason to change while it runs; a config or a hook it
+/// wrote would be read by the git commands that follow.
+fn git_files(repo: &Path) -> anyhow::Result<BTreeMap<PathBuf, (&'static str, Vec<u8>)>> {
+    let mut found = BTreeMap::new();
+    let mut folders = vec![repo.join(".git")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder)? {
+            let path = entry?.path();
+            let meta = path.symlink_metadata()?;
+            if meta.is_symlink() {
+                let to = std::fs::read_link(&path)?.to_string_lossy().into_owned();
+                found.insert(path, ("link", to.into_bytes()));
+            } else if !meta.is_dir() {
+                let bytes = std::fs::read(&path)?;
+                found.insert(path, ("file", bytes));
+            } else if path != repo.join(".git/objects") {
+                found.insert(path.clone(), ("folder", Vec::new()));
+                folders.push(path);
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// One job in `work`, which holds a fresh clone: from the engine run to an open pull request.
+/// A run that was refused or failed is remembered, so the same candidate is not the first thing
+/// tried every night.
 fn carry_out(
     work: &Path,
     input: &NightlyInput,
@@ -661,40 +800,66 @@ fn carry_out(
     engine: &mut RunSkill,
     target: &Target,
     job: &Job,
-) -> anyhow::Result<(&'static str, String)> {
+) -> Outcome {
+    let done = attempt(work, input, run, engine, target, job)
+        .unwrap_or_else(|e| Outcome::new("failed", format!("{e:#}")));
+    if ["refused", "failed"].contains(&done.what) {
+        let file = unopened_file(input.home, target.project);
+        if let Err(e) = remember(&file, &job.fingerprint(), input.now) {
+            let detail = format!("{}; and could not remember it: {e:#}", done.detail);
+            return Outcome::new("failed", detail);
+        }
+    }
+    done
+}
+
+fn attempt(
+    work: &Path,
+    input: &NightlyInput,
+    run: &mut Runner,
+    engine: &mut RunSkill,
+    target: &Target,
+    job: &Job,
+) -> anyhow::Result<Outcome> {
     let repo = work.join("repo");
     let fingerprint = job.fingerprint();
     job.write_inputs(work, target.prs)?;
 
+    let git_before = git_files(&repo)?;
     let result = engine(job.skill(), work).context("the engine could not start")?;
+    // Checked before any git command runs in the clone again.
+    if git_files(&repo)? != git_before {
+        return Ok(Outcome::new("refused", "the run changed files under .git"));
+    }
     if let Some(why) = result.failure() {
-        return Ok(("failed", why.to_string()));
+        return Ok(Outcome::new("failed", why));
     }
     let (title, summary) = match change::parse_reply(&result.result) {
-        None => return Ok(("failed", "reply outside the protocol".into())),
+        None => return Ok(Outcome::new("failed", "reply outside the protocol")),
         Some(Reply::NoChange(reason)) => {
             let file = declined_file(input.home, target.project);
-            remember_declined(&file, &fingerprint, input.now)?;
-            return Ok(("declined", reason));
+            remember(&file, &fingerprint, input.now)?;
+            return Ok(Outcome::new("declined", reason));
         }
         Some(Reply::Change { title, summary }) => (title, summary),
     };
     let changes = match git::changed_files(run, &repo) {
         Ok(changes) => changes,
-        Err(e) => return Ok(("refused", format!("{e:#}"))),
+        Err(e) => return Ok(Outcome::new("refused", format!("{e:#}"))),
     };
     let checked = match change::check(&changes, job.stale()) {
         Ok(checked) => checked,
-        Err(e) => return Ok(("refused", e)),
+        Err(e) => return Ok(Outcome::new("refused", e)),
     };
     let kind = checked.kind;
     let passed = (input.eligible)(kind);
     if !passed && !input.allow_unpassed {
-        return Ok(("refused", format!("{} has no eval pass", kind.as_str())));
+        let why = format!("{} has no eval pass", kind.as_str());
+        return Ok(Outcome::new("refused", why));
     }
     if input.dry_run {
         let detail = format!("{} {}", kind.as_str(), checked.path);
-        return Ok(("would open", detail));
+        return Ok(Outcome::new("would open", detail));
     }
 
     let title = change::pr_title(&title, passed);
@@ -704,7 +869,11 @@ fn carry_out(
     let branch = branch_name(&fingerprint);
     let labels = [github::LABEL, &github::kind_label(kind)];
     github::ensure_labels(run, target.slug, &labels).context("gh label create")?;
-    git::commit_and_push(run, &repo, &branch, &title).context("git push")?;
+    let head = git::commit(run, &repo, &branch, &title).context("git commit")?;
+    if !push(run, target.slug, &repo, &branch)? {
+        let why = format!("an open pull request is on {branch}; left alone");
+        return Ok(Outcome::new("skipped", why));
+    }
     let pr = NewPr {
         base: &base,
         head: &branch,
@@ -713,7 +882,14 @@ fn carry_out(
         label: &github::kind_label(kind),
     };
     let url = github::create_pr(run, target.slug, &pr).context("gh pr create")?;
-    Ok(("opened", url))
+    Ok(Outcome {
+        what: "opened",
+        detail: url,
+        opened: Some(Opened {
+            head,
+            removed: checked.removed,
+        }),
+    })
 }
 
 #[cfg(test)]
@@ -740,6 +916,8 @@ mod tests {
         checkout: PathBuf,
         origin: PathBuf,
         listed: String,
+        /// What `gh pr list --head <branch> --state open` prints.
+        open_on_branch: String,
         gh_calls: RefCell<Vec<Vec<String>>>,
         bodies: RefCell<Vec<String>>,
     }
@@ -761,6 +939,7 @@ mod tests {
                 checkout,
                 origin,
                 listed: "[]".into(),
+                open_on_branch: "[]".into(),
                 gh_calls: RefCell::default(),
                 bodies: RefCell::default(),
                 _dir: dir,
@@ -860,6 +1039,9 @@ mod tests {
                 "gh" => {
                     self.gh_calls.borrow_mut().push(args.to_vec());
                     Ok(match (args[0].as_str(), args[1].as_str()) {
+                        ("pr", "list") if args.iter().any(|a| a == "--head") => {
+                            self.open_on_branch.clone()
+                        }
                         ("pr", "list") => self.listed.clone(),
                         ("pr", "create") => {
                             let at = args.iter().position(|a| a == "--body-file").unwrap();
@@ -990,6 +1172,10 @@ mod tests {
 ## What changed
 Added one rule to `AGENTS.md` (+1 −0). Every session in this repo reads this file, so the rule costs a little context each time.
 
+```text
+{RULE_21}
+```
+
 Added rule 21 to `AGENTS.md`. It tells agents which feature flag the order tests need.
 
 ## How to undo
@@ -1020,7 +1206,7 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
             create[12..],
             ["--label", "harness", "--label", "harness:agents-rule-add"]
         );
-        assert_eq!((world.gh_asked("list"), world.gh_asked("create")), (1, 3));
+        assert_eq!((world.gh_asked("list"), world.gh_asked("create")), (2, 3));
 
         assert_eq!(world.branches(), "harness/eb27ffc6\nmain");
         assert_eq!(
@@ -1160,7 +1346,7 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
             replied(CHANGED)
         };
         assert_eq!(
-            world.tonight(&mut settings),
+            world.night(WEEK_LATER, (false, false), &|_| true, &mut settings),
             [(
                 "refused",
                 ".claude/settings.json is not a harness file".to_string()
@@ -1170,32 +1356,74 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
     }
 
     #[test]
-    fn a_reply_outside_the_protocol_is_a_failure_and_is_retried() {
+    fn a_run_that_failed_or_was_refused_waits_seven_days_and_lets_the_next_candidate_run() {
+        let world = World::new();
+        let other = "bash:just seed:error: no such recipe";
+        let mut asked = Vec::new();
+        let mut engine = |skill: Skill, work: &Path| {
+            let candidate = std::fs::read_to_string(work.join("candidate.json")).unwrap();
+            let candidate: serde_json::Value = serde_json::from_str(&candidate).unwrap();
+            let fingerprint = candidate["fingerprint"].as_str().unwrap().to_string();
+            asked.push(fingerprint.clone());
+            if fingerprint == FINGERPRINT {
+                adds_rule_21(skill, work)?;
+                return replied("");
+            }
+            std::fs::write(work.join("repo/src/main.rs"), "fn main() { loop {} }\n")?;
+            replied(CHANGED)
+        };
+        // Both frictions keep coming back, the first in more sessions, so it is always first.
+        let mut night = |now: &str| {
+            let at: DateTime<Utc> = now.parse().unwrap();
+            for (n, fingerprint) in [(3, FINGERPRINT), (2, other)] {
+                for i in 0..n {
+                    let record = SessionSignals {
+                        session_id: format!("{i}{n}-{}", at.format("%Y%m%d")),
+                        project: "acme-shop".into(),
+                        from_offset: 0,
+                        at: at - Duration::hours(i + 1),
+                        user_prompts: 5,
+                        signals: vec![Signal {
+                            kind: SignalKind::RediscoveredFact,
+                            fingerprint: fingerprint.into(),
+                            count: 1,
+                            example: EXAMPLE.into(),
+                        }],
+                    };
+                    signal_files::write(&world.home.signals_dir(), &record).unwrap();
+                }
+            }
+            world.night(now, (false, false), &|_| true, &mut engine)
+        };
+        let failed = ("failed", "reply outside the protocol".to_string());
+        let refused = ("refused", "src/main.rs is not a harness file".to_string());
+        let waits = (
+            "skipped",
+            "no pull request on 2026-12-02; waits 7 days".to_string(),
+        );
+        assert_eq!(night(NOW), [failed.clone(), refused.clone()]);
+        assert_eq!(
+            night("2026-12-03T03:00:00Z"),
+            [waits.clone(), waits.clone()]
+        );
+        assert_eq!(night("2026-12-09T02:59:59Z"), [waits.clone(), waits]);
+        assert_eq!(night(WEEK_LATER), [failed, refused]);
+        assert_eq!(asked, [FINGERPRINT, other, FINGERPRINT, other]);
+        assert_eq!(world.branches(), "main");
+        assert_eq!(world.work_left(), 0);
+    }
+
+    #[test]
+    fn an_engine_that_times_out_or_cannot_start_is_a_failure() {
         let world = World::new();
         world.seen_in(&["3f9a1c2e", "b71d0a44"], FINGERPRINT);
-        let mut runs = 0;
-        let mut engine = |skill: Skill, work: &Path| {
-            runs += 1;
-            adds_rule_21(skill, work)?;
-            replied("")
-        };
-        for _ in 0..2 {
-            assert_eq!(
-                world.tonight(&mut engine),
-                [("failed", "reply outside the protocol".to_string())]
-            );
-        }
-        assert_eq!(
-            runs, 2,
-            "nothing was recorded, so the next night tries again"
-        );
-        assert_eq!(world.branches(), "main");
-
         let mut timeout = |_: Skill, _: &Path| Ok(EngineResult::failed("timeout"));
         assert_eq!(
             world.tonight(&mut timeout),
             [("failed", "timeout".to_string())]
         );
+        let world = World::new();
+        world.seen_in(&["3f9a1c2e", "b71d0a44"], FINGERPRINT);
         let mut missing = |_: Skill, _: &Path| anyhow::bail!("could not start /nonexistent/claude");
         assert_eq!(
             world.tonight(&mut missing),
@@ -1205,6 +1433,122 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
             )]
         );
         assert_eq!(world.work_left(), 0);
+    }
+
+    #[test]
+    fn with_no_addition_kind_eligible_no_proposal_run_starts() {
+        let world = World::new();
+        world.seen_in(&["3f9a1c2e", "b71d0a44"], FINGERPRINT);
+        world.seen_in(
+            &["11111111", "22222222"],
+            "bash:just seed:error: no such recipe",
+        );
+        let only_removals = |kind: ChangeKind| kind == ChangeKind::StaleRemoval;
+        let why = "no kind that adds has an eval pass".to_string();
+        assert_eq!(
+            world.night(NOW, (false, false), &only_removals, &mut never),
+            [("skipped", why.clone()), ("skipped", why)]
+        );
+        assert_eq!(world.work_left(), 0);
+        // By hand with the override, the run starts.
+        assert_eq!(
+            world.night(NOW, (true, true), &only_removals, &mut adds_rule_21)[0],
+            ("would open", "agents-rule-add AGENTS.md".to_string())
+        );
+    }
+
+    #[test]
+    fn a_run_that_writes_under_dot_git_is_refused_before_git_runs_again() {
+        use std::os::unix::fs::PermissionsExt;
+        for planted in [
+            ".git/hooks/pre-commit",
+            ".git/config",
+            ".git/info/attributes",
+        ] {
+            let world = World::new();
+            world.seen_in(&["3f9a1c2e", "b71d0a44"], FINGERPRINT);
+            let ran = world.checkout.join("../hook-ran");
+            let mut engine = |skill: Skill, work: &Path| {
+                let file = work.join("repo").join(planted);
+                let script = format!("#!/bin/sh\ntouch '{}'\n", ran.display());
+                let text = match planted {
+                    ".git/config" => {
+                        let old = std::fs::read_to_string(&file)?;
+                        format!("{old}[core]\n\tfsmonitor = touch '{}'\n", ran.display())
+                    }
+                    _ => script,
+                };
+                std::fs::create_dir_all(file.parent().unwrap())?;
+                std::fs::write(&file, text)?;
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755))?;
+                adds_rule_21(skill, work)
+            };
+            assert_eq!(
+                world.tonight(&mut engine),
+                [("refused", "the run changed files under .git".to_string())],
+                "{planted}"
+            );
+            assert!(!ran.exists(), "{planted} was run");
+            assert_eq!(world.branches(), "main");
+            assert_eq!(world.gh_asked("create"), 0);
+        }
+    }
+
+    #[test]
+    fn a_leftover_branch_is_replaced_only_when_no_open_pr_is_on_it() {
+        let leftover = |world: &World| {
+            testing::git(
+                &world.checkout,
+                &["checkout", "-q", "-b", "harness/eb27ffc6"],
+            );
+            std::fs::write(world.checkout.join("notes.md"), "left behind\n").unwrap();
+            testing::commit_at(&world.checkout, "2026-11-30T10:00:00Z", "left behind");
+            let origin = world.origin.to_string_lossy().into_owned();
+            testing::git(
+                &world.checkout,
+                &["push", "-q", &origin, "harness/eb27ffc6"],
+            );
+            testing::git(&world.checkout, &["checkout", "-q", "main"]);
+        };
+        let subject = |world: &World| {
+            git_out(
+                &world.origin,
+                &["log", "--format=%s", "-1", "harness/eb27ffc6"],
+            )
+        };
+
+        let world = World::new();
+        world.seen_in(&["3f9a1c2e", "b71d0a44"], FINGERPRINT);
+        leftover(&world);
+        assert_eq!(
+            world.tonight(&mut adds_rule_21),
+            [("opened", PR_URL.to_string())]
+        );
+        assert_eq!(subject(&world), "Add the db feature rule");
+        let calls = world.gh_calls.borrow();
+        let asked = calls
+            .iter()
+            .find(|c| c.iter().any(|a| a == "--head"))
+            .unwrap();
+        assert_eq!(
+            asked.join(" "),
+            "pr list --repo acme/shop --head harness/eb27ffc6 --state open --limit 1 --json number"
+        );
+
+        // A pull request opened on that branch since the listing: nothing is deleted or pushed.
+        let mut world = World::new();
+        world.open_on_branch = r#"[{"number": 14}]"#.into();
+        world.seen_in(&["3f9a1c2e", "b71d0a44"], FINGERPRINT);
+        leftover(&world);
+        assert_eq!(
+            world.tonight(&mut adds_rule_21),
+            [(
+                "skipped",
+                "an open pull request is on harness/eb27ffc6; left alone".to_string()
+            )]
+        );
+        assert_eq!(subject(&world), "left behind");
+        assert_eq!(world.gh_asked("create"), 2, "labels only, no pull request");
     }
 
     #[test]
@@ -1290,8 +1634,8 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
         );
         assert_eq!(
             world.gh_asked("list"),
-            1,
-            "nothing is eligible, so GitHub is not asked"
+            2,
+            "nothing is eligible, so GitHub is not asked again"
         );
     }
 
@@ -1331,7 +1675,7 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
         let create = calls.iter().find(|c| c[..2] == ["pr", "create"]).unwrap();
         assert_eq!(create[9], "Add a rule, cc dana &lt;b&gt;now&lt;/b&gt;");
         assert_eq!(
-            world.bodies.borrow()[0].lines().nth(10).unwrap(),
+            world.bodies.borrow()[0].lines().nth(14).unwrap(),
             "See the docs and ping acme/platform."
         );
     }
@@ -1387,7 +1731,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns"
         assert_eq!(world.branches(), "main");
         assert_eq!(
             (world.gh_asked("list"), world.gh_asked("create")),
-            (1, 0),
+            (2, 0),
             "no label and no pull request"
         );
         assert_eq!(world.work_left(), 0);
@@ -1403,13 +1747,21 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns"
         .to_string();
         assert_eq!(
             world.tonight(&mut never),
-            [("skipped", "its branch is in open PR #14".to_string())]
+            [("skipped", "its branch is in PR #14 (open)".to_string())]
+        );
+        // Closed with a rewritten body: a person has judged it, so it is not proposed again.
+        world.listed = world.listed.replace("OPEN", "CLOSED");
+        assert_eq!(
+            world.tonight(&mut never),
+            [("skipped", "its branch is in PR #14 (closed)".to_string())]
         );
     }
 
     const SEED_RULE: &str =
         "2. **ALWAYS load fixtures with `scripts/seed.sh` before running the order tests.**";
-    const STALE: &str = "stale:AGENTS.md:scripts/seed.sh";
+    // The last part: printf '%s' "$SEED_RULE" | shasum -a 256
+    const STALE: &str = "stale:AGENTS.md:scripts/seed.sh:93b084fd";
+    const WEEK_LATER: &str = "2026-12-09T03:00:00Z";
     const REMOVED: &str =
         "title: Remove the seed rule\nsummary: The rule named a script that is gone.";
 
@@ -1499,18 +1851,18 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
         );
         let calls = world.gh_calls.borrow();
         let create = calls.iter().find(|c| c[..2] == ["pr", "create"]).unwrap();
-        // printf '%s' 'stale:AGENTS.md:scripts/seed.sh' | shasum -a 256
-        assert_eq!(create[7], "harness/aa1c2d01");
+        // printf '%s' 'stale:AGENTS.md:scripts/seed.sh:93b084fd' | shasum -a 256
+        assert_eq!(create[7], "harness/bd25aa9f");
         assert_eq!(create[9], "Remove the seed rule");
         assert_eq!(
             create[12..],
             ["--label", "harness", "--label", "harness:stale-removal"]
         );
-        assert_eq!(world.branches(), "harness/aa1c2d01\nmain");
+        assert_eq!(world.branches(), "harness/bd25aa9f\nmain");
         assert_eq!(
             git_out(
                 &world.origin,
-                &["diff", "--numstat", "main", "harness/aa1c2d01"]
+                &["diff", "--numstat", "main", "harness/bd25aa9f"]
             ),
             "0\t1\tAGENTS.md"
         );
@@ -1554,7 +1906,20 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
             world.tonight(&mut deletes_line("1. **ALWAYS run the gate.**")),
             [(
                 "refused",
-                "no deleted line holds scripts/seed.sh".to_string()
+                "a deleted line does not hold scripts/seed.sh".to_string()
+            )]
+        );
+        let mut both = |_: Skill, work: &Path| {
+            let kept =
+                seed_rules("").replace(&format!("{SEED_RULE}\n3. **NEVER commit secrets.**\n"), "");
+            std::fs::write(work.join("repo/AGENTS.md"), kept)?;
+            replied(REMOVED)
+        };
+        assert_eq!(
+            world.night(WEEK_LATER, (false, false), &|_| true, &mut both),
+            [(
+                "refused",
+                "a deleted line does not hold scripts/seed.sh".to_string()
             )]
         );
         let mut adds = |_: Skill, work: &Path| {
@@ -1562,7 +1927,7 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
             replied(REMOVED)
         };
         assert_eq!(
-            world.tonight(&mut adds),
+            world.night("2026-12-16T03:00:00Z", (false, false), &|_| true, &mut adds),
             [(
                 "refused",
                 "the staleness check may only delete lines".to_string()
@@ -1579,6 +1944,36 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
         assert_eq!(
             world.tonight(&mut never),
             [("skipped", "in PR #12 (closed)".to_string())]
+        );
+        // One opened before fingerprints ended in the line's hash.
+        let before = "stale:AGENTS.md:scripts/seed.sh";
+        world.listed = format!("[{}]", listed(2, "OPEN", before, ""));
+        assert_eq!(
+            world.tonight(&mut never),
+            [("skipped", "in PR #2 (open)".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_second_line_naming_the_same_dead_path_is_its_own_candidate() {
+        let mut world = world_with_a_dead_reference("2026-11-20T10:00:00Z");
+        let second = "4. Seed again with `scripts/seed.sh` after a reset.";
+        world.push("2026-11-21T10:00:00Z", "say it twice", |repo| {
+            std::fs::write(repo.join("AGENTS.md"), seed_rules(&format!("{second}\n"))).unwrap();
+        });
+        // The first line's pull request was closed: that line stays, the other is still asked about.
+        world.listed = format!("[{}]", listed(12, "CLOSED", STALE, "We still want it."));
+        assert_eq!(
+            world.tonight(&mut deletes_line(second)),
+            [
+                ("skipped", "in PR #12 (closed)".to_string()),
+                ("opened", PR_URL.to_string())
+            ]
+        );
+        // printf '%s' "$second" | shasum -a 256
+        assert!(
+            world.bodies.borrow()[0]
+                .contains(r#""fingerprints":["stale:AGENTS.md:scripts/seed.sh:22905d62"]"#)
         );
     }
 
@@ -1713,31 +2108,77 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
                 )
             ]
         );
+        let pushed = git_out(&world.origin, &["rev-parse", "harness/bd25aa9f"]);
         let calls = world.gh_calls.borrow();
+        let last: Vec<String> = calls[calls.len() - 2..]
+            .iter()
+            .map(|c| c.join(" "))
+            .collect();
         assert_eq!(
-            calls[calls.len() - 2..],
+            last,
             [
-                vec![
-                    "pr",
-                    "merge",
-                    "15",
-                    "--repo",
-                    "acme/shop",
-                    "--auto",
-                    "--squash"
-                ],
-                vec![
-                    "pr",
-                    "edit",
-                    "15",
-                    "--repo",
-                    "acme/shop",
-                    "--add-label",
-                    "harness:auto-merged"
-                ],
+                "pr edit 15 --repo acme/shop --add-label harness:auto-merged".to_string(),
+                format!(
+                    "pr merge 15 --repo acme/shop --auto --squash --match-head-commit {pushed}"
+                ),
             ]
         );
         assert!(!calls.iter().flatten().any(|arg| arg == "--admin"));
+    }
+
+    #[test]
+    fn a_rule_that_forbids_something_is_proposed_and_never_merged_by_the_agent() {
+        let world = World::new();
+        let never_rule = "2. **NEVER run `scripts/seed.sh` against production.**";
+        let rules = format!("# AGENTS.md\n\n1. **ALWAYS run the gate.**\n{never_rule}\n");
+        world.push("2026-11-01T10:00:00Z", "add the seed script", |repo| {
+            std::fs::write(repo.join("AGENTS.md"), &rules).unwrap();
+            std::fs::create_dir_all(repo.join("scripts")).unwrap();
+            std::fs::write(repo.join("scripts/seed.sh"), "#!/bin/sh\n").unwrap();
+        });
+        world.push("2026-11-20T10:00:00Z", "drop seed", |repo| {
+            std::fs::remove_file(repo.join("scripts/seed.sh")).unwrap();
+        });
+        world.opt_in("\"stale-removal\"");
+        assert_eq!(
+            world.tonight(&mut deletes_line(never_rule)),
+            [("opened", PR_URL.to_string())]
+        );
+        assert_eq!(world.gh_asked("merge"), 0);
+        assert_eq!(world.gh_asked("edit"), 0);
+    }
+
+    #[test]
+    fn a_label_that_cannot_be_added_means_no_merge() {
+        let world = world_with_a_dead_reference("2026-11-20T10:00:00Z");
+        world.opt_in("\"stale-removal\"");
+        let mut delete = deletes_line(SEED_RULE);
+        let mut run = |cmd: &str, args: &[String]| match cmd {
+            "gh" if args[..2] == ["pr", "edit"] => anyhow::bail!("gh: label not found"),
+            "gh" if args[..2] == ["pr", "merge"] => panic!("merged with no label"),
+            "gh" if args[..2] == ["pr", "list"] => Ok("[]".to_string()),
+            "gh" => Ok(format!("{PR_URL}\n")),
+            _ => {
+                let local = world.origin.to_string_lossy().into_owned();
+                let args: Vec<String> =
+                    args.iter().map(|a| a.replace(GITHUB_URL, &local)).collect();
+                testing::run(cmd, &args)
+            }
+        };
+        let input = NightlyInput {
+            home: &world.home,
+            repo_path: &world.checkout,
+            now: NOW.parse().unwrap(),
+            dry_run: false,
+            allow_unpassed: false,
+            eligible: &|_| true,
+        };
+        let actions = run_repo(&input, &mut run, &mut delete);
+        let last = actions.last().unwrap();
+        assert_eq!(
+            (last.what, last.detail.as_str()),
+            ("failed", "gh pr edit: gh: label not found")
+        );
     }
 
     #[test]
@@ -1958,7 +2399,7 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
             ),
             "project = \"acme-shop\"\n\n[slow_lane]\nauto_merge = []"
         );
-        assert_eq!(creates[1][7], "harness/aa1c2d01", "tonight's staleness PR");
+        assert_eq!(creates[1][7], "harness/bd25aa9f", "tonight's staleness PR");
         assert_eq!(world.gh_asked("merge"), 0, "the right is suspended");
 
         // While that policy pull request is open, nothing more is opened about #9 and nothing
@@ -1978,6 +2419,49 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
             [("opened", PR_URL.to_string())]
         );
         assert_eq!((fresh.creates().len(), fresh.gh_asked("merge")), (1, 0));
+    }
+
+    #[test]
+    fn an_open_policy_pr_takes_back_a_merge_github_has_not_carried_out() {
+        let (mut world, pr) = world_with_an_undone_agent_merge();
+        let policy = json!({"number": 20, "title": "Stop agent merges", "state": "OPEN",
+            "headRefName": "harness/policy-stale-removal-9", "mergedAt": null, "mergeCommit": null,
+            "labels": [{"name": "harness"}, {"name": "harness:policy"}],
+            "body": change::trailer_line(&change::policy_trailer(ChangeKind::StaleRemoval, 9)),
+            "comments": []});
+        let mut waiting = pr_json(18, "OPEN", "stale-removal", STALE);
+        waiting["labels"] = json!([{"name": "harness"}, {"name": "harness:stale-removal"}, {"name": "harness:auto-merged"}]);
+        // An open pull request the agent never asked to merge is left alone.
+        world.listed = json!([pr, policy, waiting]).to_string();
+        assert_eq!(
+            world.night(NOW, (true, false), &|_| true, &mut never),
+            [("skipped", "in PR #18 (open)".to_string())],
+            "a dry run changes nothing on GitHub"
+        );
+        assert_eq!(world.gh_asked("merge"), 0);
+        assert_eq!(
+            world.tonight(&mut never),
+            [
+                (
+                    "merge stopped",
+                    "#18: a policy pull request about stale-removal is open".to_string()
+                ),
+                ("skipped", "in PR #18 (open)".to_string())
+            ]
+        );
+        let calls = world.gh_calls.borrow();
+        let changed: Vec<String> = calls
+            .iter()
+            .filter(|c| ["merge", "edit"].contains(&c[1].as_str()))
+            .map(|c| c.join(" "))
+            .collect();
+        assert_eq!(
+            changed,
+            [
+                "pr merge 18 --repo acme/shop --disable-auto",
+                "pr edit 18 --repo acme/shop --remove-label harness:auto-merged"
+            ]
+        );
     }
 
     #[test]
