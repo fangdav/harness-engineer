@@ -58,7 +58,12 @@ impl EngineResult {
     /// Exit 0 alone is not enough: an engine that could not reach memory still exits 0.
     pub fn ok(&self) -> bool {
         let reported = self.result.lines().any(|l| {
-            let l = l.trim();
+            // The prompt shows the protocol lines as a bulleted list in backticks, and the model
+            // often copies that markup along with the line.
+            let l = l
+                .trim()
+                .trim_start_matches(['-', '*', ' '])
+                .trim_matches('`');
             l.starts_with("filed: ") || l.starts_with("superseded: ") || l == "nothing to file"
         });
         self.exit_ok && !self.is_error && reported && !self.result.contains("memory unavailable")
@@ -160,14 +165,12 @@ pub fn run(run: &EngineRun) -> anyhow::Result<EngineResult> {
     Ok(result)
 }
 
+/// Stand-ins for `claude`, shared by every test that runs the engine.
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::PathBuf;
+pub(crate) mod fake {
+    use std::path::{Path, PathBuf};
 
-    const OBJECT: &str = r#"{"type":"result","subtype":"success","is_error":false,"num_turns":4,"total_cost_usd":0.031,"duration_ms":41000,"result":"filed: orders-tests-need-db-feature"}"#;
-
-    fn script(dir: &Path, body: &str) -> PathBuf {
+    pub fn script(dir: &Path, body: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let path = dir.join("claude");
         std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -175,17 +178,26 @@ mod tests {
         path
     }
 
-    /// A stand-in `claude` that records its arguments, cwd and environment, then prints `stdout`.
-    fn fake_claude(dir: &Path, stdout: &str, exit: i32) -> PathBuf {
+    /// Records its arguments, cwd, environment and the session files it was given into `dir`,
+    /// then prints `stdout` and exits with `exit`.
+    pub fn fake_claude(dir: &Path, stdout: &str, exit: i32) -> PathBuf {
         std::fs::write(dir.join("canned"), stdout).unwrap();
         let d = dir.display();
         script(
             dir,
             &format!(
-                "printf '%s\\n' \"$@\" > '{d}/args'\npwd > '{d}/cwd'\nprintf '%s|%s' \"$HARNESS_ENGINE\" \"$HARNESS_API_KEY\" > '{d}/env'\ncat '{d}/canned'\nexit {exit}"
+                "printf '%s\\n' \"$@\" > '{d}/args'\npwd > '{d}/cwd'\nprintf '%s|%s' \"$HARNESS_ENGINE\" \"$HARNESS_API_KEY\" > '{d}/env'\ncp -p session-*.md '{d}/' 2>/dev/null\ncat '{d}/canned'\nexit {exit}"
             ),
         )
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fake::{fake_claude, script};
+    use super::*;
+
+    const OBJECT: &str = r#"{"type":"result","subtype":"success","is_error":false,"num_turns":4,"total_cost_usd":0.031,"duration_ms":41000,"result":"filed: orders-tests-need-db-feature"}"#;
 
     fn run_with(fake: &Path, work: &Path, timeout: Duration) -> EngineResult {
         run(&EngineRun {
@@ -308,6 +320,10 @@ mod tests {
     fn a_reply_outside_the_protocol_is_a_failure() {
         for (reply, ok) in [
             ("filed: a-b", true),
+            ("- filed: parcelwren-chunk-37", true),
+            ("- `superseded: old -> new`", true),
+            ("* `nothing to file`", true),
+            ("I filed: nothing", false),
             ("Two lessons.\nfiled: a\nsuperseded: old -> new", true),
             ("nothing to file", true),
             ("memory unavailable", false),

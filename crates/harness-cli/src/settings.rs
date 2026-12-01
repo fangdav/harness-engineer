@@ -1,4 +1,5 @@
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow, bail};
+use harness_core::condenser::{CondenserConfig, Keep};
 use std::path::{Path, PathBuf};
 
 /// Every path the CLI touches hangs off `root` (the user's home), so tests can use a temp dir.
@@ -29,6 +30,12 @@ impl Home {
     }
     pub fn state_dir(&self) -> PathBuf {
         self.harness_dir().join("state")
+    }
+    pub fn work_dir(&self) -> PathBuf {
+        self.harness_dir().join("work")
+    }
+    pub fn logs_dir(&self) -> PathBuf {
+        self.harness_dir().join("logs")
     }
     pub fn claude_settings(&self) -> PathBuf {
         self.root.join(".claude/settings.json")
@@ -99,6 +106,7 @@ pub struct FastLane {
     pub daily_cap: u32,
     pub debounce_secs: i64,
     pub min_prompts: usize,
+    pub condenser: CondenserConfig,
 }
 
 impl Default for FastLane {
@@ -110,6 +118,7 @@ impl Default for FastLane {
             daily_cap: 20,
             debounce_secs: 600,
             min_prompts: 3,
+            condenser: CondenserConfig::default(),
         }
     }
 }
@@ -165,6 +174,30 @@ pub fn load_fast_lane(home: &Home) -> anyhow::Result<FastLane> {
         lane.min_prompts = n
             .try_into()
             .context("fast_lane.min_prompts is out of range")?;
+    }
+    let keep = |key: &str| -> anyhow::Result<Option<Keep>> {
+        let Some(v) = table.get(key) else {
+            return Ok(None);
+        };
+        let text = match (v.as_str(), v.as_integer()) {
+            (Some(s), _) => s.to_string(),
+            (None, Some(n)) => n.to_string(),
+            _ => bail!("fast_lane.{key} must be off, full or a number of characters"),
+        };
+        text.parse()
+            .map(Some)
+            .map_err(|e: String| anyhow!("fast_lane.{key}: {e}"))
+    };
+    if let Some(v) = table.get("queue") {
+        lane.condenser.queue = v
+            .as_bool()
+            .context("fast_lane.queue must be true or false")?;
+    }
+    if let Some(k) = keep("thinking")? {
+        lane.condenser.thinking = k;
+    }
+    if let Some(k) = keep("ok_output")? {
+        lane.condenser.ok_output = k;
     }
     Ok(lane)
 }
@@ -260,6 +293,38 @@ mod tests {
                 model: "haiku".into(),
                 ..FastLane::default()
             }
+        );
+    }
+
+    #[test]
+    fn condenser_keys_are_read() {
+        let (_dir, home) =
+            home_with_config("[fast_lane]\nqueue = true\nthinking = \"full\"\nok_output = 500\n");
+        assert_eq!(
+            load_fast_lane(&home).unwrap().condenser,
+            CondenserConfig {
+                queue: true,
+                thinking: Keep::Full,
+                ok_output: Keep::Chars(500),
+            }
+        );
+        let (_dir, home) = home_with_config("[fast_lane]\nok_output = \"300\"\n");
+        assert_eq!(
+            load_fast_lane(&home).unwrap().condenser,
+            CondenserConfig {
+                ok_output: Keep::Chars(300),
+                ..CondenserConfig::default()
+            }
+        );
+        let (_dir, home) = home_with_config("[fast_lane]\nthinking = \"lots\"\n");
+        assert_eq!(
+            load_fast_lane(&home).unwrap_err().to_string(),
+            "fast_lane.thinking: expected off, full or a number of characters; got \"lots\""
+        );
+        let (_dir, home) = home_with_config("[fast_lane]\nqueue = \"yes\"\n");
+        assert_eq!(
+            load_fast_lane(&home).unwrap_err().to_string(),
+            "fast_lane.queue must be true or false"
         );
     }
 

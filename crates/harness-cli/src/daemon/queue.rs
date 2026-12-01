@@ -58,10 +58,6 @@ pub fn read_all(dir: &Path) -> Vec<QueueItem> {
 }
 
 /// Deletes the item only if the file still holds exactly `seen`. False means a newer turn re-queued it.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the pass deletes items from Task 5")
-)]
 pub fn remove_if_unchanged(dir: &Path, seen: &QueueItem) -> std::io::Result<bool> {
     let path = path_for(dir, &seen.session_id);
     let current: Option<QueueItem> = std::fs::read_to_string(&path)

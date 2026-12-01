@@ -1,4 +1,3 @@
-#[expect(dead_code, reason = "the daemon runs the engine from Task 5")]
 mod adapters;
 mod client;
 mod commands;
@@ -9,6 +8,8 @@ mod settings;
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use commands::doctor::{self, Check};
+use daemon::fast_lane::Server;
+use harness_core::condenser::{CondenserConfig, Keep};
 use settings::Home;
 use std::time::Duration;
 
@@ -61,6 +62,26 @@ enum Cmd {
         /// Run one pass and exit
         #[arg(long)]
         once: bool,
+    },
+    /// Developer command: condense these transcripts and run the fast-lane engine once, now
+    #[command(hide = true)]
+    EngineRun {
+        #[arg(long)]
+        project: String,
+        /// Use this server and the key in HARNESS_API_KEY instead of the saved settings
+        #[arg(long)]
+        server: Option<String>,
+        #[arg(long)]
+        queue: bool,
+        #[arg(long, default_value = "off")]
+        thinking: Keep,
+        #[arg(long, default_value = "off")]
+        ok_output: Keep,
+        /// Use this `claude` instead of the configured one (tests and the ablation's dry run)
+        #[arg(long)]
+        claude_path: Option<std::path::PathBuf>,
+        #[arg(required = true)]
+        transcripts: Vec<std::path::PathBuf>,
     },
     /// Agent hook entry points (installed by `harness setup`)
     Hook {
@@ -191,20 +212,92 @@ async fn main() -> anyhow::Result<()> {
             };
             loop {
                 let lane = settings::load_fast_lane(&home)?;
-                if daemon::state::is_paused(&home) {
-                    println!("paused");
-                } else {
-                    let items = daemon::queue::read_all(&home.queue_dir());
-                    for batch in
-                        daemon::pass::due_batches(items, chrono::Utc::now(), lane.debounce_secs)
-                    {
-                        println!("due: {} {} sessions", batch.project, batch.items.len());
+                let now = chrono::Utc::now();
+                let queued = daemon::queue::read_all(&home.queue_dir());
+                let has_due =
+                    !daemon::pass::due_batches(queued, now, lane.debounce_secs).is_empty();
+                if has_due && !daemon::state::is_paused(&home) {
+                    let (cfg, key) = settings::load(&home)?;
+                    // The daemon's only network call: who am I, and which projects may I write to.
+                    let me = client::Client::new(&cfg.server_url, &key, COMMAND_TIMEOUT)
+                        .me()
+                        .await
+                        .ok();
+                    let server = Server {
+                        url: &cfg.server_url,
+                        key: &key,
+                    };
+                    let input = daemon::pass::PassInput {
+                        home: &home,
+                        lane: &lane,
+                        now,
+                        member_of: me.as_ref().map(|m| m.projects.as_slice()),
+                    };
+                    let report = daemon::pass::run_pass(&input, &mut |project, batch| {
+                        let sessions: Vec<&str> = batch.iter().map(|p| p.text.as_str()).collect();
+                        daemon::fast_lane::run_batch(&home, &lane, &server, project, &sessions, now)
+                    });
+                    let stamp = now.to_rfc3339();
+                    for note in &report.notes {
+                        eprintln!("{stamp} {note}");
+                    }
+                    if report.runs > 0 {
+                        eprintln!(
+                            "{stamp} pass: {} engine runs, {} sessions processed",
+                            report.runs, report.filed_sessions
+                        );
                     }
                 }
                 if once {
                     break;
                 }
                 tokio::time::sleep(PASS_EVERY).await;
+            }
+        }
+        Cmd::EngineRun {
+            project,
+            server,
+            queue,
+            thinking,
+            ok_output,
+            claude_path,
+            transcripts,
+        } => {
+            let mut lane = settings::load_fast_lane(&home)?;
+            lane.condenser = CondenserConfig {
+                queue,
+                thinking,
+                ok_output,
+            };
+            if let Some(path) = claude_path {
+                lane.claude_path = path;
+            }
+            let (url, key) = match server {
+                Some(url) => (
+                    url,
+                    std::env::var("HARNESS_API_KEY")
+                        .context("--server needs the key in HARNESS_API_KEY")?,
+                ),
+                None => {
+                    let (cfg, key) = settings::load(&home)?;
+                    (cfg.server_url, key)
+                }
+            };
+            let server = Server {
+                url: &url,
+                key: &key,
+            };
+            let report = commands::engine_run::engine_run(
+                &home,
+                &lane,
+                &server,
+                &project,
+                &transcripts,
+                chrono::Utc::now(),
+            )?;
+            println!("{}", serde_json::to_string(&report)?);
+            if !report.engine.ok() {
+                std::process::exit(1);
             }
         }
         Cmd::Hook { .. } => unreachable!("handled above"),
