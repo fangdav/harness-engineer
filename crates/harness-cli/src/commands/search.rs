@@ -3,6 +3,8 @@ use crate::{
     settings::{self, Home},
 };
 use anyhow::Context;
+use harness_core::text::strip_hidden;
+use serde_json::Value;
 use std::{path::Path, time::Duration};
 
 fn resolve(home: &Home, project: Option<String>, cwd: &Path) -> anyhow::Result<(Client, String)> {
@@ -13,7 +15,7 @@ fn resolve(home: &Home, project: Option<String>, cwd: &Path) -> anyhow::Result<(
             .context("no project: pass --project or run `harness init`")?,
     };
     Ok((
-        Client::new(&cfg.server_url, &key, Duration::from_secs(10)),
+        Client::new(&cfg.server_url, &key, Duration::from_secs(10))?,
         project,
     ))
 }
@@ -25,19 +27,38 @@ pub async fn search(
     query: &str,
 ) -> anyhow::Result<()> {
     let (client, project) = resolve(home, project, cwd)?;
-    let out = client.search(&project, query).await?;
+    print!("{}", render_results(&client.search(&project, query).await?));
+    Ok(())
+}
+
+/// What `harness search` prints. Rows written before the server refused control characters can
+/// still hold them, so none reaches the terminal.
+fn render_results(out: &Value) -> String {
+    let mut text = String::new();
     for hit in out["results"].as_array().into_iter().flatten() {
-        println!(
-            "{} — {}\n    {}",
+        text += &format!(
+            "{} — {}\n    {}\n",
             hit["name"].as_str().unwrap_or(""),
             hit["description"].as_str().unwrap_or(""),
             hit["snippet"].as_str().unwrap_or("")
         );
     }
     if let Some(note) = out["note"].as_str() {
-        println!("({note})");
+        text += &format!("({note})\n");
     }
-    Ok(())
+    strip_hidden(&text)
+}
+
+/// What `harness get` prints, with the same stripping.
+fn render_memory(m: &Value) -> String {
+    strip_hidden(&format!(
+        "# {} (rev {}, by {})\n{}\n\n{}\n",
+        m["name"].as_str().unwrap_or(""),
+        m["revision"],
+        m["author"].as_str().unwrap_or(""),
+        m["description"].as_str().unwrap_or(""),
+        m["body"].as_str().unwrap_or("")
+    ))
 }
 
 pub async fn get(
@@ -47,14 +68,36 @@ pub async fn get(
     name: &str,
 ) -> anyhow::Result<()> {
     let (client, project) = resolve(home, project, cwd)?;
-    let m = client.get(&project, name).await?;
-    println!(
-        "# {} (rev {}, by {})\n{}\n\n{}",
-        m["name"].as_str().unwrap_or(""),
-        m["revision"],
-        m["author"].as_str().unwrap_or(""),
-        m["description"].as_str().unwrap_or(""),
-        m["body"].as_str().unwrap_or("")
-    );
+    print!("{}", render_memory(&client.get(&project, name).await?));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn search_output_never_carries_escape_or_bidi_characters() {
+        let out = json!({
+            "results": [{"name": "relaunch-rule", "description": "armed \u{1b}[2Jbut no orders",
+                         "snippet": "relaunch \u{202e}the engine\r"}],
+            "note": "keyword-only: embeddings unavailable"
+        });
+        assert_eq!(
+            render_results(&out),
+            "relaunch-rule — armed [2Jbut no orders\n    relaunch the engine\n(keyword-only: embeddings unavailable)\n"
+        );
+    }
+
+    #[test]
+    fn get_output_keeps_line_breaks_and_tabs_and_drops_the_rest() {
+        let m = json!({"name": "relaunch-rule", "revision": 2, "author": "alice",
+            "description": "armed but no orders\u{7}",
+            "body": "step one\n\tstep two\u{1b}]0;title\u{7}\u{2066}"});
+        assert_eq!(
+            render_memory(&m),
+            "# relaunch-rule (rev 2, by alice)\narmed but no orders\n\nstep one\n\tstep two]0;title\n"
+        );
+    }
 }

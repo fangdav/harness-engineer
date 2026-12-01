@@ -69,9 +69,12 @@ pub async fn doctor(home: &Home, cwd: &Path, env: &Env<'_>, run: &mut Runner<'_>
         },
     ));
     let mut projects = Vec::new();
-    match settings::load(home) {
-        Ok((cfg, key)) => {
-            let client = Client::new(&cfg.server_url, &key, Duration::from_secs(5));
+    let loaded = settings::load(home).and_then(|(cfg, key)| {
+        let client = Client::new(&cfg.server_url, &key, Duration::from_secs(5))?;
+        Ok((cfg, client))
+    });
+    match loaded {
+        Ok((cfg, client)) => {
             let health = client.healthz().await;
             out.push(check(
                 "server",

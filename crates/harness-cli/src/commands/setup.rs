@@ -160,7 +160,7 @@ pub async fn setup(
         launchd::check_paths(home, &opts.harness_bin)?;
     }
     let server = opts.server.trim_end_matches('/').to_string();
-    let me = Client::new(&server, &opts.key, Duration::from_secs(10))
+    let me = Client::new(&server, &opts.key, Duration::from_secs(10))?
         .me()
         .await
         .with_context(|| format!("could not verify the key against {server}"))?;
@@ -855,6 +855,21 @@ mod tests {
         assert_eq!(
             err.to_string(),
             "the harness binary path \"/Users/a b/bin/harness\" contains whitespace, and agents run the hook command unquoted; install harness at a path without spaces and re-run setup"
+        );
+        assert!(!home.config_file().exists());
+    }
+
+    #[tokio::test]
+    async fn a_plain_http_server_on_another_machine_is_refused_before_the_key_is_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = home_in(&dir);
+        let o = opts("http://h.example".into(), dir.path());
+        let err = setup(&home, &o, &mut ok_runner, &mut Vec::new())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "server_url must start with https:// (plain http works only for localhost, 127.0.0.1 and ::1)"
         );
         assert!(!home.config_file().exists());
     }

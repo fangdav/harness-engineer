@@ -15,17 +15,33 @@ pub struct Me {
     pub projects: Vec<String>,
 }
 
+/// The key rides in a header on every request, so only TLS may carry it off this machine.
+/// The message never repeats the URL, which could hold a password.
+pub fn check_server_url(url: &str) -> anyhow::Result<()> {
+    let ok = reqwest::Url::parse(url).is_ok_and(|u| match u.scheme() {
+        "https" => u.has_host(),
+        "http" => matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")),
+        _ => false,
+    });
+    anyhow::ensure!(
+        ok,
+        "server_url must start with https:// (plain http works only for localhost, 127.0.0.1 and ::1)"
+    );
+    Ok(())
+}
+
 impl Client {
-    pub fn new(base_url: &str, key: &str, timeout: Duration) -> Self {
+    pub fn new(base_url: &str, key: &str, timeout: Duration) -> anyhow::Result<Self> {
+        check_server_url(base_url)?;
         let http = reqwest::Client::builder()
             .timeout(timeout)
             .build()
             .expect("the default TLS backend always initialises");
-        Client {
+        Ok(Client {
             http,
             base: base_url.trim_end_matches('/').to_string(),
             key: key.to_string(),
-        }
+        })
     }
 
     async fn json(&self, req: reqwest::RequestBuilder) -> anyhow::Result<Value> {
@@ -97,5 +113,41 @@ impl Client {
                 .json(&body),
         )
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_https_or_this_machine_may_carry_the_key() {
+        for ok in [
+            "https://harness.example",
+            "https://harness.example:8443/",
+            "http://localhost:8080",
+            "http://127.0.0.1:8080",
+            "http://[::1]:8080",
+        ] {
+            assert!(check_server_url(ok).is_ok(), "{ok}");
+            assert!(Client::new(ok, "hk_x", Duration::from_secs(1)).is_ok());
+        }
+        for bad in [
+            "http://harness.example",
+            "http://localhost.evil.example",
+            "http://127.0.0.1.evil.example",
+            "http://10.0.0.5:8080",
+            "ftp://harness.example",
+            "harness.example",
+            "",
+        ] {
+            let err = check_server_url(bad).unwrap_err().to_string();
+            assert_eq!(
+                err,
+                "server_url must start with https:// (plain http works only for localhost, 127.0.0.1 and ::1)",
+                "{bad}"
+            );
+            assert!(Client::new(bad, "hk_x", Duration::from_secs(1)).is_err());
+        }
     }
 }

@@ -72,7 +72,8 @@ fn batches(items: &[Value]) -> Vec<&[Value]> {
     out
 }
 
-/// The server rejects a whole batch if one item is invalid, so every item is checked here first.
+/// The server judges each item again. Checking here first lets a dry run report rejections, and
+/// keeps a file that holds a secret off the wire.
 fn check(m: &ParsedMemory) -> Result<(), String> {
     validate_name(&m.name)?;
     validate_description(&m.description)?;
@@ -148,7 +149,7 @@ pub async fn import(
     }
 
     let (cfg, key) = settings::load(home)?;
-    let client = Client::new(&cfg.server_url, &key, Duration::from_secs(60));
+    let client = Client::new(&cfg.server_url, &key, Duration::from_secs(60))?;
     for batch in batches(&items) {
         let report = match client.import(project, batch).await {
             Ok(report) => report,

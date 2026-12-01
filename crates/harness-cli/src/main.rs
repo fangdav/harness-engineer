@@ -219,6 +219,7 @@ fn print_checks(checks: &[Check]) -> bool {
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     if let Cmd::Hook { event } = &cli.cmd {
+        commands::hook::exit_zero_on_panic();
         let engine = std::env::var("HARNESS_ENGINE").is_ok_and(|v| v == "1");
         if let Ok(home) = Home::from_env() {
             match event {

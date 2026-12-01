@@ -82,20 +82,25 @@ pub fn parse_toml(path: &Path, text: &str) -> anyhow::Result<toml_edit::Document
     })
 }
 
-/// Tightens the mode before the contents are written, so a looser file that was already there
-/// never holds them.
+/// Writes a private temporary file beside `path` and renames it over, so a crash or a reader
+/// mid-write never finds half a file, and a looser file that was already there never holds the
+/// contents. The mode is tightened before the write in case an old temporary file was left behind.
 fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(false)
         .mode(0o600)
-        .open(path)?;
+        .open(&tmp)?;
     file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     file.set_len(0)?;
-    file.write_all(contents.as_bytes())
+    file.write_all(contents.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(&tmp, path)
 }
 
 /// Changes config.toml in place, so keys this call does not set (such as `[fast_lane]` overrides)
@@ -170,6 +175,8 @@ pub fn load(home: &Home) -> anyhow::Result<(Config, String)> {
     let Some(url) = doc.get("server_url").and_then(|v| v.as_str()) else {
         bail!("{} has no server_url", home.config_file().display());
     };
+    crate::client::check_server_url(url)
+        .map_err(|e| anyhow!("{}: {e}", home.config_file().display()))?;
     let key = std::fs::read_to_string(home.credentials_file())
         .context("missing credentials: run `harness setup`")?;
     Ok((
@@ -756,5 +763,50 @@ mod tests {
             std::fs::read_to_string(home.credentials_file()).unwrap(),
             "hk_new"
         );
+    }
+
+    #[test]
+    fn save_replaces_a_file_whole_so_an_open_reader_never_sees_half_of_it() {
+        use std::io::Read;
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home {
+            root: dir.path().to_path_buf(),
+        };
+        std::fs::create_dir_all(home.config_dir()).unwrap();
+        std::fs::write(home.credentials_file(), "hk_old").unwrap();
+        let mut reader = std::fs::File::open(home.credentials_file()).unwrap();
+        let cfg = Config {
+            server_url: "https://h.example".into(),
+        };
+        save(&home, &cfg, "hk_new").unwrap();
+        let mut seen = String::new();
+        reader.read_to_string(&mut seen).unwrap();
+        assert_eq!(seen, "hk_old");
+        assert_eq!(
+            std::fs::read_to_string(home.credentials_file()).unwrap(),
+            "hk_new"
+        );
+        let mut left: Vec<_> = std::fs::read_dir(home.config_dir())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["config.toml", "credentials"]);
+    }
+
+    #[test]
+    fn load_refuses_a_plain_http_server_that_is_not_this_machine() {
+        let (_dir, home) = home_with_config("server_url = \"http://h.example\"\n");
+        std::fs::write(home.credentials_file(), "hk_x").unwrap();
+        let err = load(&home).err().expect("refused").to_string();
+        assert!(
+            err.ends_with(
+                "server_url must start with https:// (plain http works only for localhost, 127.0.0.1 and ::1)"
+            ),
+            "{err}"
+        );
+        let (_dir, home) = home_with_config("server_url = \"http://127.0.0.1:8080\"\n");
+        std::fs::write(home.credentials_file(), "hk_x").unwrap();
+        assert_eq!(load(&home).unwrap().0.server_url, "http://127.0.0.1:8080");
     }
 }

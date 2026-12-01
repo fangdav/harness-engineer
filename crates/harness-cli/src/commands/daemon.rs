@@ -47,7 +47,7 @@ async fn try_tick(home: &Home, now: DateTime<Utc>) -> anyhow::Result<Tick> {
     }
     let (cfg, key) = settings::load(home)?;
     // The daemon's only network call: who am I, and which projects may I write to.
-    let me = Client::new(&cfg.server_url, &key, ME_TIMEOUT)
+    let me = Client::new(&cfg.server_url, &key, ME_TIMEOUT)?
         .me()
         .await
         .ok();
