@@ -4,7 +4,7 @@ Builds sub-project 02 from `docs/plans/02-laptop-app-fast-lane/plan.md` (Tasks 1
 
 ## Attention
 
-- `Not reviewed yet:` a review of Tasks 6–9, the proxy fix and the server engine limits is running; its findings will be appended as new rows.
+- Reviewed by a separate Sonnet reviewer (same model family as the builder): 2 bugs and 10 risks, fixed in `2553bdb` and the commit after it; see the last Decisions row.
 - **Task 10 (the condenser ablation) is not run.** The condenser's content defaults are therefore still the base arm by assumption, which rule 19 does not allow as a final answer. The harness for it exists and is tested without a model (`4fbcb0a`).
 - **B8's three database counts are not run.** The canary was checked through the API only (absent from the filed memory and from search). The SSM tunnel to the database closed earlier in the day.
 - **The laptop app is now installed for real on the owner's Mac**: `Stop` and `SessionEnd` hooks in `~/.claude/settings.json` (backups beside it), LaunchAgent `com.harness-engineer.daemon`, and `[fast_lane]` keys in `~/.config/harness/config.toml`. It only queues sessions from repos that have a `.harness/config.toml`. To remove: `launchctl bootout gui/$(id -u)/com.harness-engineer.daemon`, delete `~/Library/LaunchAgents/com.harness-engineer.daemon.plist`, and delete the harness hook entries.
@@ -38,6 +38,7 @@ Builds sub-project 02 from `docs/plans/02-laptop-app-fast-lane/plan.md` (Tasks 1
 | 12-02 | First launchd run failed with HTTP 403; root cause is the missing proxy, not the login | launchd gives the daemon no shell profile; this laptop reaches Anthropic through a proxy set in the shell | run-log line 1 (`is_error: true`, 1 turn, 1.1 s); reproduced with `env -i` | Session kept for retry, nothing lost |
 | 12-02 | `harness setup` records the shell's proxy in `[fast_lane] proxy`; the engine passes it to `claude`; the run log keeps `api_error_status` | Setup's job is to copy what launchd cannot see; the failure was not diagnosable from the log | `9eb0cbb`; spec decision 19 | Retry succeeded |
 | 12-02 | Live acceptance run on `acme-shop` with a scratch repo | No real project receives test memories | table below | B1–B7 pass; B8 partly |
+| 12-02 | Review of Tasks 6–9, the proxy fix and the server limits (separate reviewer, Sonnet): 2 bugs, 10 risks; fixed in `2553bdb` (laptop) and in the commit that adds this row (server and spec) | A failed put-back could lose a queued session; a disk that takes no writes could start an engine run every 30 s; an engine memory a person had edited could still be replaced by the engine | Each finding was checked in the code first and has a test that failed before its fix; spec 02 §9 decisions 20–22. Two pointers in this log are corrected here instead of in their rows: the hook file is `crates/harness-cli/src/commands/hook.rs` (not `src/hook.rs`), and `project()` is at `crates/harness-cli/src/adapters/engine.rs:177` as of `2553bdb` (not `:171`) | All fixed; gate green (CLI 163 tests, core 89, server MCP 11). `proxy_host` already hid the login for values with no scheme, so that part got a test and no code change. Not deployed: the server change takes effect at the next deploy |
 
 ## Where it runs
 

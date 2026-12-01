@@ -213,9 +213,11 @@ pub async fn write(
             let t = db::lock_supersede_target(&mut tx, scope, old)
                 .await?
                 .ok_or_else(|| DomainError::SupersedeTargetMissing(old.clone()))?;
-            if actor.source == Source::Engine && (t.pinned || t.source != Source::Engine.as_str()) {
+            let engines_own =
+                !t.pinned && t.source == Source::Engine.as_str() && !t.edited_by_others;
+            if actor.source == Source::Engine && !engines_own {
                 return Err(DomainError::EngineRefused(format!(
-                    "the engine can't supersede {old}: it is pinned or was not written by the engine. File a new memory instead; a person can supersede this one"
+                    "the engine can't supersede {old}: it is pinned, or it was written or edited by someone other than the engine. File a new memory instead; a person can supersede this one"
                 )));
             }
             if input.visibility == Visibility::Private && t.visibility == "project" {

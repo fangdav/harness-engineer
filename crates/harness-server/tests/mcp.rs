@@ -442,7 +442,7 @@ async fn the_engine_replaces_only_unpinned_memories_the_engine_wrote(db: PgPool)
             "memory_write",
             replacing(old, "injected"),
             &format!(
-                "the engine can't supersede {old}: it is pinned or was not written by the engine. File a new memory instead; a person can supersede this one"
+                "the engine can't supersede {old}: it is pinned, or it was written or edited by someone other than the engine. File a new memory instead; a person can supersede this one"
             ),
         )
         .await;
@@ -473,6 +473,40 @@ async fn the_engine_replaces_only_unpinned_memories_the_engine_wrote(db: PgPool)
         names(&db, SUPERSEDED).await,
         ["engine-fact", "engine-pinned"]
     );
+    engine.cancel().await.unwrap();
+    person.cancel().await.unwrap();
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_engine_cannot_replace_an_engine_memory_a_person_edited(db: PgPool) {
+    let (url, key) = serve(db.clone()).await;
+    let person = connect(url.clone(), &key, ClientLifecycleMode::Initialize).await;
+    let engine = engine(&url, &key, Some("fight-stack")).await;
+    accepted(&engine, "memory_write", memory("fight-stack", "x")).await;
+    accepted(
+        &person,
+        "memory_update",
+        json!({"project": "fight-stack", "name": "x", "base_revision": 1, "body": "corrected by a person"}),
+    )
+    .await;
+    refused(
+        &engine,
+        "memory_write",
+        replacing("x", "injected"),
+        "the engine can't supersede x: it is pinned, or it was written or edited by someone other than the engine. File a new memory instead; a person can supersede this one",
+    )
+    .await;
+    assert_eq!(names(&db, SUPERSEDED).await, [""; 0]);
+    assert_eq!(
+        names(
+            &db,
+            "select name from harness.memories where name = 'injected'"
+        )
+        .await,
+        [""; 0]
+    );
+    accepted(&person, "memory_write", replacing("x", "x-2")).await;
+    assert_eq!(names(&db, SUPERSEDED).await, ["x"]);
     engine.cancel().await.unwrap();
     person.cancel().await.unwrap();
 }
