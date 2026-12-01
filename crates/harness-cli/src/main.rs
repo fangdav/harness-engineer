@@ -5,6 +5,7 @@ mod daemon;
 mod launchd;
 mod process;
 mod settings;
+mod slow_lane;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
@@ -118,6 +119,25 @@ enum Cmd {
         #[arg(long, requires = "stale_file")]
         stale_ref: Option<String>,
     },
+    /// Developer command: run one slow-lane skill in a folder holding `repo/` and its input
+    /// files, and print the engine record. The eval harness runs every case through this
+    #[command(hide = true)]
+    SlowRun {
+        #[arg(long)]
+        skill: slow_lane::Skill,
+        #[arg(long)]
+        work: std::path::PathBuf,
+        /// Use this `claude` instead of the configured one
+        #[arg(long)]
+        claude_path: Option<std::path::PathBuf>,
+        /// Run on a model other than the flags file's (plumbing checks; never the run of record)
+        #[arg(long)]
+        model: Option<String>,
+    },
+    /// Developer command: print the slow-lane flags and skill text this binary was built with.
+    /// The eval harness records its pass against these, never against the files on disk
+    #[command(hide = true)]
+    SlowSkills,
     /// Agent hook entry points (installed by `harness setup`)
     Hook {
         #[command(subcommand)]
@@ -343,6 +363,20 @@ async fn main() -> anyhow::Result<()> {
             let verdict = commands::slow::check_change(&mut run, &repo, stale.as_ref());
             println!("{verdict}");
         }
+        Cmd::SlowRun {
+            skill,
+            work,
+            claude_path,
+            model,
+        } => {
+            let record =
+                commands::slow::slow_run(&home, skill, &work, claude_path, model.as_deref())?;
+            println!("{}", serde_json::to_string(&record)?);
+            if !record.ok() {
+                std::process::exit(1);
+            }
+        }
+        Cmd::SlowSkills => println!("{}", commands::slow::built_skills()),
         Cmd::Hook { .. } => unreachable!("handled above"),
     }
     Ok(())

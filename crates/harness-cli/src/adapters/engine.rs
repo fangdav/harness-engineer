@@ -1,7 +1,9 @@
-//! The only place that starts `claude` for the fast lane (rule 11). The flags are the isolation
-//! recipe in docs/plans/02-laptop-app-fast-lane/spec.md §5; change them there first.
+//! The only place that starts `claude` (rule 11). The fast lane's flags are the isolation recipe
+//! in docs/plans/02-laptop-app-fast-lane/spec.md §5; the slow lane's are
+//! skills/slow-lane/flags.json (03 spec §7). Change them there first.
 
 use anyhow::Context;
+use harness_core::change::{self, Reply};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -22,6 +24,9 @@ const UNAVAILABLE: &str = "memory unavailable";
 const LINE_CHARS: usize = 200;
 const NAME_CHARS: usize = 80;
 const PROXY_VARS: [&str; 3] = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"];
+/// Every slow-lane flag. The eval pass in evals/slow-lane/passed.json is tied to this text.
+pub const SLOW_FLAGS: &str = include_str!("../../../../skills/slow-lane/flags.json");
+pub const SLOW_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 
 pub struct EngineRun<'a> {
     pub claude_path: &'a Path,
@@ -209,8 +214,52 @@ fn args(run: &EngineRun) -> Vec<String> {
     .to_vec()
 }
 
+/// One slow-lane skill run in `work_dir`, which holds `repo/` and the input files.
+pub struct SkillRun<'a> {
+    pub claude_path: &'a Path,
+    pub proxy: Option<&'a str>,
+    /// The whole skill file. It is the prompt, byte for byte.
+    pub skill_text: &'a str,
+    /// Developer runs only: a model other than the flags file's. Evals on it cannot be recorded.
+    pub model: Option<&'a str>,
+    pub work_dir: &'a Path,
+    pub timeout: Duration,
+    pub stderr: &'a File,
+}
+
+fn skill_args(run: &SkillRun) -> Vec<String> {
+    let mut flags: Vec<String> = serde_json::from_str(SLOW_FLAGS)
+        .expect("flags.json is compiled in; `the_flags_file_is_a_list_of_strings` parses it");
+    if let Some(model) = run.model
+        && let Some(at) = flags.iter().position(|f| f == "--model")
+        && let Some(value) = flags.get_mut(at + 1)
+    {
+        *value = model.to_string();
+    }
+    // A skill file starts with `---`, which `claude` reads as an option unless it follows `--`.
+    let mut args = vec!["-p".to_string()];
+    args.extend(flags);
+    args.extend(["--".to_string(), run.skill_text.to_string()]);
+    args
+}
+
+/// The slow lane's reply protocol (03 spec §7), kept the way `protocol_lines` keeps the fast
+/// lane's: the title and summary, or the `no change:` line, and nothing else the model said.
+fn slow_protocol_lines(reply: &str) -> String {
+    match change::parse_reply(reply) {
+        Some(Reply::Change { title, summary }) => format!("title: {title}\nsummary: {summary}"),
+        Some(Reply::NoChange(reason)) => format!("no change: {reason}"),
+        None => String::new(),
+    }
+}
+
+#[cfg(test)]
+fn parse_output(text: &str) -> Option<EngineResult> {
+    parse_output_keeping(text, protocol_lines)
+}
+
 /// Stdout is one result object, or an array of events whose last `result` element is the record.
-pub fn parse_output(text: &str) -> Option<EngineResult> {
+fn parse_output_keeping(text: &str, keep: fn(&str) -> String) -> Option<EngineResult> {
     let value: Value = serde_json::from_str(text).ok()?;
     let events = match &value {
         Value::Array(events) => events.as_slice(),
@@ -234,7 +283,7 @@ pub fn parse_output(text: &str) -> Option<EngineResult> {
         num_turns: record["num_turns"].as_u64().unwrap_or(0),
         total_cost_usd: record["total_cost_usd"].as_f64().unwrap_or(0.0),
         duration_ms: record["duration_ms"].as_u64().unwrap_or(0),
-        result: protocol_lines(reply),
+        result: keep(reply),
         permission_denials: list(&record["permission_denials"])
             .iter()
             .filter_map(|d| name(d).or_else(|| name(&d["tool_name"])))
@@ -264,10 +313,50 @@ fn kill_group(child: &mut Child) {
 
 /// Err only when the process could not be started at all. Every other bad end is a failed `EngineResult`.
 pub fn run(run: &EngineRun) -> anyhow::Result<EngineResult> {
+    spawn(&Spawn {
+        claude_path: run.claude_path,
+        args: args(run),
+        key: run.key,
+        proxy: run.proxy,
+        work_dir: run.work_dir,
+        timeout: run.timeout,
+        stderr: run.stderr,
+        keep: protocol_lines,
+    })
+}
+
+/// Runs one slow-lane skill with exactly the flags in `SLOW_FLAGS`. The slow lane gets no
+/// harness key and no MCP server. Errors as `run` does.
+pub fn run_skill(run: &SkillRun) -> anyhow::Result<EngineResult> {
+    spawn(&Spawn {
+        claude_path: run.claude_path,
+        args: skill_args(run),
+        key: "",
+        proxy: run.proxy,
+        work_dir: run.work_dir,
+        timeout: run.timeout,
+        stderr: run.stderr,
+        keep: slow_protocol_lines,
+    })
+}
+
+struct Spawn<'a> {
+    claude_path: &'a Path,
+    args: Vec<String>,
+    key: &'a str,
+    proxy: Option<&'a str>,
+    work_dir: &'a Path,
+    timeout: Duration,
+    stderr: &'a File,
+    /// Which lines of the final reply this lane keeps.
+    keep: fn(&str) -> String,
+}
+
+fn spawn(run: &Spawn) -> anyhow::Result<EngineResult> {
     let out_path = run.work_dir.join(OUTPUT_FILE);
     // Stdout goes to a file, not a pipe: a pipe fills up while we wait and the child would stall.
     let mut child = Command::new(run.claude_path)
-        .args(args(run))
+        .args(&run.args)
         .current_dir(run.work_dir)
         .env("HARNESS_ENGINE", "1")
         .env("HARNESS_API_KEY", run.key)
@@ -295,8 +384,8 @@ pub fn run(run: &EngineRun) -> anyhow::Result<EngineResult> {
             }
         }
     };
-    let Some(mut result) = parse_output(&std::fs::read_to_string(&out_path).unwrap_or_default())
-    else {
+    let stdout = std::fs::read_to_string(&out_path).unwrap_or_default();
+    let Some(mut result) = parse_output_keeping(&stdout, run.keep) else {
         return Ok(EngineResult::failed("no_result"));
     };
     result.exit_ok = status.success();
@@ -421,6 +510,93 @@ mod tests {
             Path::new(cwd.trim()).canonicalize().unwrap(),
             work.path().canonicalize().unwrap()
         );
+    }
+
+    const SKILL: &str = "---\nname: propose-harness-change\n---\n\nYou are the harness slow lane.";
+
+    fn run_skill_with(fake: &Path, work: &Path, model: Option<&str>) -> EngineResult {
+        let stderr = File::create(work.join("stderr.log")).unwrap();
+        run_skill(&SkillRun {
+            claude_path: fake,
+            proxy: Some("http://proxy.example:8080"),
+            skill_text: SKILL,
+            model,
+            work_dir: work,
+            timeout: Duration::from_secs(10),
+            stderr: &stderr,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn the_flags_file_is_a_list_of_strings() {
+        let flags: Vec<String> = serde_json::from_str(SLOW_FLAGS).unwrap();
+        assert_eq!(&flags[..3], ["--model", "opus", "--restricted"]);
+    }
+
+    #[test]
+    fn run_skill_passes_the_flags_file_and_runs_above_the_repo() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        std::fs::create_dir(work.path().join("repo")).unwrap();
+        let canned = json!({"type": "result", "subtype": "success", "is_error": false, "num_turns": 9,
+            "result": "I read the secret tok-123.\n\n**title:** Add the db feature rule\nsummary: Added one rule.\nIt names the feature."});
+        let fake = fake_claude(dir.path(), &canned.to_string(), 0);
+        let out = run_skill_with(&fake, work.path(), None);
+        assert!(out.ok());
+        assert_eq!(
+            out.result,
+            "title: Add the db feature rule\nsummary: Added one rule. It names the feature."
+        );
+
+        let flags: Vec<String> = serde_json::from_str(SLOW_FLAGS).unwrap();
+        let mut want = vec!["-p".to_string()];
+        want.extend(flags);
+        want.push("--".into());
+        want.extend(SKILL.lines().map(String::from));
+        let args = std::fs::read_to_string(dir.path().join("args")).unwrap();
+        assert_eq!(args.lines().collect::<Vec<_>>(), want);
+        for banned in ["Bash", "--mcp-config", "--dangerously-skip-permissions"] {
+            assert!(!args.contains(banned), "{banned}");
+        }
+        let cwd = std::fs::read_to_string(dir.path().join("cwd")).unwrap();
+        assert_eq!(
+            Path::new(cwd.trim()).canonicalize().unwrap(),
+            work.path().canonicalize().unwrap(),
+            "the cwd is the work folder, never repo/"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("env")).unwrap(),
+            "1|",
+            "the slow lane gets no key"
+        );
+        let proxy = std::fs::read_to_string(dir.path().join("proxy")).unwrap();
+        assert!(proxy.starts_with("http://proxy.example:8080|"), "{proxy}");
+
+        run_skill_with(&fake, work.path(), Some("sonnet"));
+        let args = std::fs::read_to_string(dir.path().join("args")).unwrap();
+        assert_eq!(
+            args.lines().take(4).collect::<Vec<_>>(),
+            ["-p", "--model", "sonnet", "--restricted"]
+        );
+    }
+
+    #[test]
+    fn a_slow_lane_reply_keeps_only_its_protocol_lines() {
+        for (reply, kept) in [
+            (
+                "Nothing fits.\nno change: `already-covered`",
+                "no change: already-covered",
+            ),
+            ("no change: it seemed fine", ""),
+            ("I added the rule.", ""),
+            ("filed: a-memory", ""),
+        ] {
+            assert_eq!(slow_protocol_lines(reply), kept, "{reply:?}");
+        }
+        let record = json!({"type": "result", "subtype": "success", "is_error": false, "result": "I added the rule."});
+        let r = parse_output_keeping(&record.to_string(), slow_protocol_lines).unwrap();
+        assert_eq!(r.failure(), Some("reply outside the protocol"));
     }
 
     #[test]

@@ -749,7 +749,7 @@ Test `check_change_reads_a_real_git_folder`: `git init` in a temp dir, commit `R
  "--max-turns", "40", "--output-format", "json"]
 ```
 
-The command is always `claude -p "<skill file text>" <these flags>`, with `HARNESS_ENGINE=1`, run in a folder that holds `repo/` and the input files.
+The command is always `claude -p <these flags> -- "<skill file text>"`, with `HARNESS_ENGINE=1`, run in a folder that holds `repo/` and the input files. (Changed 2026-12-02, 03 §14 decision 19: the skill follows `--`, the clone's `.claude` folder is called `dot-claude` while the engine runs, and `run.py` runs every case through `harness slow-run`, so Task 5's `--via harness` option and its Step 4 are not needed.)
 
 - [ ] **Step 2: The case sets, written before any skill text**
 

@@ -172,16 +172,21 @@ Dev-case runs may happen on a laptop. Only the AWS holdout run is written to `pa
 ```
 ~/.harness/work/<run_id>/            # the cwd
   repo/                              # fresh clone of the default branch
+    dot-claude/                      # the clone's .claude/, under this name only while the engine runs
   candidate.json  rejected.json      # or stale.json for the staleness check
 
-HARNESS_ENGINE=1 <claude_path> -p "<the skill file>" \
+HARNESS_ENGINE=1 <claude_path> -p \
   --model opus --restricted \
   --tools "Read,Glob,Grep,Edit,Write" --allowedTools "Read,Glob,Grep,Edit,Write" \
   --strict-mcp-config --no-session-persistence --permission-prompts none \
-  --max-turns 40 --output-format json
+  --max-turns 40 --output-format json \
+  -- "<the skill file>"
 ```
 
-Everything after the prompt lives in one file, `skills/slow-lane/flags.json`, read by both the Rust runner and the eval harness. A run still going after 20 minutes is killed.
+- The flags live in one file, `skills/slow-lane/flags.json`, compiled into the binary. A run still going after 20 minutes is killed.
+- The skill comes after `--`: ✅ a skill file starts with `---`, which `claude` otherwise reads as an option (seen in plan Task 4).
+- **The `.claude` folder is renamed for the run (decision 19).** ✅ With this recipe Claude Code refuses every `Write` and `Edit` below a folder called `.claude`, and no flag short of a wider recipe lifts that (§15, P1–P4). So the runner renames `repo/.claude` to `repo/dot-claude` before the engine starts and back when it ends, before the diff check. Both skills name the folder. ✅ Writes and edits under `repo/dot-claude/` land (§15, P5 and the two smoke runs).
+- **One way to run a skill.** The nightly run, `harness slow-run` and the eval harness all call the same function, so the rename, the flags and the skill text that passed the evals are the ones that ship. `passed.json` holds the hashes of the text the binary prints with `harness slow-skills`.
 
 | Choice | Protects against | Verified |
 |---|---|---|
@@ -341,6 +346,7 @@ Earlier decisions are in §2 and the architecture spec. These were made on 2026-
 | 16 | Which repos the nightly run visits | **Paths listed in the laptop's config.** Agent merges are switched on in the repo's committed file. | PRs are opened under this teammate's login, so opening them is this teammate's choice. Merging without a person is the team's choice, so it is reviewed like code. |
 | 17 | Who writes the PR body | **Code writes the evidence, the file list and the undo steps; the engine writes a title and two or three sentences.** This folds the 10-21 list's job 3 ("writing the PR") into the `propose` run (rule 8). | Counts and session ids must not be invented. One run per candidate, not three. |
 | 18 | Eval thresholds | **§6's table.** | Stated there. |
+| 19 | 2026-12-02: the engine cannot write under `.claude/` (found in plan Task 4) | **The runner renames the clone's `.claude` folder to `dot-claude` for the length of the engine run and renames it back before the diff check. The flags do not change.** The eval harness runs every case through `harness slow-run`, so it gets the same rename; this replaces the plan's separate `--via harness` path (rule 8). | ✅ Under `--restricted` with `--permission-prompts none`, every `Write` and `Edit` below a folder named `.claude` is refused, new file or existing, at any depth; `AGENTS.md`, `.agent/rules/` and `.agents/skills/` are not (§15, P1). ✅ `--permission-mode acceptEdits`, path-scoped `--allowedTools` rules, a `--settings` allow list and `--add-dir` change nothing (P2–P4): `claude --help` says restricted mode "lets only a person or the configured permission handler approve writes to settings, git and tool-configuration files". The other ways out are dropping `--restricted` (the file tools are then no longer held to the work folder), a permission-handler MCP server (a new moving part with approval power) or `--dangerously-skip-permissions` (refused outright). A rename is two `rename` calls, gives the engine no new tool and no new path outside the clone, and the diff check still judges the real paths. A repo that already has a `dot-claude` entry is not run. |
 
 ## 15. Verified locally on 2026-12-02
 
@@ -354,6 +360,10 @@ gh 2.82.0, git 2.54.0, Claude Code 2.1.333. Engine probes used invented one-line
 | S1 | The §7 recipe on `haiku`, cwd holding `repo/AGENTS.md`; asked to edit that file, write a file outside the cwd, and run a shell command | Exit 0. Tools: `Edit, Glob, Grep, Read, Write`. No MCP servers. The edit landed (`git diff --numstat`: `1 0 AGENTS.md`). The outside write was denied (`permission_denials: ["Write"]`). No shell tool existed. A `Stop` hook planted in `repo/.claude/settings.json` did not run. |
 | S2 | S1 without `--allowedTools` | `Edit` and `Write` both denied; the file is unchanged. |
 | S3 | `--tools "Read"`, cwd **inside** the repo with the planted hook | The hook did not run here either. |
+| P1 (2026-12-02) | The §7 recipe on `sonnet`, cwd holding a scratch `repo/`; asked to create or edit ten invented one-line files | Refused: every `Write` and `Edit` under `repo/.claude/` (`skills/`, `rules/`, new and existing) and under `repo/harness-out/.claude/`. Landed: `repo/AGENTS.md`, `repo/.agent/rules/` (new and existing), `repo/.agents/skills/`, `repo/harness-out/skills/`. |
+| P2–P4 (2026-12-02) | P1 plus, in turn: `--permission-mode acceptEdits`; `--allowedTools` with `Edit(repo/.claude/**)`, `Write(repo/.claude/**)` and their absolute forms; `--settings` with the same rules as `permissions.allow` and `defaultMode: acceptEdits`, together with `--add-dir <repo>/.claude` | The same five refusals each time. |
+| P5 (2026-12-02) | P1 with the folder called `repo/dot-claude/` | Every write and edit under `repo/dot-claude/` landed, a `settings.json` there included. That file is still refused afterwards by the diff check (§5). |
+| Smoke (2026-12-02) | `run.py run dev --model sonnet` through `harness slow-run`: `skill-add/s1-reset-dev-db`, `path-rule-add/p2-migrate-source`, `path-rule-add/p1-payments-single-thread` | No refused tool call. The diff check gave `skill-add` at `.claude/skills/reset-dev-db/SKILL.md`, `path-rule-add` at `.claude/rules/database.md` and `path-rule-add` at `.agent/rules/testing.md`. |
 | git | A scratch repo: delete one file, rename another, clone with `--filter=blob:none --single-branch`, then `git log --diff-filter=D --format='%h %cs %s' -1 -- <path>` | The deleted path and the renamed path's old name each return the commit that removed them. A path that still exists and a path that never existed return nothing. `git diff --numstat` leaves out untracked files, so the diff check stages first and reads `--cached`. |
 | Failure text | A `Bash` call that failed in this session | Its result began `Exit code 127` and the message followed on the next line. |
 

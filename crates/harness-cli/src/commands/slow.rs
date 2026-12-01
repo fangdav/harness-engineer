@@ -1,6 +1,15 @@
 //! Hidden developer commands for the slow lane.
 
-use crate::{adapters::git, process::Runner};
+use crate::{
+    adapters::{
+        engine::{self, EngineResult},
+        git,
+    },
+    daemon::state,
+    process::Runner,
+    settings::{self, Home},
+    slow_lane::{self, Engine, Skill},
+};
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use harness_core::{
@@ -91,6 +100,33 @@ pub fn check_change(run: &mut Runner, repo: &Path, stale: Option<&StaleTarget>) 
     }
 }
 
+/// What `harness slow-run` does: one skill run in a folder someone else prepared, with the
+/// product's own flags and staging. It never checks eligibility; that gates the nightly run.
+pub fn slow_run(
+    home: &Home,
+    skill: Skill,
+    work: &Path,
+    claude_path: Option<PathBuf>,
+    model: Option<&str>,
+) -> anyhow::Result<EngineResult> {
+    let lane = settings::load_fast_lane(home)?;
+    let engine = Engine {
+        claude_path: &claude_path.unwrap_or(lane.claude_path),
+        proxy: lane.proxy.as_deref(),
+        model,
+        stderr: &state::log_file(home, slow_lane::LOG)?,
+    };
+    slow_lane::run_skill(&engine, skill, work)
+}
+
+/// What `harness slow-skills` prints: the exact text an eval pass is tied to (03 spec §6).
+pub fn built_skills() -> Value {
+    json!({
+        "flags": engine::SLOW_FLAGS,
+        "skills": {"propose": Skill::Propose.text(), "find-stale": Skill::FindStale.text()},
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,6 +189,30 @@ mod tests {
         let out = check_change(&mut run, dir.path(), None);
         let error = out["error"].as_str().unwrap();
         assert!(error.contains("not a git repository"), "{error}");
+    }
+
+    #[test]
+    fn slow_run_uses_the_given_claude_and_logs_its_stderr_under_the_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home {
+            root: dir.path().join("home"),
+        };
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(work.join("repo")).unwrap();
+        let fake = crate::adapters::engine::fake::script(
+            dir.path(),
+            r#"echo oops >&2
+echo '{"type":"result","subtype":"success","is_error":false,"num_turns":2,"result":"no change: still-true"}'"#,
+        );
+        let record = slow_run(&home, Skill::FindStale, &work, Some(fake), None).unwrap();
+        assert_eq!(
+            (record.ok(), record.num_turns, record.result.as_str()),
+            (true, 2, "no change: still-true")
+        );
+        assert_eq!(
+            std::fs::read_to_string(home.logs_dir().join("slow-lane.log")).unwrap(),
+            "oops\n"
+        );
     }
 
     const SMOKE: &str = concat!(

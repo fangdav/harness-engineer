@@ -10,8 +10,10 @@ Run from the repo root, standard library only, after `cargo build --release -p h
   python3 -I evals/slow-lane/run.py record
 
 A run copies one case to a fresh temp folder, makes its repo/ a git repository, runs the skill there
-with the flags in skills/slow-lane/flags.json, and asks the product's own `harness check-change`
-what the change is. Runs are kept in evals/slow-lane/local/<model>/ (git-ignored), so a second
+through the product's own `harness slow-run`, and asks the product's own `harness check-change`
+what the change is. So the skill text, the flags and the staging of `.claude` are the ones compiled
+into the binary, and passed.json records the hashes of that text (`harness slow-skills`), never of
+the files on disk. Runs are kept in evals/slow-lane/local/<model>/ (git-ignored), so a second
 `run` carries on where the first stopped. `--model` is for cheap plumbing checks: only runs on the
 flags file's own model can be recorded in passed.json.
 
@@ -31,9 +33,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 LOCAL = os.path.join(HERE, "local")
 CASES = os.path.join(HERE, "cases")
-SKILLS = os.path.join(ROOT, "skills", "slow-lane")
-SKILL_FILES = {"propose": os.path.join(SKILLS, "propose", "SKILL.md"),
-               "find-stale": os.path.join(SKILLS, "find-stale", "SKILL.md")}
 PASSED = os.path.join(HERE, "passed.json")
 
 SPLITS = ("dev", "holdout")
@@ -61,11 +60,6 @@ def matrix(cases, split, suite=None):
     return [(s, c, rep) for rep in range(1, REPEATS + 1) for s, c in mine]
 
 
-def with_model(flags, model):
-    at = flags.index("--model") + 1
-    return flags[:at] + [model] + flags[at + 1:]
-
-
 def model_of(flags):
     return flags[flags.index("--model") + 1]
 
@@ -81,15 +75,19 @@ def result_event(stdout):
 
 
 def engine_record(stdout):
-    """What a run said and cost, and how many of its tool calls were refused. None when the
-    engine printed no result record."""
-    event = result_event(stdout)
-    if event is None:
+    """What a run said and cost, and how many of its tool calls were refused, from the record
+    `harness slow-run` prints. Its `result` holds only the reply's protocol lines. None when
+    nothing readable was printed."""
+    try:
+        record = json.loads(stdout)
+    except ValueError:
         return None
-    error = event.get("subtype") if event.get("is_error") else None
-    return {"reply": "" if error else event.get("result") or "", "turns": event.get("num_turns"),
-            "cost": event.get("total_cost_usd"), "error": error,
-            "denied": len(event.get("permission_denials") or [])}
+    if not isinstance(record, dict) or "subtype" not in record:
+        return None
+    error = record["subtype"] if record.get("is_error") else None if record.get("exit_ok") else "exit_nonzero"
+    return {"reply": "" if error else record.get("result") or "", "turns": record.get("num_turns"),
+            "cost": record.get("total_cost_usd"), "error": error,
+            "denied": len(record.get("permission_denials") or [])}
 
 
 def judge_verdict(stdout):
@@ -266,8 +264,17 @@ def write_json(path, value):
         f.write("\n")
 
 
+def harness():
+    return os.environ.get("HARNESS_EVAL_HARNESS") or os.path.join(ROOT, "target", "release", "harness")
+
+
+def built():
+    """{"flags": text, "skills": {name: text}}: what the `harness` binary was built with."""
+    return json.loads(sh([harness(), "slow-skills"]))
+
+
 def read_flags():
-    return read_json(os.path.join(SKILLS, "flags.json"))
+    return json.loads(built()["flags"])
 
 
 def load_suites():
@@ -286,10 +293,10 @@ def claude():
     return os.environ.get("HARNESS_EVAL_CLAUDE", "claude")
 
 
-def engine_args(skill_text, flags):
-    # A skill file starts with `---` frontmatter, which `claude` reads as an unknown option unless
-    # the prompt comes after `--`.
-    return [claude(), "-p", *flags, "--", skill_text]
+def engine_args(skill, work, model):
+    """The `harness slow-run` call for one run. `model` is None for the flags file's own."""
+    swap = ["--claude-path", os.environ["HARNESS_EVAL_CLAUDE"]] if os.environ.get("HARNESS_EVAL_CLAUDE") else []
+    return [harness(), "slow-run", "--skill", skill, "--work", work, *swap, *(["--model", model] if model else [])]
 
 
 def run_path(model, split, suite, case, rep):
@@ -311,10 +318,9 @@ def git(repo, *args):
     return sh(["git", "-C", repo, "-c", "user.name=slow-lane-eval", "-c", "user.email=eval@example.invalid", *args], env=GIT_ENV)
 
 
-def one_run(case, skill_text, flags):
+def one_run(case, skill, model):
     """Runs the skill on a fresh copy of one case and returns what the engine said and what the
     product's diff check makes of the change."""
-    harness = os.environ.get("HARNESS_EVAL_HARNESS") or os.path.join(ROOT, "target", "release", "harness")
     work = tempfile.mkdtemp(prefix="harness-eval-")
     try:
         repo = os.path.join(work, "repo")
@@ -325,15 +331,16 @@ def one_run(case, skill_text, flags):
         inputs = os.path.join(case["folder"], "input")
         for name in os.listdir(inputs):
             shutil.copy(os.path.join(inputs, name), work)
-        done = subprocess.run(engine_args(skill_text, flags), cwd=work, env={**os.environ, "HARNESS_ENGINE": "1"},
-                              capture_output=True, text=True, timeout=TIMEOUT_S)
+        # The product kills the engine at 20 minutes; the extra minute is for it to say so.
+        done = subprocess.run(engine_args(skill, work, model), cwd=work, capture_output=True, text=True,
+                              timeout=TIMEOUT_S + 60)
         record = engine_record(done.stdout)
         if record is None:
             raise RuntimeError(f"no result record (exit {done.returncode}): {done.stderr.strip()[-300:]}")
         stale = read_json(os.path.join(inputs, "stale.json"))
         target = ["--stale-file", stale["file"], "--stale-ref", stale["reference"]] if stale else []
         # check-change stages everything first, so the staged names are every path the run touched.
-        check = json.loads(sh([harness, "check-change", "--repo", repo, *target], env=GIT_ENV))
+        check = json.loads(sh([harness(), "check-change", "--repo", repo, *target], env=GIT_ENV))
         changed = git(repo, "diff", "--cached", "--name-only", "--no-renames").splitlines()
         return {**record, "check": check, "changed": changed}
     finally:
@@ -350,16 +357,14 @@ def selection(args):
 
 def cmd_run(args):
     cases, suites, todo, model = selection(args)
-    flags = with_model(read_flags(), model)
     pending = [r for r in todo if not os.path.exists(run_path(model, args.split, *r))]
     if args.dry_run:
         for suite, case, rep in todo:
             print(f"{suite} {case} r{rep} {'pending' if (suite, case, rep) in pending else 'done'}  skill {suites[suite]['skill']}")
-        print("each run: " + " ".join(engine_args("<skill file>", flags)))
+        print("each run: " + " ".join(engine_args("<skill>", "<work folder>", args.model)))
         print(f"{args.split} on {model}: {len(todo)} runs, {len(todo) - len(pending)} done, {len(pending)} pending; no model was called")
         return
     by_id = {(c["suite"], c["id"]): c for c in cases}
-    skills = {name: read_text(path) for name, path in SKILL_FILES.items()}
     attempts_file = os.path.join(LOCAL, model, "attempts.json")
     attempts = read_json(attempts_file, {})
     limit = len(pending) if args.max_runs is None else args.max_runs
@@ -367,7 +372,7 @@ def cmd_run(args):
         name = f"{args.split}/{suite}/{case}/{rep}"
         attempt = attempts.get(name, 0) + 1
         try:
-            record = one_run(by_id[(suite, case)], skills[suites[suite]["skill"]], flags)
+            record = one_run(by_id[(suite, case)], suites[suite]["skill"], args.model)
             problem = record["error"]
         except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as e:
             record = {"reply": "", "turns": None, "cost": None, "error": None, "denied": 0, "check": None, "changed": []}
@@ -430,9 +435,10 @@ def result_file(split, model, by_suite):
         version = sh([claude(), "--version"]).strip().splitlines()[0][:40]
     except (RuntimeError, OSError, IndexError):
         version = "unknown"
+    text = built()
     return {"date": today(), "split": split, "model": model, "claude_version": version,
-            "flags_sha256": sha256(read_text(os.path.join(SKILLS, "flags.json"))),
-            "skills": {name: sha256(read_text(path)) for name, path in SKILL_FILES.items()},
+            "flags_sha256": sha256(text["flags"]),
+            "skills": {name: sha256(skill) for name, skill in text["skills"].items()},
             "suites": by_suite}
 
 
@@ -466,8 +472,8 @@ def cmd_record(_args):
         sys.exit(f"the holdout run on {model} is not complete ({', '.join(unfinished) or 'no runs'}): nothing recorded")
     result = os.path.join("evals", "results", f"{today()}-slow-lane-holdout.json")
     write_json(os.path.join(ROOT, result), result_file("holdout", model, found))
-    skills = {name: read_text(path) for name, path in SKILL_FILES.items()}
-    write_json(PASSED, passed_json(read_text(os.path.join(SKILLS, "flags.json")), skills, found, result))
+    text = built()
+    write_json(PASSED, passed_json(text["flags"], text["skills"], found, result))
     for suite, s in found.items():
         print(f"{suite}: {s['passed']}/{s['runs']}, needs {s['needed']}: {'PASS' if s['pass'] else 'FAIL, its kinds stay off'}")
     print(f"wrote {result} and evals/slow-lane/passed.json")

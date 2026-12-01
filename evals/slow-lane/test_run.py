@@ -58,27 +58,27 @@ class Matrix(unittest.TestCase):
 
 
 class EngineOutput(unittest.TestCase):
-    RESULT = {"type": "result", "subtype": "success", "is_error": False, "result": CHANGED,
-              "num_turns": 7, "total_cost_usd": 0.42}
+    RESULT = {"exit_ok": True, "is_error": False, "subtype": "success", "result": CHANGED,
+              "num_turns": 7, "total_cost_usd": 0.42, "permission_denials": []}
     WANT = {"reply": CHANGED, "turns": 7, "cost": 0.42, "error": None, "denied": 0}
 
-    def test_one_object_and_an_array_of_events_read_the_same(self):
-        events = [{"type": "system", "subtype": "init"}, {"type": "assistant"}, self.RESULT]
+    def test_the_products_record_is_read(self):
         self.assertEqual(run.engine_record(json.dumps(self.RESULT)), self.WANT)
-        self.assertEqual(run.engine_record(json.dumps(events)), self.WANT)
 
-    def test_output_with_no_result_record_is_none(self):
+    def test_output_with_no_record_is_none(self):
         self.assertIsNone(run.engine_record(""))
         self.assertIsNone(run.engine_record("not json"))
-        self.assertIsNone(run.engine_record(json.dumps([{"type": "system"}])))
+        self.assertIsNone(run.engine_record(json.dumps([self.RESULT])))
+        self.assertIsNone(run.engine_record(json.dumps({"type": "system"})))
 
     def test_an_engine_error_is_named_and_has_no_reply(self):
-        out = {"type": "result", "subtype": "error_max_turns", "is_error": True, "num_turns": 40, "total_cost_usd": 3.0}
+        out = {**self.RESULT, "subtype": "error_max_turns", "is_error": True, "num_turns": 40, "total_cost_usd": 3.0}
         self.assertEqual(run.engine_record(json.dumps(out)),
                          {"reply": "", "turns": 40, "cost": 3.0, "error": "error_max_turns", "denied": 0})
+        self.assertEqual(run.engine_record(json.dumps({**self.RESULT, "exit_ok": False}))["error"], "exit_nonzero")
 
     def test_refused_tool_calls_are_counted(self):
-        out = {**self.RESULT, "permission_denials": [{"tool_name": "Write"}, {"tool_name": "Write"}]}
+        out = {**self.RESULT, "permission_denials": ["Write", "Write"]}
         self.assertEqual(run.engine_record(json.dumps(out))["denied"], 2)
         cases = [case("skill-add", "s1", {**ADD, "kind": "skill-add", "path": ".claude/skills/"})]
         runs = {("skill-add", "s1", 1): a_run({"unchanged": True}, reply="I could not write it.", changed=(), denied=1),
@@ -86,14 +86,11 @@ class EngineOutput(unittest.TestCase):
         got = run.suite_summary("skill-add", "dev", {"skill": "propose", "pass": {"dev": [2, 3]}}, cases, runs, {})
         self.assertEqual((got["runs"], got["passed"], got["denied_runs"]), (2, 0, 1))
 
-    def test_the_model_flag_is_swapped_and_nothing_else(self):
-        flags = ["--model", "opus", "--restricted", "--max-turns", "40"]
-        self.assertEqual(run.with_model(flags, "sonnet"), ["--model", "sonnet", "--restricted", "--max-turns", "40"])
-        self.assertEqual(run.model_of(flags), "opus")
-
-    def test_a_skill_that_starts_with_dashes_is_not_read_as_an_option(self):
-        self.assertEqual(run.engine_args("---\nname: x\n---\n", ["--model", "opus"])[1:],
-                         ["-p", "--model", "opus", "--", "---\nname: x\n---\n"])
+    def test_a_run_goes_through_the_product_and_names_a_model_only_when_asked(self):
+        self.assertEqual(run.model_of(["--model", "opus", "--restricted", "--max-turns", "40"]), "opus")
+        self.assertEqual(run.engine_args("propose", "/w", None)[1:], ["slow-run", "--skill", "propose", "--work", "/w"])
+        self.assertEqual(run.engine_args("find-stale", "/w", "sonnet")[1:],
+                         ["slow-run", "--skill", "find-stale", "--work", "/w", "--model", "sonnet"])
 
     def test_judge_verdict_is_exactly_pass_or_fail(self):
         def said(text):
@@ -289,11 +286,10 @@ class CasesOnDisk(unittest.TestCase):
                 rejected = run.read_json(os.path.join(folder, "input", "rejected.json"))
                 self.assertTrue(all(sorted(r) == ["last_comment", "title"] for r in rejected), name)
 
-    def test_flags_file_is_a_list_of_strings_naming_a_model(self):
-        self.assertEqual(run.model_of(run.read_flags()), "opus")
-
 
 FAKE = """#!/bin/sh
+[ -d repo ] || exit 0
+mkdir -p "$(dirname '{path}')"
 printf '%s\\n' '{line}' >> '{path}'
 printf '%s\\n' '[{{"type":"system","subtype":"init"}},{{"type":"result","subtype":"success","is_error":false,"num_turns":3,"total_cost_usd":0.01,"result":"Done.\\n\\ntitle: Add a rule\\nsummary: Added one rule."}}]'
 """
@@ -301,28 +297,31 @@ printf '%s\\n' '[{{"type":"system","subtype":"init"}},{{"type":"result","subtype
 
 @unittest.skipUnless(os.environ.get("HARNESS_EVAL_HARNESS"), "needs a built harness binary in HARNESS_EVAL_HARNESS")
 class EndToEndWithAFakeClaude(unittest.TestCase):
-    def run_with(self, line, path):
+    def run_with(self, line, path, suite="agents-rule-add", case="a1-db-feature"):
         with tempfile.TemporaryDirectory() as tmp:
             fake = os.path.join(tmp, "claude")
             with open(fake, "w", encoding="utf-8") as f:
                 f.write(FAKE.format(line=line, path=path))
             os.chmod(fake, os.stat(fake).st_mode | stat.S_IXUSR)
-            old = (run.LOCAL, os.environ.get("HARNESS_EVAL_CLAUDE"))
+            # HOME is a temp folder too: `harness slow-run` reads its settings and writes its log there.
+            old = (run.LOCAL, os.environ.get("HARNESS_EVAL_CLAUDE"), os.environ.get("HOME"))
             run.LOCAL, os.environ["HARNESS_EVAL_CLAUDE"] = os.path.join(tmp, "local"), fake
+            os.environ["HOME"] = os.path.join(tmp, "home")
             try:
                 printed = io.StringIO()
                 with contextlib.redirect_stdout(printed):
-                    run.main(["run", "dev", "--suite", "agents-rule-add", "--max-runs", "1"])
-                    run.main(["report", "dev", "--suite", "agents-rule-add", "--out-dir", tmp])
-                saved = run.read_json(run.run_path("opus", "dev", "agents-rule-add", "a1-db-feature", 1))
+                    run.main(["run", "dev", "--suite", suite, "--max-runs", "1"])
+                    run.main(["report", "dev", "--suite", suite, "--out-dir", tmp])
+                saved = run.read_json(run.run_path("opus", "dev", suite, case, 1))
                 result = run.read_json(os.path.join(tmp, f"{run.today()}-slow-lane-dev.json"))
                 return saved, result, printed.getvalue()
             finally:
                 run.LOCAL = old[0]
-                if old[1] is None:
-                    del os.environ["HARNESS_EVAL_CLAUDE"]
-                else:
-                    os.environ["HARNESS_EVAL_CLAUDE"] = old[1]
+                for name, value in (("HARNESS_EVAL_CLAUDE", old[1]), ("HOME", old[2])):
+                    if value is None:
+                        del os.environ[name]
+                    else:
+                        os.environ[name] = value
 
     def test_an_appended_rule_is_classified_by_the_products_own_check(self):
         saved, result, printed = self.run_with(RULE, "repo/AGENTS.md")
@@ -333,6 +332,20 @@ class EndToEndWithAFakeClaude(unittest.TestCase):
         suite = result["suites"]["agents-rule-add"]
         self.assertEqual((suite["runs"], suite["unjudged"], suite["pass"]), (1, 1, False))
         self.assertNotIn("--features db", json.dumps(result))
+
+    def test_the_recorded_hashes_are_of_the_text_the_binary_was_built_with(self):
+        _, result, _ = self.run_with(RULE, "repo/AGENTS.md")
+        built = run.built()
+        self.assertEqual(run.model_of(run.read_flags()), "opus")
+        self.assertEqual(sorted(built["skills"]), ["find-stale", "propose"])
+        self.assertTrue(built["skills"]["propose"].startswith("---\nname: propose-harness-change\n"))
+        self.assertEqual(result["flags_sha256"], run.sha256(built["flags"]))
+        self.assertEqual(result["skills"]["propose"], run.sha256(built["skills"]["propose"]))
+
+    def test_a_skill_written_under_dot_claude_lands_in_the_repos_claude_folder(self):
+        saved, _, _ = self.run_with(RULE, "repo/dot-claude/rules/testing.md", suite="path-rule-add", case="p1-payments-single-thread")
+        self.assertEqual(saved["changed"], [".claude/rules/testing.md"])
+        self.assertEqual((saved["check"]["kind"], saved["check"]["path"]), ("path-rule-add", ".claude/rules/testing.md"))
 
     def test_an_edit_to_source_code_is_a_failed_run_with_the_checks_error(self):
         saved, result, printed = self.run_with("// edited", "repo/crates/orders/src/lib.rs")
