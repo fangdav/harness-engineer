@@ -51,9 +51,10 @@ pub fn gather(home: &Home, now: DateTime<Utc>, run: &mut Runner<'_>) -> anyhow::
             .iter()
             .fold(0.0, |total, r| total + r.engine.total_cost_usd),
         last_run: runs.last().map(|r| {
-            let said = match r.engine.failure() {
-                Some(why) => why.to_string(),
-                None => r.engine.result.replace('\n', "; "),
+            let said = match (r.engine.failure(), r.engine.api_error_status) {
+                (Some(_), Some(status)) => format!("HTTP {status}"),
+                (Some(why), None) => why.to_string(),
+                (None, _) => r.engine.result.replace('\n', "; "),
             };
             (r.at, r.project.clone(), r.engine.ok(), said)
         }),
@@ -268,6 +269,19 @@ mod tests {
         };
         run_at(24, 9.0, true, filed("nothing to file"));
         run_at(1, 0.25, false, EngineResult::failed("error_max_turns"));
+        let last = render(&gather(&home, now, &mut not_loaded).unwrap());
+        assert!(
+            last.contains("  acme-shop  failed  error_max_turns\n"),
+            "{last}"
+        );
+        let blocked = EngineResult {
+            is_error: true,
+            api_error_status: Some(403),
+            ..filed("")
+        };
+        run_at(1, 0.0, false, blocked);
+        let last = render(&gather(&home, now, &mut not_loaded).unwrap());
+        assert!(last.contains("  acme-shop  failed  HTTP 403\n"), "{last}");
         run_at(0, 0.5, false, filed("filed: a\nsuperseded: b -> c"));
         pause(&home).unwrap();
         let mut asked = Vec::new();
@@ -285,7 +299,7 @@ mod tests {
                 waiting: 3,
                 due: 1,
                 retrying: 1,
-                runs_today: 2,
+                runs_today: 3,
                 daily_cap: 20,
                 cost_today_usd: 0.75,
                 last_run: Some((

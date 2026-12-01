@@ -87,12 +87,30 @@ pub fn set_claude_path(home: &Home, path: &Path) -> anyhow::Result<()> {
     let path = path
         .to_str()
         .with_context(|| format!("{} is not valid UTF-8", path.display()))?;
+    set_fast_lane(home, "claude_path", path)
+}
+
+fn set_fast_lane(home: &Home, key: &str, value: &str) -> anyhow::Result<()> {
     edit_config(home, |doc| {
         if doc.get("fast_lane").is_none() {
             doc["fast_lane"] = toml_edit::table();
         }
-        doc["fast_lane"]["claude_path"] = toml_edit::value(path);
+        doc["fast_lane"][key] = toml_edit::value(value);
     })
+}
+
+/// The proxy the daemon's engine uses: launchd gives it no shell profile, so none of the shell's.
+pub fn set_proxy(home: &Home, url: &str) -> anyhow::Result<()> {
+    set_fast_lane(home, "proxy", url)
+}
+
+/// The `host:port` of a proxy URL, the only part that is shown: the rest can carry a password (rule 2).
+pub fn proxy_host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    // The login is cut at the last `@` before anything else, so a password holding `/` cannot show.
+    let host = rest.rsplit_once('@').map_or(rest, |(_, host)| host);
+    host.split_once(['/', '?', '#'])
+        .map_or(host, |(host, _)| host)
 }
 
 /// The first file called `name` in the folders of `path_var` (the value of PATH).
@@ -143,6 +161,8 @@ pub fn load(home: &Home) -> anyhow::Result<(Config, String)> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FastLane {
     pub claude_path: PathBuf,
+    /// The proxy the engine reaches Claude through. launchd gives the daemon none of the shell's.
+    pub proxy: Option<String>,
     pub model: String,
     pub max_turns: u32,
     pub daily_cap: u32,
@@ -157,6 +177,7 @@ impl Default for FastLane {
     fn default() -> Self {
         FastLane {
             claude_path: "claude".into(),
+            proxy: None,
             model: "sonnet".into(),
             max_turns: 30,
             daily_cap: 20,
@@ -199,6 +220,7 @@ pub fn load_fast_lane(home: &Home) -> anyhow::Result<FastLane> {
     if let Some(p) = text_of("claude_path")? {
         lane.claude_path = p.into();
     }
+    lane.proxy = text_of("proxy")?;
     if let Some(m) = text_of("model")? {
         lane.model = m;
     }
@@ -461,6 +483,50 @@ mod tests {
             std::fs::read_to_string(home.config_file()).unwrap(),
             "[fast_lane]\nclaude_path = \"/opt/bin/claude\"\n"
         );
+    }
+
+    #[test]
+    fn set_proxy_round_trips_and_keeps_other_keys() {
+        let (_dir, home) = home_with_config("[fast_lane]\ndaily_cap = 5\n");
+        assert_eq!(load_fast_lane(&home).unwrap().proxy, None);
+        set_proxy(&home, "http://127.0.0.1:7890").unwrap();
+        set_proxy(&home, "http://proxy.example:8080").unwrap();
+        assert_eq!(
+            load_fast_lane(&home).unwrap(),
+            FastLane {
+                daily_cap: 5,
+                proxy: Some("http://proxy.example:8080".into()),
+                ..FastLane::default()
+            }
+        );
+        assert_eq!(
+            std::fs::read_to_string(home.config_file()).unwrap(),
+            "[fast_lane]\ndaily_cap = 5\nproxy = \"http://proxy.example:8080\"\n"
+        );
+        let (_dir, home) = home_with_config("[fast_lane]\nproxy = 7\n");
+        assert_eq!(
+            load_fast_lane(&home).unwrap_err().to_string(),
+            "fast_lane.proxy must be a string"
+        );
+    }
+
+    #[test]
+    fn proxy_host_shows_the_host_and_port_and_never_the_login() {
+        for (url, shown) in [
+            ("http://127.0.0.1:7890", "127.0.0.1:7890"),
+            (
+                "http://alice:s3cret@proxy.example:8080/",
+                "proxy.example:8080",
+            ),
+            (
+                "socks5h://alice:p@ss/word@proxy.example:1080",
+                "proxy.example:1080",
+            ),
+            ("proxy.example:3128", "proxy.example:3128"),
+            ("https://proxy.example:8443/path?x=1", "proxy.example:8443"),
+        ] {
+            assert_eq!(proxy_host(url), shown, "{shown}");
+        }
     }
 
     #[test]

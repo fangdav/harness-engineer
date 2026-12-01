@@ -24,6 +24,8 @@ pub struct SetupOpts {
     pub key_in_env: bool,
     /// The value of PATH, searched for `claude`. launchd gives the daemon no PATH of its own.
     pub path_var: std::ffi::OsString,
+    /// The proxy the shell reaches Claude through, if it sets one. launchd gives the daemon none.
+    pub proxy: Option<String>,
     /// Whether this system has launchd to keep the daemon running (macOS).
     pub install_agent: bool,
 }
@@ -232,6 +234,13 @@ pub async fn setup(
                 .into(),
         ),
     }
+    if let Some(proxy) = &opts.proxy {
+        settings::set_proxy(home, proxy)?;
+        done.push(format!(
+            "fast lane will reach Claude through the proxy at {}",
+            settings::proxy_host(proxy)
+        ));
+    }
     if opts.install_agent {
         // A LaunchAgent that will not load must not stop the rest of setup; doctor reports it below.
         done.push(match launchd::install(home, &opts.harness_bin, run) {
@@ -288,6 +297,7 @@ mod tests {
             cwd: cwd.to_path_buf(),
             key_in_env: false,
             path_var: bin.into_os_string(),
+            proxy: None,
             install_agent: false,
         }
     }
@@ -395,6 +405,42 @@ mod tests {
             "each setup reloads the agent, then doctor looks for it"
         );
         assert!(home.launch_agent().exists());
+    }
+
+    #[tokio::test]
+    async fn setup_records_the_shells_proxy_and_keeps_it_when_a_later_shell_has_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = home_in(&dir);
+        let mut o = opts(fake_server().await, dir.path());
+        let mut done = Vec::new();
+        setup(&home, &o, &mut ok_runner, &mut done).await.unwrap();
+        assert_eq!(settings::load_fast_lane(&home).unwrap().proxy, None);
+        assert!(!done.iter().any(|d| d.contains("proxy")), "{done:?}");
+
+        let proxy = "http://alice:s3cret@proxy.example:8080";
+        o.proxy = Some(proxy.into());
+        let mut done = Vec::new();
+        setup(&home, &o, &mut ok_runner, &mut done).await.unwrap();
+        assert!(
+            done.contains(
+                &"fast lane will reach Claude through the proxy at proxy.example:8080".to_string()
+            ),
+            "{done:?}"
+        );
+        assert!(
+            !done
+                .iter()
+                .any(|d| d.contains("s3cret") || d.contains("alice:")),
+            "{done:?}"
+        );
+        let recorded = || settings::load_fast_lane(&home).unwrap().proxy;
+        assert_eq!(recorded().as_deref(), Some(proxy));
+
+        o.proxy = None;
+        setup(&home, &o, &mut ok_runner, &mut Vec::new())
+            .await
+            .unwrap();
+        assert_eq!(recorded().as_deref(), Some(proxy));
     }
 
     #[tokio::test]

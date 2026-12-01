@@ -154,7 +154,8 @@ pub async fn doctor(home: &Home, cwd: &Path, env: &Env<'_>, run: &mut Runner<'_>
         "installed in hooks.json; approve it once in Codex's /hooks (doctor cannot check approval)",
     ));
     // The daemon's world, not the terminal's: launchd gives it no PATH and no shell profile.
-    out.push(match settings::load_fast_lane(home) {
+    let lane = settings::load_fast_lane(home);
+    out.push(match &lane {
         Ok(lane) => check(
             "claude path",
             lane.claude_path.is_file(),
@@ -169,6 +170,14 @@ pub async fn doctor(home: &Home, cwd: &Path, env: &Env<'_>, run: &mut Runner<'_>
         ),
         Err(e) => check("claude path", false, e.to_string()),
     });
+    out.push(check(
+        "proxy",
+        true,
+        match lane.ok().and_then(|lane| lane.proxy) {
+            Some(proxy) => settings::proxy_host(&proxy).to_string(),
+            None => "none set (fine unless your shell needs one to reach Claude)".into(),
+        },
+    ));
     if env.check_agent {
         let loaded = launchd::domain(home).is_ok_and(|domain| {
             run(
@@ -298,6 +307,25 @@ mod tests {
             find(&c, "claude path").detail,
             "fast_lane.claude_path must be a string"
         );
+    }
+
+    #[tokio::test]
+    async fn the_proxy_check_shows_the_host_and_never_the_login() {
+        let (dir, home) = temp_home();
+        let mut run = |_: &str, _: &[String]| Ok(String::new());
+        let c = doctor(&home, dir.path(), &env(true), &mut run).await;
+        let c = find(&c, "proxy");
+        assert_eq!(
+            (c.ok, c.detail.as_str()),
+            (
+                true,
+                "none set (fine unless your shell needs one to reach Claude)"
+            )
+        );
+        settings::set_proxy(&home, "http://alice:s3cret@proxy.example:8080").unwrap();
+        let c = doctor(&home, dir.path(), &env(true), &mut run).await;
+        let c = find(&c, "proxy");
+        assert_eq!((c.ok, c.detail.as_str()), (true, "proxy.example:8080"));
     }
 
     #[tokio::test]

@@ -225,6 +225,9 @@ async fn main() -> anyhow::Result<()> {
                 cwd,
                 key_in_env: key_in_env(),
                 path_var: std::env::var_os("PATH").unwrap_or_default(),
+                proxy: ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+                    .into_iter()
+                    .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())),
                 install_agent: cfg!(target_os = "macos"),
             };
             let mut done = Vec::new();

@@ -21,9 +21,12 @@ const OUTPUT_FILE: &str = "engine-output.json";
 const UNAVAILABLE: &str = "memory unavailable";
 const LINE_CHARS: usize = 200;
 const NAME_CHARS: usize = 80;
+const PROXY_VARS: [&str; 3] = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"];
 
 pub struct EngineRun<'a> {
     pub claude_path: &'a Path,
+    /// launchd gives the daemon no shell profile, so a proxy the shell sets must be passed on here.
+    pub proxy: Option<&'a str>,
     pub model: &'a str,
     pub max_turns: u32,
     pub server_url: &'a str,
@@ -41,6 +44,9 @@ pub struct EngineResult {
     pub exit_ok: bool,
     pub is_error: bool,
     pub subtype: String,
+    /// The HTTP status of the API error that ended the run, when Claude Code reports one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_error_status: Option<u64>,
     pub num_turns: u64,
     pub total_cost_usd: f64,
     pub duration_ms: u64,
@@ -217,6 +223,7 @@ pub fn parse_output(text: &str) -> Option<EngineResult> {
         exit_ok: true,
         is_error: record["is_error"].as_bool().unwrap_or(true),
         subtype: record["subtype"].as_str().unwrap_or_default().to_string(),
+        api_error_status: record["api_error_status"].as_u64(),
         num_turns: record["num_turns"].as_u64().unwrap_or(0),
         total_cost_usd: record["total_cost_usd"].as_f64().unwrap_or(0.0),
         duration_ms: record["duration_ms"].as_u64().unwrap_or(0),
@@ -257,6 +264,7 @@ pub fn run(run: &EngineRun) -> anyhow::Result<EngineResult> {
         .current_dir(run.work_dir)
         .env("HARNESS_ENGINE", "1")
         .env("HARNESS_API_KEY", run.key)
+        .envs(run.proxy.iter().flat_map(|p| PROXY_VARS.map(|k| (k, *p))))
         .stdin(Stdio::null())
         .stdout(File::create(&out_path)?)
         .stderr(run.stderr.try_clone()?)
@@ -301,7 +309,7 @@ pub(crate) mod fake {
         path
     }
 
-    /// Records its arguments, cwd, environment and the session files it was given into `dir`,
+    /// Records its arguments, cwd, environment, proxy variables and the session files it was given into `dir`,
     /// then prints `stdout` and exits with `exit`.
     pub fn fake_claude(dir: &Path, stdout: &str, exit: i32) -> PathBuf {
         std::fs::write(dir.join("canned"), stdout).unwrap();
@@ -309,7 +317,7 @@ pub(crate) mod fake {
         script(
             dir,
             &format!(
-                "printf '%s\\n' \"$@\" > '{d}/args'\npwd > '{d}/cwd'\nprintf '%s|%s' \"$HARNESS_ENGINE\" \"$HARNESS_API_KEY\" > '{d}/env'\ncp -p session-*.md '{d}/' 2>/dev/null\ncat '{d}/canned'\nexit {exit}"
+                "printf '%s\\n' \"$@\" > '{d}/args'\npwd > '{d}/cwd'\nprintf '%s|%s' \"$HARNESS_ENGINE\" \"$HARNESS_API_KEY\" > '{d}/env'\nprintf '%s|%s|%s' \"$HTTPS_PROXY\" \"$HTTP_PROXY\" \"$ALL_PROXY\" > '{d}/proxy'\ncp -p session-*.md '{d}/' 2>/dev/null\ncat '{d}/canned'\nexit {exit}"
             ),
         )
     }
@@ -323,9 +331,19 @@ mod tests {
     const OBJECT: &str = r#"{"type":"result","subtype":"success","is_error":false,"num_turns":4,"total_cost_usd":0.031,"duration_ms":41000,"result":"filed: orders-tests-need-db-feature"}"#;
 
     fn run_with(fake: &Path, work: &Path, timeout: Duration) -> EngineResult {
+        run_through(None, fake, work, timeout)
+    }
+
+    fn run_through(
+        proxy: Option<&str>,
+        fake: &Path,
+        work: &Path,
+        timeout: Duration,
+    ) -> EngineResult {
         let stderr = File::create(work.join("stderr.log")).unwrap();
         run(&EngineRun {
             claude_path: fake,
+            proxy,
             model: "sonnet",
             max_turns: 30,
             server_url: "https://h.example",
@@ -395,6 +413,41 @@ mod tests {
         assert_eq!(
             Path::new(cwd.trim()).canonicalize().unwrap(),
             work.path().canonicalize().unwrap()
+        );
+    }
+
+    #[test]
+    fn the_child_gets_the_lanes_proxy_and_nothing_extra_without_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let fake = fake_claude(dir.path(), OBJECT, 0);
+        let seen = || std::fs::read_to_string(dir.path().join("proxy")).unwrap();
+        let proxy = "http://proxy.example:8080";
+        run_through(Some(proxy), &fake, work.path(), Duration::from_secs(10));
+        assert_eq!(seen(), format!("{proxy}|{proxy}|{proxy}"));
+        // Without a proxy the child sees only what this test process itself has.
+        run_with(&fake, work.path(), Duration::from_secs(10));
+        let inherited = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"]
+            .map(|k| std::env::var(k).unwrap_or_default())
+            .join("|");
+        assert_eq!(seen(), inherited);
+        assert!(!seen().contains("proxy.example"));
+    }
+
+    #[test]
+    fn a_blocked_request_keeps_its_http_status_in_the_log_line() {
+        let canned = r#"{"type":"result","subtype":"success","is_error":true,"api_error_status":403,"num_turns":1,"total_cost_usd":0,"duration_ms":900,"result":"API Error: Request blocked (HTTP 403)"}"#;
+        let r = parse_output(canned).unwrap();
+        assert_eq!((r.api_error_status, r.ok()), (Some(403), false));
+        let line = serde_json::to_string(&r).unwrap();
+        assert!(line.contains(r#""api_error_status":403"#), "{line}");
+        assert_eq!(serde_json::from_str::<EngineResult>(&line).unwrap(), r);
+        let fine = parse_output(OBJECT).unwrap();
+        assert_eq!(fine.api_error_status, None);
+        assert!(
+            !serde_json::to_string(&fine)
+                .unwrap()
+                .contains("api_error_status")
         );
     }
 
@@ -524,6 +577,7 @@ mod tests {
                 exit_ok: true,
                 is_error: false,
                 subtype: "success".into(),
+                api_error_status: None,
                 num_turns: 6,
                 total_cost_usd: 0.05,
                 duration_ms: 7000,
@@ -611,6 +665,7 @@ mod tests {
         let stderr = File::create(work.path().join("stderr.log")).unwrap();
         let err = run(&EngineRun {
             claude_path: Path::new("/nonexistent/claude"),
+            proxy: None,
             model: "sonnet",
             max_turns: 30,
             server_url: "https://h.example",

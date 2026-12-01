@@ -89,6 +89,7 @@ pub fn run_batch(
         let stderr = state::log_file(home, "daemon.log")?;
         engine::run(&EngineRun {
             claude_path: &lane.claude_path,
+            proxy: lane.proxy.as_deref(),
             model: &lane.model,
             max_turns: lane.max_turns,
             server_url: server.url,
@@ -219,6 +220,24 @@ mod tests {
             "the prompt names the project and the files"
         );
         assert!(home.logs_dir().join("daemon.log").exists());
+    }
+
+    #[test]
+    fn the_lanes_proxy_reaches_the_engine() {
+        let (_dir, home) = temp_home();
+        let fake_dir = tempfile::tempdir().unwrap();
+        let proxy = "http://proxy.example:8080";
+        let lane = FastLane {
+            claude_path: fake_claude(fake_dir.path(), FILED, 0),
+            proxy: Some(proxy.into()),
+            ..FastLane::default()
+        };
+        let now = "2026-12-02T10:00:00Z".parse().unwrap();
+        run_batch(&home, &lane, &SERVER, "acme-shop", &["[you] hi\n"], now).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(fake_dir.path().join("proxy")).unwrap(),
+            format!("{proxy}|{proxy}|{proxy}")
+        );
     }
 
     #[test]
