@@ -1,0 +1,166 @@
+mod common;
+use axum::{
+    Extension, Router,
+    body::Body,
+    http::{Request, StatusCode},
+    middleware::from_fn_with_state,
+    routing::get,
+};
+use harness_server::{
+    admin,
+    auth::{auth_middleware, generate_key, hash_key},
+    domain::Actor,
+};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+#[test]
+fn keys_are_hk_plus_64_hex_and_hash_deterministically() {
+    let k = generate_key();
+    assert!(k.starts_with("hk_") && k.len() == 67 && k[3..].chars().all(|c| c.is_ascii_hexdigit()));
+    assert_ne!(k, generate_key());
+    assert_eq!(hash_key(&k), hash_key(&k));
+    assert_eq!(hash_key(&k).len(), 32);
+}
+
+fn app(state: harness_server::state::AppState) -> Router {
+    Router::new()
+        .route(
+            "/whoami",
+            get(|Extension(a): Extension<Actor>| async move { format!("{} {}", a.handle, a.source) }),
+        )
+        .layer(from_fn_with_state(state, auth_middleware))
+}
+
+async fn call(app: &Router, key: Option<&str>, source: Option<&str>) -> (StatusCode, String) {
+    let mut req = Request::get("/whoami");
+    if let Some(k) = key {
+        req = req.header("authorization", format!("Bearer {k}"));
+    }
+    if let Some(s) = source {
+        req = req.header("x-harness-source", s);
+    }
+    let res = app
+        .clone()
+        .oneshot(req.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = res.status();
+    let body = axum::body::to_bytes(res.into_body(), 1 << 16)
+        .await
+        .unwrap();
+    (status, String::from_utf8_lossy(&body).into_owned())
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn middleware_accepts_valid_keys_and_rejects_the_rest(db: PgPool) {
+    let s = common::seed(db).await;
+    let (key_id, key) = admin::add_key(&s.state.db, "alice", Some("laptop"))
+        .await
+        .unwrap();
+    let app = app(s.state.clone());
+    assert_eq!(
+        call(&app, None, None).await,
+        (StatusCode::UNAUTHORIZED, "missing bearer token".into())
+    );
+    assert_eq!(
+        call(&app, Some("hk_nope"), None).await,
+        (StatusCode::UNAUTHORIZED, "unknown key".into())
+    );
+    assert_eq!(
+        call(&app, Some(&key), None).await,
+        (StatusCode::OK, "alice agent".into())
+    );
+    assert_eq!(
+        call(&app, Some(&key), Some("engine")).await,
+        (StatusCode::OK, "alice engine".into())
+    );
+    assert_eq!(
+        call(&app, Some(&key), Some("anything-else")).await,
+        (StatusCode::OK, "alice agent".into()),
+        "only `engine` is recognised; everything else is an agent"
+    );
+    admin::revoke_key(&s.state.db, key_id).await.unwrap();
+    assert_eq!(
+        call(&app, Some(&key), None).await,
+        (StatusCode::UNAUTHORIZED, "key revoked".into())
+    );
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn only_the_hash_is_stored_and_last_used_is_recorded(db: PgPool) {
+    let s = common::seed(db).await;
+    let (_, key) = admin::add_key(&s.state.db, "bob", None).await.unwrap();
+    let stored: Vec<u8> = sqlx::query_scalar("select key_hash from harness.api_keys")
+        .fetch_one(&s.state.db)
+        .await
+        .unwrap();
+    assert_eq!(stored, hash_key(&key));
+    let before: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("select last_used_at from harness.api_keys")
+            .fetch_one(&s.state.db)
+            .await
+            .unwrap();
+    assert!(before.is_none());
+    call(&app(s.state.clone()), Some(&key), None).await;
+    let used: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("select last_used_at from harness.api_keys")
+            .fetch_one(&s.state.db)
+            .await
+            .unwrap();
+    assert!(used.is_some());
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn add_key_for_an_unknown_user_and_revoking_twice_say_what_is_wrong(db: PgPool) {
+    let s = common::seed(db).await;
+    let err = admin::add_key(&s.state.db, "nobody", None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), "no such user nobody");
+    let (id, _) = admin::add_key(&s.state.db, "alice", None).await.unwrap();
+    admin::revoke_key(&s.state.db, id).await.unwrap();
+    let err = admin::revoke_key(&s.state.db, id).await.unwrap_err();
+    assert_eq!(err.to_string(), format!("no active key {id}"));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn admin_restore_and_list(db: PgPool) {
+    use harness_core::types::{MemoryType, Visibility};
+    use harness_server::domain::memories::{self, WriteInput};
+    let s = common::seed(db).await;
+    let a = s.scope(&s.alice, "fight-stack").await;
+    memories::write(
+        &s.state,
+        &a,
+        &s.alice,
+        WriteInput {
+            name: "m".into(),
+            description: "d".into(),
+            memory_type: MemoryType::Project,
+            body: "b".into(),
+            visibility: Visibility::Project,
+            supersedes: None,
+        },
+    )
+    .await
+    .unwrap();
+    memories::archive(&s.state, &a, &s.alice, "m", "oops")
+        .await
+        .unwrap();
+    admin::restore(&s.state.db, "fight-stack", "m")
+        .await
+        .unwrap();
+    assert!(memories::get(&s.state, &a, &s.alice, "m").await.is_ok());
+    let err = admin::restore(&s.state.db, "fight-stack", "m")
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), "no archived memory m in fight-stack");
+    let (key_id, key) = admin::add_key(&s.state.db, "alice", Some("laptop"))
+        .await
+        .unwrap();
+    let listing = admin::list(&s.state.db).await.unwrap();
+    assert!(listing.contains("alice") && listing.contains("fight-stack"));
+    assert!(listing.contains(&format!("{key_id} alice laptop")));
+    assert!(!listing.contains("hk_") && !listing.contains(&key));
+}

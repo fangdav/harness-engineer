@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update harness.memories m set archived_at = null, archive_reason = null, updated_at = now()\n           from harness.projects p where p.id = m.project_id and p.slug = $1 and m.name = $2 and m.archived_at is not null",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e914bcd859a51953acea336cc25738439f93a65362ec737172f590168a45857b"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update harness.api_keys set revoked_at = now() where id = $1 and revoked_at is null",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a506ac3c28e72adf0d3011fb02589ea4c6be5507a6190d836c8bb273adfedd97"
+}

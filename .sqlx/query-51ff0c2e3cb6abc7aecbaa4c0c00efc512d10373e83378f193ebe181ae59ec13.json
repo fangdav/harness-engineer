@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select handle from harness.users order by handle",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "handle",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "handle"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "51ff0c2e3cb6abc7aecbaa4c0c00efc512d10373e83378f193ebe181ae59ec13"
+}
