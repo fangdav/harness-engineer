@@ -41,17 +41,17 @@ pub fn add_session_start_hook(doc: &mut Value, command: &str) -> Result<bool, St
     }
     let hooks = doc
         .as_object_mut()
-        .expect("checked")
+        .expect("shape validated above")
         .entry("hooks")
         .or_insert_with(|| json!({}));
     let groups = hooks
         .as_object_mut()
-        .expect("checked")
+        .expect("shape validated above")
         .entry("SessionStart")
         .or_insert_with(|| json!([]));
     groups
         .as_array_mut()
-        .expect("checked")
+        .expect("shape validated above")
         .push(json!({"hooks": [{"type": "command", "command": command, "timeout": 5}]}));
     Ok(true)
 }
@@ -62,7 +62,10 @@ pub fn has_codex_mcp_server(doc: &toml_edit::DocumentMut) -> bool {
         .is_some()
 }
 
-pub fn add_codex_mcp_server(doc: &mut toml_edit::DocumentMut, url: &str) -> bool {
+pub fn add_codex_mcp_server(doc: &mut toml_edit::DocumentMut, url: &str) -> Result<bool, String> {
+    if doc.get("mcp_servers").is_some_and(|s| !s.is_table()) {
+        return Err("`mcp_servers` is not a table".into());
+    }
     let current = doc
         .get("mcp_servers")
         .and_then(|t| t.get("harness"))
@@ -75,7 +78,7 @@ pub fn add_codex_mcp_server(doc: &mut toml_edit::DocumentMut, url: &str) -> bool
             )
         });
     if current == Some((Some(url.to_string()), Some("HARNESS_API_KEY".to_string()))) {
-        return false;
+        return Ok(false);
     }
     let servers = doc.entry("mcp_servers").or_insert(toml_edit::table());
     if let Some(t) = servers.as_table_mut() {
@@ -87,7 +90,7 @@ pub fn add_codex_mcp_server(doc: &mut toml_edit::DocumentMut, url: &str) -> bool
     }
     servers["harness"]["url"] = toml_edit::value(url);
     servers["harness"]["bearer_token_env_var"] = toml_edit::value("HARNESS_API_KEY");
-    true
+    Ok(true)
 }
 
 pub fn upsert_shell_block(profile: &str, body: &str) -> String {
@@ -161,13 +164,38 @@ mod tests {
             "model = \"gpt\"\n\n[projects.\"/x\"]\ntrust_level = \"trusted\"\n"
                 .parse()
                 .unwrap();
-        assert!(add_codex_mcp_server(&mut doc, "https://h.example/mcp"));
-        assert!(!add_codex_mcp_server(&mut doc, "https://h.example/mcp"));
+        assert!(add_codex_mcp_server(&mut doc, "https://h.example/mcp").unwrap());
+        assert!(!add_codex_mcp_server(&mut doc, "https://h.example/mcp").unwrap());
         let s = doc.to_string();
         assert!(s.contains("trust_level = \"trusted\""));
         assert!(s.contains("[mcp_servers.harness]"));
         assert!(s.contains("bearer_token_env_var = \"HARNESS_API_KEY\""));
         assert!(has_codex_mcp_server(&doc));
+    }
+
+    #[test]
+    fn codex_mcp_servers_of_the_wrong_type_is_an_error_not_a_panic() {
+        let mut doc: toml_edit::DocumentMut = "mcp_servers = 1\n".parse().unwrap();
+        assert_eq!(
+            add_codex_mcp_server(&mut doc, "https://h.example/mcp").unwrap_err(),
+            "`mcp_servers` is not a table"
+        );
+        assert_eq!(
+            doc.to_string(),
+            "mcp_servers = 1\n",
+            "doc untouched on error"
+        );
+    }
+
+    #[test]
+    fn user_key_order_survives_a_rewrite() {
+        let mut doc = parse_json_config(r#"{"zeta":1,"alpha":2}"#).unwrap();
+        add_session_start_hook(&mut doc, CMD).unwrap();
+        let out = serde_json::to_string(&doc).unwrap();
+        assert!(
+            out.find("zeta").unwrap() < out.find("alpha").unwrap(),
+            "{out}"
+        );
     }
 
     #[test]
