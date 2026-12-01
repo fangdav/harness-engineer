@@ -117,8 +117,8 @@ Step 1 is a gate, not a vote. The 2026-09-30 draft kept any category whose plant
 
 - ✅ The condenser is not the cause: each planted token is in the condensed text of exactly the arms `expected.json` names (216 case × arm × lesson checks, no model).
 - ✅ The engine files about one memory per session, the user's correction (L-talk 25 of 36), and nothing on the 12 seeded runs but one. By kind, over all 36 runs: L-error 5, L-queue 3, L-think 0, L-ok-near 0, L-ok-far 0.
-- ✅ The gate, the cases and the prompt disagree, so a perfect engine barely passes: the prompt caps a session at 5 memories and A5 sees 6 lessons (`crates/harness-cli/src/adapters/fast_lane_prompt.md:19`); the gate counts a seeded L-talk as a lesson to find although filing it again is the duplicate the seed tests for (`evals/condenser/ablation.py:109`); together the best possible score is 10/12 for A0 and 30/36 for A5, both 83%.
-- ✅ The prompt tells the engine to skip "anything the repo's own files already say" (`fast_lane_prompt.md:11`), which is what L-ok-near and L-ok-far are.
+- ✅ The gate, the cases and the prompt disagree, so a perfect engine barely passes: the prompt caps a session at 5 memories and A5 sees 6 lessons (`crates/harness-cli/src/adapters/fast_lane_prompt.md:22`); the gate counts a seeded L-talk as a lesson to find although filing it again is the duplicate the seed tests for (`evals/condenser/ablation.py:109`); together the best possible score is 10/12 for A0 and 30/36 for A5, both 83%.
+- ✅ The prompt tells the engine to skip "anything the repo's own files already say" (`fast_lane_prompt.md:11-12`), which is what L-ok-near and L-ok-far are.
 - ❓ Why L-error and L-think are passed over is seen in one traced run only: the memory it filed calls the error's hint misleading, because the user's correction follows it directly.
 
 Open decision for the owner before a re-run (rule 8): change the prompt, the cases or the gate. None was changed.
