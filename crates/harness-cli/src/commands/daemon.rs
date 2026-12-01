@@ -12,12 +12,15 @@ use std::time::Duration;
 
 const PASS_EVERY: Duration = Duration::from_secs(30);
 const ME_TIMEOUT: Duration = Duration::from_secs(10);
+const WRITE_FAILED_HOLD_MINUTES: i64 = 15;
 
 /// What one tick has to say. Notes describe a standing state; the summary is an event.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Tick {
     pub notes: Vec<String>,
     pub summary: Option<String>,
+    /// See `PassReport::write_failed`.
+    pub write_failed: bool,
 }
 
 /// Cleans up after a daemon that was killed mid-run. The caller holds the daemon lock.
@@ -62,6 +65,7 @@ async fn try_tick(home: &Home, now: DateTime<Utc>) -> anyhow::Result<Tick> {
             )
         }),
         notes: report.notes,
+        write_failed: report.write_failed,
     })
 }
 
@@ -70,7 +74,7 @@ async fn try_tick(home: &Home, now: DateTime<Utc>) -> anyhow::Result<Tick> {
 pub async fn tick(home: &Home, now: DateTime<Utc>) -> Tick {
     try_tick(home, now).await.unwrap_or_else(|e| Tick {
         notes: vec![format!("pass skipped: {e:#}")],
-        summary: None,
+        ..Tick::default()
     })
 }
 
@@ -86,18 +90,44 @@ pub fn new_notes(last: &mut Vec<String>, notes: Vec<String>) -> Vec<String> {
     fresh
 }
 
+/// What the loop remembers between ticks. It is kept in memory on purpose: the hold exists for a
+/// disk that takes no writes.
+#[derive(Default)]
+pub struct Loop {
+    last_notes: Vec<String>,
+    held_until: Option<DateTime<Utc>>,
+}
+
+/// One turn of the loop; returns the lines to log. After a tick whose state writes failed no
+/// pass runs for a fixed time: the daily cap and the back-off are files, so with a full disk
+/// nothing else would stop an engine run every 30 s.
+pub async fn step(home: &Home, now: DateTime<Utc>, state: &mut Loop) -> Vec<String> {
+    if state.held_until.is_some_and(|until| now < until) {
+        return Vec::new();
+    }
+    let tick = tick(home, now).await;
+    let mut lines = new_notes(&mut state.last_notes, tick.notes);
+    lines.extend(tick.summary);
+    if tick.write_failed {
+        state.held_until = Some(now + chrono::Duration::minutes(WRITE_FAILED_HOLD_MINUTES));
+        lines.push(format!(
+            "a state file could not be written: no passes for {WRITE_FAILED_HOLD_MINUTES} minutes"
+        ));
+    }
+    lines
+}
+
 pub async fn run(home: &Home, once: bool) -> anyhow::Result<()> {
     let Some(_lock) = state::lock(home)? else {
         println!("another harness daemon is running");
         return Ok(());
     };
     start(home);
-    let mut last = Vec::new();
+    let mut state = Loop::default();
     loop {
         let now = Utc::now();
-        let tick = tick(home, now).await;
         let stamp = now.to_rfc3339();
-        for line in new_notes(&mut last, tick.notes).iter().chain(&tick.summary) {
+        for line in step(home, now, &mut state).await {
             eprintln!("{stamp} {line}");
         }
         if once {
@@ -152,7 +182,8 @@ mod tests {
             tick(&home, NOW.parse().unwrap()).await,
             Tick {
                 notes: vec!["pass skipped: fast_lane.daily_cap must be a whole number".into()],
-                summary: None
+                summary: None,
+                ..Tick::default()
             }
         );
         assert_eq!(queue::read_all(&home.queue_dir()), vec![item]);
@@ -181,10 +212,66 @@ mod tests {
             tick(&home, NOW.parse().unwrap()).await,
             Tick {
                 notes: vec!["server unreachable: queue kept".into()],
-                summary: None
+                summary: None,
+                ..Tick::default()
             }
         );
         assert_eq!(queue::read_all(&home.queue_dir()), vec![item]);
+    }
+
+    async fn server_with_member_of_acme_shop() -> String {
+        use axum::{Json, Router, routing::get};
+        let app = Router::new().route(
+            "/v1/me",
+            get(|| async {
+                Json(serde_json::json!({"handle": "alice", "projects": ["acme-shop"]}))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        url
+    }
+
+    #[tokio::test]
+    async fn a_failed_state_write_holds_every_pass_off_for_fifteen_minutes() {
+        let url = server_with_member_of_acme_shop().await;
+        let (_dir, home) = home_with(&format!("server_url = \"{url}\"\n"), Some("hk_test"));
+        let item = queue_one(&home);
+        // Nothing in this transcript is for the engine, so the pass only has to store an offset.
+        std::fs::write(&item.transcript_path, "{\"type\":\"turn-bookkeeping\"}\n").unwrap();
+        std::fs::create_dir_all(home.state_dir()).unwrap();
+        let in_the_way = home.state_dir().join("offsets");
+        std::fs::write(
+            &in_the_way,
+            "a full disk, as far as the offset is concerned",
+        )
+        .unwrap();
+
+        let now: DateTime<Utc> = NOW.parse().unwrap();
+        let mut state = Loop::default();
+        let lines = step(&home, now, &mut state).await;
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[0].starts_with("could not store the offset of 11111111-aaaa: "),
+            "{lines:?}"
+        );
+        assert_eq!(
+            lines[1],
+            "a state file could not be written: no passes for 15 minutes"
+        );
+
+        std::fs::remove_file(&in_the_way).unwrap();
+        let almost = now + chrono::Duration::seconds(15 * 60 - 1);
+        assert_eq!(step(&home, almost, &mut state).await, [""; 0]);
+        assert_eq!(
+            queue::read_all(&home.queue_dir()),
+            vec![item],
+            "the disk is fine again, but no pass ran while held"
+        );
+        let after = now + chrono::Duration::minutes(15);
+        assert_eq!(step(&home, after, &mut state).await, [""; 0]);
+        assert!(queue::read_all(&home.queue_dir()).is_empty());
     }
 
     #[test]
@@ -208,7 +295,11 @@ mod tests {
     #[test]
     fn start_removes_condensed_text_a_killed_daemon_left_and_restores_its_claims() {
         let (_dir, home) = home_with("", None);
-        let run = home.work_dir().join("20261202T100000Z-4242");
+        let mut exited = std::process::Command::new("true").spawn().unwrap();
+        exited.wait().unwrap();
+        let run = home
+            .work_dir()
+            .join(format!("20261202T100000Z-{}", exited.id()));
         std::fs::create_dir_all(&run).unwrap();
         std::fs::write(run.join("session-1.md"), "[you] left behind\n").unwrap();
         let item = queue_one(&home);

@@ -148,10 +148,15 @@ pub async fn doctor(home: &Home, cwd: &Path, env: &Env<'_>, run: &mut Runner<'_>
             format!("missing {}: run `harness setup`", missing.join(", "))
         },
     ));
+    let codex_hook = missing_hooks(&home.codex_hooks(), &[START_HOOK]).is_empty();
     out.push(check(
         "codex hook",
-        missing_hooks(&home.codex_hooks(), &[START_HOOK]).is_empty(),
-        "installed in hooks.json; approve it once in Codex's /hooks (doctor cannot check approval)",
+        codex_hook,
+        if codex_hook {
+            "installed in hooks.json; approve it once in Codex's /hooks (doctor cannot check approval)"
+        } else {
+            "missing SessionStart: run `harness setup`"
+        },
     ));
     // The daemon's world, not the terminal's: launchd gives it no PATH and no shell profile.
     let lane = settings::load_fast_lane(home);
@@ -253,6 +258,11 @@ mod tests {
         assert_eq!(
             find(&checks, "claude hook").detail,
             "missing SessionStart, Stop, SessionEnd: run `harness setup`"
+        );
+        let codex = find(&checks, "codex hook");
+        assert_eq!(
+            (codex.ok, codex.detail.as_str()),
+            (false, "missing SessionStart: run `harness setup`")
         );
         std::fs::create_dir_all(dir.path().join(".claude")).unwrap();
         let hook = |command: &str| serde_json::json!([{"hooks": [{"type": "command", "command": command}]}]);

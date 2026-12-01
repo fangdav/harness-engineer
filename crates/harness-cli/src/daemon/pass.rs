@@ -69,33 +69,43 @@ pub fn tripwire(raw_bytes: u64, condensed_bytes: u64) -> bool {
     raw_bytes >= TRIPWIRE_MIN_RAW && (condensed_bytes as f64) < raw_bytes as f64 * TRIPWIRE_RATIO
 }
 
-/// After a failed run the session waits longer each time. After `max_attempts` failures its item
-/// is dropped, so a session that can never succeed does not retry for ever.
+/// A run the API refused for the login, the network path or a rate limit says nothing about the
+/// session, so it must not use up one of the session's attempts.
+fn access_failure(result: &EngineResult) -> bool {
+    matches!(result.api_error_status, Some(401 | 403 | 429))
+}
+
+/// After a failed run the session waits longer each time. After `max_attempts` failures that
+/// count (`counts`) its item is dropped, so a session that can never succeed does not retry for ever.
 fn hold(
     queue_dir: &Path,
     item: &QueueItem,
     now: DateTime<Utc>,
+    counts: bool,
     max_attempts: u32,
-    notes: &mut Vec<String>,
+    report: &mut PassReport,
 ) {
-    let attempts = item.attempts + 1;
-    if attempts >= max_attempts {
-        if queue::remove_if_unchanged(queue_dir, item).unwrap_or(false) {
-            notes.push(format!(
-                "gave up on {} after {attempts} failed runs",
-                item.session_id
-            ));
-        }
-        return;
-    }
-    let retry = QueueItem {
-        attempts,
-        not_before: Some(now + backoff(item.attempts)),
-        ..item.clone()
+    let attempts = item.attempts + u32::from(counts);
+    let written = if counts && attempts >= max_attempts {
+        queue::remove_if_unchanged(queue_dir, item).map(|removed| {
+            if removed {
+                report.notes.push(format!(
+                    "gave up on {} after {attempts} failed runs",
+                    item.session_id
+                ));
+            }
+        })
+    } else {
+        let retry = QueueItem {
+            attempts,
+            not_before: Some(now + backoff(item.attempts)),
+            ..item.clone()
+        };
+        // A newer turn that re-queued the session meanwhile starts clean and is left alone.
+        queue::replace_if_unchanged(queue_dir, item, &retry).map(|_| ())
     };
-    // A newer turn that re-queued the session meanwhile starts clean and is left alone.
-    if let Err(e) = queue::replace_if_unchanged(queue_dir, item, &retry) {
-        notes.push(format!("could not back off {}: {e}", item.session_id));
+    if let Err(e) = written {
+        report.failed_write(format!("could not back off {}: {e}", item.session_id));
     }
 }
 
@@ -112,6 +122,16 @@ pub struct PassReport {
     pub runs: usize,
     pub filed_sessions: usize,
     pub notes: Vec<String>,
+    /// A run record, an offset or a back-off could not be written. The daily cap and the back-off
+    /// live in those files, so the caller must not start more runs for a while.
+    pub write_failed: bool,
+}
+
+impl PassReport {
+    fn failed_write(&mut self, note: String) {
+        self.notes.push(note);
+        self.write_failed = true;
+    }
 }
 
 /// One pass over the queue. The clock, the server's answer and the engine are all passed in.
@@ -165,8 +185,14 @@ pub fn run_pass(
             match prepared {
                 // Nothing new to read, as after a crash between the offset write and the delete.
                 Ok(Some(p)) if p.text.is_empty() => {
-                    if state::set_offset(home, &item.session_id, p.new_offset).is_ok() {
-                        let _ = queue::remove_if_unchanged(&queue_dir, item);
+                    match state::set_offset(home, &item.session_id, p.new_offset) {
+                        Ok(()) => {
+                            let _ = queue::remove_if_unchanged(&queue_dir, item);
+                        }
+                        Err(e) => report.failed_write(format!(
+                            "could not store the offset of {}: {e}",
+                            item.session_id
+                        )),
                     }
                 }
                 // Too little to be worth a run. The offset stays, so a later turn reconsiders the whole part.
@@ -212,26 +238,28 @@ pub fn run_pass(
         report.runs += 1;
         let raw_bytes = ready.iter().map(|p| p.raw_bytes).sum();
         let condensed_bytes = ready.iter().map(|p| p.text.len() as u64).sum();
-        let _ = state::append_run(
-            home,
-            &RunRecord {
-                at: now,
-                project: batch.project.clone(),
-                sessions: ready.iter().map(|p| p.item.session_id.clone()).collect(),
-                raw_bytes,
-                condensed_bytes,
-                tripwire: tripwire(raw_bytes, condensed_bytes),
-                engine: result.clone(),
-            },
-        );
+        let record = RunRecord {
+            at: now,
+            project: batch.project.clone(),
+            sessions: ready.iter().map(|p| p.item.session_id.clone()).collect(),
+            raw_bytes,
+            condensed_bytes,
+            tripwire: tripwire(raw_bytes, condensed_bytes),
+            engine: result.clone(),
+        };
+        // The daily cap counts these records, so a run that is not logged is not capped.
+        if let Err(e) = state::append_run(home, &record) {
+            report.failed_write(format!("could not log the run: {e}"));
+        }
         if let Some(why) = result.failure() {
             for p in &ready {
                 hold(
                     &queue_dir,
                     &p.item,
                     now,
+                    !access_failure(&result),
                     lane.max_attempts,
-                    &mut report.notes,
+                    &mut report,
                 );
             }
             report.notes.push(format!("run failed ({why}): will retry"));
@@ -253,21 +281,20 @@ pub fn run_pass(
                 // Without the offset the next pass would run the engine on the same text again,
                 // every 30 s while the disk stays full. Back off as after a failed run.
                 Err(e) => {
-                    report
-                        .notes
-                        .push(format!("could not store the offset of {id}: {e}"));
+                    report.failed_write(format!("could not store the offset of {id}: {e}"));
                     hold(
                         &queue_dir,
                         &p.item,
                         now,
+                        true,
                         lane.max_attempts,
-                        &mut report.notes,
+                        &mut report,
                     );
                 }
             }
         }
         report.filed_sessions += stored;
-        if stored < ready.len() {
+        if report.write_failed {
             return report;
         }
     }
@@ -455,7 +482,8 @@ mod tests {
             PassReport {
                 runs: 1,
                 filed_sessions: 1,
-                notes: vec![]
+                notes: vec![],
+                ..PassReport::default()
             }
         );
         assert_eq!(
@@ -507,7 +535,8 @@ mod tests {
             PassReport {
                 runs: 1,
                 filed_sessions: 0,
-                notes: vec!["run failed (error_max_turns): will retry".into()]
+                notes: vec!["run failed (error_max_turns): will retry".into()],
+                ..PassReport::default()
             }
         );
         let backed_off = QueueItem {
@@ -621,7 +650,8 @@ mod tests {
             PassReport {
                 runs: 0,
                 filed_sessions: 0,
-                notes: vec!["server unreachable: queue kept".into()]
+                notes: vec!["server unreachable: queue kept".into()],
+                ..PassReport::default()
             }
         );
         assert_eq!(w.queued(), vec![item]);
@@ -737,7 +767,8 @@ mod tests {
             PassReport {
                 runs: 0,
                 filed_sessions: 0,
-                notes: vec!["daily cap reached (2)".into()]
+                notes: vec!["daily cap reached (2)".into()],
+                ..PassReport::default()
             }
         );
         assert_eq!(
@@ -862,6 +893,36 @@ mod tests {
     }
 
     #[test]
+    fn a_run_refused_for_access_backs_off_without_using_up_an_attempt() {
+        let mut w = world();
+        w.lane.max_attempts = 2;
+        let item = w.session("11111111-aaaa", "acme-shop", 3, 60);
+        let refused = |status| {
+            Ok(EngineResult {
+                api_error_status: Some(status),
+                ..EngineResult::failed("success")
+            })
+        };
+        let mut now = at(NOW);
+        for status in [401, 403, 429] {
+            let report = w.pass_at(now, MEMBER, &mut |_, _| refused(status));
+            assert_eq!(report.notes, ["run failed (success): will retry"]);
+            assert_eq!(
+                w.queued(),
+                vec![QueueItem {
+                    attempts: 0,
+                    not_before: Some(now + Duration::minutes(10)),
+                    ..item.clone()
+                }],
+                "HTTP {status} is an outage or a login, not a bad session"
+            );
+            now += Duration::hours(1);
+        }
+        w.pass_at(now, MEMBER, &mut |_, _| refused(500));
+        assert_eq!(w.queued()[0].attempts, 1, "any other failure still counts");
+    }
+
+    #[test]
     fn sessions_of_a_failed_batch_retry_one_at_a_time() {
         let w = world();
         w.session("11111111-aaaa", "acme-shop", 3, 90);
@@ -900,6 +961,7 @@ mod tests {
         std::fs::write(w.home.state_dir().join("offsets"), "in the way").unwrap();
         let report = w.pass(MEMBER, &mut |_, _| reply("filed: a"));
         assert_eq!((report.runs, report.filed_sessions), (1, 0));
+        assert!(report.write_failed);
         assert_eq!(report.notes.len(), 1);
         assert!(
             report.notes[0].starts_with("could not store the offset of 11111111-aaaa: "),
@@ -915,6 +977,71 @@ mod tests {
             }],
             "no engine run every 30 s while the disk is full"
         );
+    }
+
+    fn read_only(dir: &Path, yes: bool) {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if yes { 0o500 } else { 0o700 };
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn a_disk_that_takes_no_writes_is_reported_and_ends_the_pass() {
+        let w = world();
+        let first = w.session("11111111-aaaa", "acme-shop", 3, 90);
+        let second = w.session("22222222-bbbb", "other-repo", 3, 60);
+        // The run log cannot be opened and the queue folder cannot be changed: a full disk.
+        std::fs::write(w.home.root.join(".harness/logs"), "in the way").unwrap();
+        read_only(&w.home.queue_dir(), true);
+        let mut calls = 0;
+        let report = w.pass(MEMBER, &mut |_, _| {
+            calls += 1;
+            Ok(EngineResult::failed("timeout"))
+        });
+        read_only(&w.home.queue_dir(), false);
+        assert_eq!(calls, 1, "the second project gets no run in this pass");
+        assert!(report.write_failed);
+        let starts: Vec<&str> = report
+            .notes
+            .iter()
+            .map(|n| n.split(": ").next().unwrap())
+            .collect();
+        assert_eq!(
+            starts,
+            [
+                "could not log the run",
+                "could not back off 11111111-aaaa",
+                "run failed (timeout)"
+            ]
+        );
+        assert_eq!(
+            w.queued(),
+            vec![first, second],
+            "nothing was counted, so only the caller can stop the next run"
+        );
+        assert!(state::runs_today(&w.home, at(NOW)).is_empty());
+    }
+
+    #[test]
+    fn a_run_log_that_cannot_be_written_is_reported_even_when_the_run_worked() {
+        let w = world();
+        w.session("11111111-aaaa", "acme-shop", 3, 90);
+        w.session("22222222-bbbb", "other-repo", 3, 60);
+        std::fs::write(w.home.root.join(".harness/logs"), "in the way").unwrap();
+        let mut calls = 0;
+        let report = w.pass(MEMBER, &mut |_, _| {
+            calls += 1;
+            reply("nothing to file")
+        });
+        assert_eq!((calls, report.filed_sessions), (1, 1));
+        assert!(report.write_failed, "the daily cap did not count this run");
+        assert_eq!(report.notes.len(), 1);
+        assert!(
+            report.notes[0].starts_with("could not log the run: "),
+            "{:?}",
+            report.notes
+        );
+        assert_eq!(w.queued().len(), 1, "the other project waits");
     }
 
     #[test]

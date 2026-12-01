@@ -66,19 +66,54 @@ pub struct Config {
     pub server_url: String,
 }
 
+/// The error gives the line number only. toml_edit's own message quotes the line, and in
+/// config.toml that line can be the proxy URL with its password (rule 2).
+pub fn parse_toml(path: &Path, text: &str) -> anyhow::Result<toml_edit::DocumentMut> {
+    text.parse().map_err(|e: toml_edit::TomlError| {
+        let before = e.span().map_or(0, |span| span.start.min(text.len()));
+        let line = 1 + text.as_bytes()[..before]
+            .iter()
+            .filter(|b| **b == b'\n')
+            .count();
+        anyhow!(
+            "{} is not valid TOML (line {line}): fix that line by hand",
+            path.display()
+        )
+    })
+}
+
+/// Tightens the mode before the contents are written, so a looser file that was already there
+/// never holds them.
+fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path)?;
+    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    file.set_len(0)?;
+    file.write_all(contents.as_bytes())
+}
+
 /// Changes config.toml in place, so keys this call does not set (such as `[fast_lane]` overrides)
-/// survive. A missing or unparseable file starts from an empty document.
+/// survive. Only a missing file starts from an empty document: one that cannot be read or parsed
+/// is an error and is left as it is. The file is private because it can hold a proxy password.
 fn edit_config(
     home: &Home,
     change: impl FnOnce(&mut toml_edit::DocumentMut),
 ) -> anyhow::Result<()> {
     std::fs::create_dir_all(home.config_dir())?;
-    let mut doc: toml_edit::DocumentMut = std::fs::read_to_string(home.config_file())
-        .ok()
-        .and_then(|t| t.parse().ok())
-        .unwrap_or_default();
+    let path = home.config_file();
+    let mut doc = match std::fs::read_to_string(&path) {
+        Ok(text) => parse_toml(&path, &text)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
+        Err(e) => return Err(e).with_context(|| format!("could not read {}", path.display())),
+    };
     change(&mut doc);
-    std::fs::write(home.config_file(), doc.to_string())?;
+    write_private(&path, &doc.to_string())?;
     Ok(())
 }
 
@@ -121,29 +156,17 @@ pub fn find_on_path(name: &str, path_var: &std::ffi::OsStr) -> Option<PathBuf> {
 }
 
 pub fn save(home: &Home, config: &Config, key: &str) -> anyhow::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     edit_config(home, |doc| {
         doc["server_url"] = toml_edit::value(config.server_url.trim_end_matches('/'));
     })?;
-    // Tighten the mode before the key is written, so a pre-existing looser file never holds it.
-    let cred = home.credentials_file();
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(&cred)?;
-    std::fs::set_permissions(&cred, std::fs::Permissions::from_mode(0o600))?;
-    file.set_len(0)?;
-    file.write_all(key.as_bytes())?;
+    write_private(&home.credentials_file(), key)?;
     Ok(())
 }
 
 pub fn load(home: &Home) -> anyhow::Result<(Config, String)> {
     let text = std::fs::read_to_string(home.config_file())
         .context("harness is not set up: run `harness setup`")?;
-    let doc: toml_edit::DocumentMut = text.parse()?;
+    let doc = parse_toml(&home.config_file(), &text)?;
     let Some(url) = doc.get("server_url").and_then(|v| v.as_str()) else {
         bail!("{} has no server_url", home.config_file().display());
     };
@@ -195,7 +218,7 @@ pub fn load_fast_lane(home: &Home) -> anyhow::Result<FastLane> {
     let Ok(text) = std::fs::read_to_string(home.config_file()) else {
         return Ok(lane);
     };
-    let doc: toml_edit::DocumentMut = text.parse()?;
+    let doc = parse_toml(&home.config_file(), &text)?;
     let Some(table) = doc.get("fast_lane") else {
         return Ok(lane);
     };
@@ -470,10 +493,6 @@ mod tests {
             }
         );
 
-        let (_dir, home) = home_with_config("server_url = [broken");
-        save(&home, &cfg, "hk_test").unwrap();
-        assert_eq!(load(&home).unwrap().0.server_url, "https://new.example");
-
         let dir = tempfile::tempdir().unwrap();
         let home = Home {
             root: dir.path().to_path_buf(),
@@ -482,6 +501,77 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(home.config_file()).unwrap(),
             "[fast_lane]\nclaude_path = \"/opt/bin/claude\"\n"
+        );
+    }
+
+    const BROKEN: &str = "server_url = \"https://old.example\"\n[fast_lane]\ndaily_cap = 5\nproxy = \"http://alice:s3cret@proxy.example:8080\nmodel = \"haiku\"\n";
+
+    #[test]
+    fn a_config_that_does_not_parse_is_an_error_and_is_never_overwritten() {
+        let (_dir, home) = home_with_config(BROKEN);
+        let cfg = Config {
+            server_url: "https://new.example".into(),
+        };
+        let wanted = format!(
+            "{} is not valid TOML (line 4): fix that line by hand",
+            home.config_file().display()
+        );
+        for err in [
+            save(&home, &cfg, "hk_test").unwrap_err(),
+            set_proxy(&home, "http://127.0.0.1:7890").unwrap_err(),
+            set_claude_path(&home, Path::new("/opt/bin/claude")).unwrap_err(),
+        ] {
+            assert_eq!(format!("{err:#}"), wanted);
+        }
+        assert_eq!(std::fs::read_to_string(home.config_file()).unwrap(), BROKEN);
+        assert!(
+            !home.credentials_file().exists(),
+            "save stopped before the key"
+        );
+    }
+
+    #[test]
+    fn a_parse_error_gives_the_line_number_and_never_the_line() {
+        let (_dir, home) = home_with_config(BROKEN);
+        let wanted = format!(
+            "{} is not valid TOML (line 4): fix that line by hand",
+            home.config_file().display()
+        );
+        std::fs::write(home.credentials_file(), "hk_test").unwrap();
+        for err in [
+            load_fast_lane(&home).unwrap_err(),
+            load(&home).map(|_| ()).unwrap_err(),
+        ] {
+            // `{:#}` and `{:?}` are what the daemon log and a failed command print.
+            assert_eq!(format!("{err:#}"), wanted);
+            assert!(!format!("{err:?}").contains("s3cret"), "{err:?}");
+        }
+    }
+
+    #[test]
+    fn config_toml_is_private_because_it_can_hold_a_proxy_password() {
+        let mode = |home: &Home| {
+            std::fs::metadata(home.config_file())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home {
+            root: dir.path().to_path_buf(),
+        };
+        set_proxy(&home, "http://alice:s3cret@proxy.example:8080").unwrap();
+        assert_eq!(mode(&home), 0o600, "a new file");
+
+        let (_dir, home) = home_with_config("server_url = \"https://old.example\"\n");
+        std::fs::set_permissions(home.config_file(), std::fs::Permissions::from_mode(0o644))
+            .unwrap();
+        set_proxy(&home, "http://alice:s3cret@proxy.example:8080").unwrap();
+        assert_eq!(mode(&home), 0o600, "a loose file that was already there");
+        assert_eq!(
+            std::fs::read_to_string(home.config_file()).unwrap(),
+            "server_url = \"https://old.example\"\n\n[fast_lane]\nproxy = \"http://alice:s3cret@proxy.example:8080\"\n"
         );
     }
 
@@ -523,6 +613,8 @@ mod tests {
                 "proxy.example:1080",
             ),
             ("proxy.example:3128", "proxy.example:3128"),
+            ("alice:s3cret@proxy.example:3128", "proxy.example:3128"),
+            ("alice:p@ss/word@proxy.example:3128/x", "proxy.example:3128"),
             ("https://proxy.example:8443/path?x=1", "proxy.example:8443"),
         ] {
             assert_eq!(proxy_host(url), shown, "{shown}");

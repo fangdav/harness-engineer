@@ -10,6 +10,8 @@ use harness_core::agent_config::{
     add_codex_mcp_server, add_hook, parse_json_config, upsert_shell_block,
 };
 use std::{
+    io::Write,
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -43,16 +45,48 @@ fn read_or_empty(path: &Path) -> anyhow::Result<String> {
     }
 }
 
+/// Writes a temp file beside the target and renames it over, so a crash or a full disk leaves the
+/// old file whole instead of a truncated one. The new file keeps the old one's mode.
 fn backup_and_write(path: &Path, contents: &str) -> anyhow::Result<()> {
-    if path.exists() {
+    // A profile or settings file is often a symlink into a dotfiles repo; a rename onto the link
+    // would replace the link, so the file it points at is the target.
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut backup = None;
+    if let Ok(old) = std::fs::metadata(&target) {
         let stamp = chrono::Utc::now().format("%Y%m%d%H%M%S");
-        std::fs::copy(path, format!("{}.harness-backup-{stamp}", path.display()))?;
+        let to = format!("{}.harness-backup-{stamp}", path.display());
+        std::fs::copy(&target, &to)?;
+        backup = Some((to, old.permissions()));
     }
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    std::fs::write(path, contents)?;
-    Ok(())
+    let tmp = PathBuf::from(format!(
+        "{}.harness-tmp-{}",
+        target.display(),
+        std::process::id()
+    ));
+    let replace = || -> std::io::Result<()> {
+        if let Some(dir) = target.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        // Private until it has the old file's mode: these files can hold tokens.
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        file.write_all(contents.as_bytes())?;
+        if let Some((_, mode)) = &backup {
+            file.set_permissions(mode.clone())?;
+        }
+        std::fs::rename(&tmp, &target)
+    };
+    replace().map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        let kept = backup.as_ref().map_or(String::new(), |(to, _)| {
+            format!("; its previous contents are in {to}")
+        });
+        anyhow::Error::new(e).context(format!("could not write {}{kept}", path.display()))
+    })
 }
 
 fn args(parts: &[&str]) -> Vec<String> {
@@ -144,13 +178,7 @@ pub async fn setup(
     let mut claude = parse_json_config(&read_or_empty(&claude_path)?).map_err(at(&claude_path))?;
     let mut codex_hooks =
         parse_json_config(&read_or_empty(&hooks_path)?).map_err(at(&hooks_path))?;
-    let mut codex_config: toml_edit::DocumentMut =
-        read_or_empty(&codex_path)?.parse().with_context(|| {
-            format!(
-                "{} is not valid TOML; nothing was written",
-                codex_path.display()
-            )
-        })?;
+    let mut codex_config = settings::parse_toml(&codex_path, &read_or_empty(&codex_path)?)?;
     let mut claude_changed = Vec::new();
     for (event, command, timeout_secs) in [
         ("SessionStart", &hook_cmd, 5),
@@ -178,6 +206,11 @@ pub async fn setup(
         me.handle,
         me.projects.len()
     ));
+    if bin.contains("/target/") {
+        done.push(format!(
+            "warning: {bin} is inside a build folder: the hooks and the LaunchAgent stop working if that folder is removed. Install harness somewhere lasting and re-run setup"
+        ));
+    }
     settings::save(
         home,
         &Config {
@@ -508,6 +541,111 @@ mod tests {
             "/opt/a&b/harness cannot go in a LaunchAgent plist (it contains < or &)"
         );
         assert!(!home.config_file().exists());
+    }
+
+    fn backups(dir: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.to_string_lossy().contains(".harness-backup-"))
+            .collect()
+    }
+
+    #[test]
+    fn a_config_is_replaced_whole_keeping_its_mode_and_a_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, "old").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        // A second name for the old file stands for a reader that opened it before the write.
+        let old_file = dir.path().join("opened-before");
+        std::fs::hard_link(&path, &old_file).unwrap();
+        backup_and_write(&path, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+        assert_eq!(
+            std::fs::read_to_string(&old_file).unwrap(),
+            "old",
+            "the old file was swapped out, never truncated in place"
+        );
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let saved = backups(dir.path());
+        assert_eq!(saved.len(), 1);
+        assert_eq!(std::fs::read_to_string(&saved[0]).unwrap(), "old");
+        assert_eq!(
+            std::fs::read_dir(dir.path()).unwrap().count(),
+            3,
+            "no temp file is left"
+        );
+    }
+
+    #[test]
+    fn a_write_that_fails_names_the_backup_and_leaves_the_file_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, "old").unwrap();
+        let in_the_way = format!("{}.harness-tmp-{}", path.display(), std::process::id());
+        std::fs::create_dir(&in_the_way).unwrap();
+        let err = backup_and_write(&path, "new").unwrap_err();
+        let saved = backups(dir.path());
+        assert_eq!(saved.len(), 1);
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "could not write {}; its previous contents are in {}",
+                path.display(),
+                saved[0].display()
+            )
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+
+        let fresh = dir.path().join("sub/hooks.json");
+        backup_and_write(&fresh, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&fresh).unwrap(), "new");
+        assert_eq!(backups(&dir.path().join("sub")).len(), 0);
+    }
+
+    #[test]
+    fn a_symlinked_config_stays_a_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("dotfiles/zshrc");
+        std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+        std::fs::write(&real, "old").unwrap();
+        let link = dir.path().join(".zshrc");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        backup_and_write(&link, "new").unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "new");
+        assert_eq!(backups(dir.path()).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_binary_inside_a_build_folder_gets_one_warning_and_setup_goes_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = home_in(&dir);
+        let mut o = opts(fake_server().await, dir.path());
+        let warned = |done: &[String]| done.iter().filter(|d| d.starts_with("warning: ")).count();
+        let mut done = Vec::new();
+        setup(&home, &o, &mut ok_runner, &mut done).await.unwrap();
+        assert_eq!(warned(&done), 0, "{done:?}");
+
+        o.harness_bin = "/work/harness-engineer/target/release/harness".into();
+        let mut done = Vec::new();
+        setup(&home, &o, &mut ok_runner, &mut done).await.unwrap();
+        assert_eq!(
+            done.iter()
+                .filter(|d| d.starts_with("warning: "))
+                .collect::<Vec<_>>(),
+            [
+                "warning: /work/harness-engineer/target/release/harness is inside a build folder: the hooks and the LaunchAgent stop working if that folder is removed. Install harness somewhere lasting and re-run setup"
+            ]
+        );
+        assert!(
+            std::fs::read_to_string(home.claude_settings())
+                .unwrap()
+                .contains("/work/harness-engineer/target/release/harness hook end"),
+            "setup did not refuse"
+        );
     }
 
     fn home_in(dir: &tempfile::TempDir) -> Home {

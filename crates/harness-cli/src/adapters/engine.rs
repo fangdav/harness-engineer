@@ -219,15 +219,22 @@ pub fn parse_output(text: &str) -> Option<EngineResult> {
     };
     let record = events.iter().rev().find(|e| e["type"] == "result")?;
     let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    let is_error = record["is_error"].as_bool().unwrap_or(true);
+    let reply = record["result"].as_str().unwrap_or_default();
+    // A run with no login never reaches the API, so it carries no status; Claude Code's own
+    // reply says so. 401 puts it with the other access failures.
+    let no_login = is_error && reply.contains("Please run /login");
     Some(EngineResult {
         exit_ok: true,
-        is_error: record["is_error"].as_bool().unwrap_or(true),
+        is_error,
         subtype: record["subtype"].as_str().unwrap_or_default().to_string(),
-        api_error_status: record["api_error_status"].as_u64(),
+        api_error_status: record["api_error_status"]
+            .as_u64()
+            .or(no_login.then_some(401)),
         num_turns: record["num_turns"].as_u64().unwrap_or(0),
         total_cost_usd: record["total_cost_usd"].as_f64().unwrap_or(0.0),
         duration_ms: record["duration_ms"].as_u64().unwrap_or(0),
-        result: protocol_lines(record["result"].as_str().unwrap_or_default()),
+        result: protocol_lines(reply),
         permission_denials: list(&record["permission_denials"])
             .iter()
             .filter_map(|d| name(d).or_else(|| name(&d["tool_name"])))
@@ -448,6 +455,27 @@ mod tests {
             !serde_json::to_string(&fine)
                 .unwrap()
                 .contains("api_error_status")
+        );
+    }
+
+    #[test]
+    fn a_run_that_is_not_logged_in_is_recorded_as_http_401() {
+        for reply in [
+            "Not logged in · Please run /login",
+            "Invalid API key · Please run /login",
+        ] {
+            let canned = json!({"type": "result", "subtype": "success", "is_error": true,
+                "num_turns": 1, "total_cost_usd": 0, "duration_ms": 40, "result": reply});
+            let r = parse_output(&canned.to_string()).unwrap();
+            assert_eq!((r.api_error_status, r.result.as_str()), (Some(401), ""));
+        }
+        let unrelated = json!({"type": "result", "subtype": "success", "is_error": false,
+            "num_turns": 3, "result": "The session says to run /login.\nnothing to file"});
+        assert_eq!(
+            parse_output(&unrelated.to_string())
+                .unwrap()
+                .api_error_status,
+            None
         );
     }
 

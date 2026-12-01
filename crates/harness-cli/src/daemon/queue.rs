@@ -118,15 +118,14 @@ pub fn replace_if_unchanged(
     let Some(claimed) = claim(dir, seen)? else {
         return Ok(false);
     };
-    let tmp = match write_tmp(dir, new) {
-        Ok(tmp) => tmp,
-        Err(e) => {
-            put_back(dir, &claimed, &seen.session_id)?;
-            return Err(e);
-        }
-    };
+    // The claim is the only copy of the session until the new item is in place, so it goes last.
+    // A crash in between leaves both, and `recover` then drops the claim.
+    let placed = write_tmp(dir, new).and_then(|tmp| put_back(dir, &tmp, &new.session_id));
+    if let Err(e) = placed {
+        put_back(dir, &claimed, &seen.session_id)?;
+        return Err(e);
+    }
     std::fs::remove_file(claimed)?;
-    put_back(dir, &tmp, &new.session_id)?;
     Ok(true)
 }
 
@@ -237,6 +236,25 @@ mod tests {
         let gone = item("22222222-bbbb", "2026-12-02T10:00:00Z");
         assert!(!replace_if_unchanged(dir.path(), &gone, &gone).unwrap());
         assert!(!remove_if_unchanged(dir.path(), &gone).unwrap());
+    }
+
+    #[test]
+    fn a_new_item_that_cannot_be_put_in_place_leaves_the_session_queued() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = item("11111111-aaaa", "2026-12-02T10:00:00Z");
+        write(dir.path(), &old).unwrap();
+        // The temp file can be written (`.gone/` exists) but its hard link cannot (`gone/` does not).
+        std::fs::create_dir(dir.path().join(".gone")).unwrap();
+        let unplaceable = QueueItem {
+            session_id: "gone/x".into(),
+            ..old.clone()
+        };
+        assert!(replace_if_unchanged(dir.path(), &old, &unplaceable).is_err());
+        assert_eq!(
+            read_all(dir.path()),
+            vec![old],
+            "the claimed item is given back, not lost"
+        );
     }
 
     #[test]

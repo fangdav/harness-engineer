@@ -11,13 +11,14 @@ pub fn parse_json_config(text: &str) -> Result<Value, String> {
         .map_err(|e| format!("not valid JSON ({e}); fix the file by hand, nothing was written"))
 }
 
-/// Our hook for `command` is any command with the same words after the binary path, e.g. `hook end`.
-/// Setup refuses binary paths with whitespace, so the first space ends the path.
+/// Our hook for `command` is any command that runs a binary called `harness` with the same words
+/// after it, e.g. `hook end`. Setup refuses binary paths with whitespace, so the first space ends the path.
 fn is_ours(hook: &Value, command: &str) -> bool {
     let tail = command.split_once(' ').map_or(command, |(_, tail)| tail);
-    hook["command"]
-        .as_str()
-        .is_some_and(|c| c.split_once(' ').is_some_and(|(_, t)| t == tail))
+    hook["command"].as_str().is_some_and(|c| {
+        c.split_once(' ')
+            .is_some_and(|(program, t)| t == tail && program.rsplit('/').next() == Some("harness"))
+    })
 }
 
 pub fn has_hook(doc: &Value, event: &str, command: &str) -> bool {
@@ -134,19 +135,18 @@ pub fn add_codex_mcp_server(doc: &mut toml_edit::DocumentMut, url: &str) -> Resu
 
 pub fn upsert_shell_block(profile: &str, body: &str) -> String {
     let block = format!("{SHELL_BLOCK_START}\n{body}\n{SHELL_BLOCK_END}");
-    match (
-        profile.find(SHELL_BLOCK_START),
-        profile.find(SHELL_BLOCK_END),
-    ) {
-        (Some(s), Some(e)) if e > s => {
-            format!(
-                "{}{}{}",
-                &profile[..s],
-                block,
-                &profile[e + SHELL_BLOCK_END.len()..]
-            )
+    match profile.find(SHELL_BLOCK_START) {
+        Some(s) => {
+            // A block whose end marker is gone is only its start marker: replacing that much
+            // keeps a re-run from appending a second block, and removes nothing of the user's.
+            let end = profile[s..]
+                .find(SHELL_BLOCK_END)
+                .map_or(s + SHELL_BLOCK_START.len(), |e| {
+                    s + e + SHELL_BLOCK_END.len()
+                });
+            format!("{}{}{}", &profile[..s], block, &profile[end..])
         }
-        _ => {
+        None => {
             let sep = if profile.is_empty() || profile.ends_with('\n') {
                 ""
             } else {
@@ -258,6 +258,24 @@ mod tests {
     }
 
     #[test]
+    fn another_tools_hook_with_the_same_words_is_not_ours() {
+        const END: &str = "/opt/bin/harness hook end";
+        let theirs = json!([
+            {"hooks": [{"type": "command", "command": "othertool hook end"}]},
+            {"hooks": [{"type": "command", "command": "/opt/bin/harness-lint hook end"}]}
+        ]);
+        let mut doc = json!({"hooks": {"Stop": theirs.clone()}});
+        assert!(!has_hook(&doc, "Stop", END));
+        assert!(add_hook(&mut doc, "Stop", END, 2).unwrap());
+        assert_eq!(
+            doc["hooks"]["Stop"].as_array().unwrap()[..2],
+            theirs.as_array().unwrap()[..]
+        );
+        assert_eq!(doc["hooks"]["Stop"][2]["hooks"][0]["command"], END);
+        assert!(has_hook(&doc, "Stop", "harness hook end"));
+    }
+
+    #[test]
     fn codex_mcp_server_is_merged_preserving_other_tables() {
         let mut doc: toml_edit::DocumentMut =
             "model = \"gpt\"\n\n[projects.\"/x\"]\ntrust_level = \"trusted\"\n"
@@ -317,5 +335,27 @@ mod tests {
         let twice = upsert_shell_block(&once, "export HARNESS_API_KEY=new");
         assert_eq!(twice.matches(SHELL_BLOCK_START).count(), 1);
         assert!(twice.contains("new") && !twice.contains("old"));
+    }
+
+    #[test]
+    fn a_damaged_shell_block_is_repaired_once_not_appended_to_on_every_run() {
+        let body = "export HARNESS_API_KEY=new";
+        for damaged in [
+            format!("export A=1\n{SHELL_BLOCK_START}\nexport B=2\n"),
+            format!("{SHELL_BLOCK_END}\nexport A=1\n{SHELL_BLOCK_START}\nexport B=2\n"),
+        ] {
+            let once = upsert_shell_block(&damaged, body);
+            assert_eq!(once.matches(SHELL_BLOCK_START).count(), 1, "{once}");
+            assert!(
+                once.contains(&format!("{SHELL_BLOCK_START}\n{body}\n{SHELL_BLOCK_END}")),
+                "{once}"
+            );
+            assert!(once.contains("export A=1\n") && once.contains("export B=2\n"));
+            assert_eq!(
+                upsert_shell_block(&once, body),
+                once,
+                "a re-run adds nothing"
+            );
+        }
     }
 }

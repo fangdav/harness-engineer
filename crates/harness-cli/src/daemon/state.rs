@@ -71,13 +71,33 @@ pub fn log_file(home: &Home, name: &str) -> std::io::Result<File> {
     Ok(file)
 }
 
+/// Whether a run folder (`<time>-<pid>`, see `fast_lane::run_batch`) belongs to a process that is
+/// still running. This process's own pid means a dead owner: nothing has run in it yet.
+fn owner_alive(folder: &std::ffi::OsStr) -> bool {
+    let pid = folder
+        .to_str()
+        .and_then(|name| name.rsplit_once('-')?.1.parse::<u32>().ok());
+    pid.is_some_and(|pid| {
+        pid != std::process::id()
+            && std::process::Command::new("/bin/kill")
+                .args(["-0", &pid.to_string()])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+    })
+}
+
 /// Run once when the daemon starts, under its lock. A daemon killed mid-run leaves condensed
-/// transcript text in its work folder; that text must not linger (rule 18).
+/// transcript text in its work folder; that text must not linger (rule 18). `harness engine-run`
+/// takes no lock, so a folder whose owner is alive is in use and is left alone.
 pub fn clear_work(home: &Home) {
     let Ok(entries) = std::fs::read_dir(home.work_dir()) else {
         return;
     };
     for entry in entries.filter_map(|e| e.ok()) {
+        if owner_alive(&entry.file_name()) {
+            continue;
+        }
         let path = entry.path();
         if std::fs::remove_dir_all(&path).is_err() {
             let _ = std::fs::remove_file(&path);
@@ -262,11 +282,20 @@ mod tests {
         );
     }
 
+    /// The pid of a process that has already exited.
+    fn dead_pid() -> u32 {
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        child.wait().unwrap();
+        child.id()
+    }
+
     #[test]
     fn clear_work_empties_the_work_folder_and_nothing_else() {
         let (_dir, home) = temp_home();
         clear_work(&home);
-        let run = home.work_dir().join("20261202T100000Z-4242");
+        let run = home
+            .work_dir()
+            .join(format!("20261202T100000Z-{}", dead_pid()));
         std::fs::create_dir_all(&run).unwrap();
         std::fs::write(run.join("session-1.md"), "[you] left behind\n").unwrap();
         std::fs::write(home.work_dir().join("stray"), "x").unwrap();
@@ -274,6 +303,33 @@ mod tests {
         clear_work(&home);
         assert_eq!(std::fs::read_dir(home.work_dir()).unwrap().count(), 0);
         assert_eq!(offset(&home, "11111111-aaaa"), 7);
+    }
+
+    #[test]
+    fn clear_work_leaves_the_folder_of_a_run_that_is_still_going() {
+        let (_dir, home) = temp_home();
+        let mut running = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let live = format!("20261202T100000Z-{}", running.id());
+        for name in [live.clone(), format!("20261202T090000Z-{}", dead_pid())] {
+            let run = home.work_dir().join(name);
+            std::fs::create_dir_all(&run).unwrap();
+            std::fs::write(run.join("session-1.md"), "[you] in use\n").unwrap();
+        }
+        let left = || -> Vec<String> {
+            std::fs::read_dir(home.work_dir())
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect()
+        };
+        clear_work(&home);
+        assert_eq!(left(), [live], "an `engine-run` may be reading it");
+        running.kill().unwrap();
+        running.wait().unwrap();
+        clear_work(&home);
+        assert_eq!(left(), [""; 0], "once its owner is gone it is removed");
     }
 
     #[test]
