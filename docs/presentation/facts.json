@@ -8,7 +8,7 @@
     "Replacing a fact instead of erasing it keeps agent-written knowledge safe to trust."
   ],
   "didnt": [
-    "Agents don't yet learn by themselves: a fact is saved only when an agent is told to save it.",
+    "Learning from finished sessions is only half built: one real run filed a memory by itself, but it isn't running daily yet.",
     "Agent-written knowledge is messy: notes point at things that don't exist.",
     "My tests were built to need team knowledge. I have not yet measured ordinary tasks, or when more memory starts to hurt."
   ],
@@ -27,8 +27,8 @@
     [
       "02",
       "Laptop app",
-      "Files memories from finished sessions, about 10 minutes later.",
-      "Designed"
+      "Reads a finished session on the laptop and files what it learned. First real run filed a memory by itself.",
+      "Half built"
     ],
     [
       "03 + 05",
