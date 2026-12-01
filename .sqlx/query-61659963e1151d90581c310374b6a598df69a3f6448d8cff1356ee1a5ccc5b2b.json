@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into harness.project_members (project_id, user_id) select id, $1 from harness.projects where slug = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "61659963e1151d90581c310374b6a598df69a3f6448d8cff1356ee1a5ccc5b2b"
+}

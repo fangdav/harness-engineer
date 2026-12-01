@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from harness.project_members m using harness.projects p, harness.users u\n           where m.project_id = p.id and m.user_id = u.id and p.slug = $1 and u.handle = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "415ae28e17821eb92ca7e3ade35f4276d1847a16cfb8e2869169ea87ab606257"
+}
