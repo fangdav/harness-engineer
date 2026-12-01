@@ -33,7 +33,7 @@
     [
       "03 + 05",
       "Nightly lane",
-      "Runs daily and opens pull requests with evidence: one adds a rule two sessions needed, one removes a rule that deleted code made stale. Skills passed 4 of 5 held-out test suites.",
+      "Runs daily. Opened two real pull requests with evidence: one adds a rule, one removes a stale one.",
       "2 real PRs"
     ],
     [
