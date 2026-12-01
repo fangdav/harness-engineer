@@ -1,5 +1,3 @@
-#![allow(dead_code)] // `import` (next commit) uses the rest
-
 use anyhow::{anyhow, bail};
 use serde::Deserialize;
 use serde_json::Value;

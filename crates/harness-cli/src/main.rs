@@ -41,6 +41,14 @@ enum Cmd {
     },
     /// Check this machine's harness setup
     Doctor,
+    /// Import a directory of frontmatter memory files (e.g. ~/.claude/memory-pools/fight-stack)
+    Import {
+        dir: std::path::PathBuf,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Agent hook entry points (installed by `harness setup`)
     Hook {
         #[command(subcommand)]
@@ -125,6 +133,23 @@ async fn main() -> anyhow::Result<()> {
             }
             if checks.iter().any(|c| !c.ok) {
                 std::process::exit(1);
+            }
+        }
+        Cmd::Import {
+            dir,
+            project,
+            dry_run,
+        } => {
+            let s = commands::import::import(&home, &dir, &project, dry_run).await?;
+            println!(
+                "imported {}  skipped (already existed) {}  rejected {}  type defaulted to project {}",
+                s.imported,
+                s.skipped,
+                s.rejected.len(),
+                s.defaulted_type.len()
+            );
+            for (file, why) in &s.rejected {
+                println!("  rejected {file}: {why}");
             }
         }
         Cmd::Hook { .. } => unreachable!("handled above"),
