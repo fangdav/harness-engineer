@@ -1,0 +1,145 @@
+use regex::Regex;
+use std::sync::LazyLock;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finding {
+    pub kind: &'static str,
+    pub line: usize,
+}
+
+// Order matters: the first matching pattern names the finding (Anthropic before generic sk-).
+static PATTERNS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
+    [
+        ("private key block", r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+        ("Anthropic API key", r"sk-ant-[A-Za-z0-9_-]{20,}"),
+        ("API key (sk-)", r"\bsk-[A-Za-z0-9]{20,}"),
+        ("AWS access key id", r"\bAKIA[0-9A-Z]{16}\b"),
+        ("GitHub token", r"\b(?:ghp_|gho_|ghu_|ghs_|github_pat_)[A-Za-z0-9_]{20,}"),
+        ("Slack token", r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
+        ("harness API key", r"\bhk_[0-9a-f]{64}\b"),
+        ("database URL with password", r"postgres(?:ql)?://[^:\s/]+:[^@\s]+@"),
+        ("credential assignment", r#"(?i)\b(?:api[_-]?key|secret|token|password|passwd)\b\s*[:=]\s*['"]?[A-Za-z0-9/+_\-]{24,}"#),
+    ]
+    .into_iter()
+    .map(|(kind, re)| (kind, Regex::new(re).expect("valid secret pattern")))
+    .collect()
+});
+
+static HEX64: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b0x[0-9a-fA-F]{64}\b").expect("valid"));
+static KEY_WORDS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)private|secret|\bkey\b").expect("valid"));
+
+pub fn scan(text: &str) -> Vec<Finding> {
+    text.lines()
+        .enumerate()
+        .filter_map(|(i, line)| {
+            PATTERNS
+                .iter()
+                .find(|(_, re)| re.is_match(line))
+                .map(|(kind, _)| *kind)
+                .or_else(|| {
+                    (HEX64.is_match(line) && KEY_WORDS.is_match(line))
+                        .then_some("private key (hex)")
+                })
+                .map(|kind| Finding { kind, line: i + 1 })
+        })
+        .collect()
+}
+
+pub fn describe(findings: &[Finding], field: &str) -> String {
+    findings
+        .iter()
+        .map(|f| {
+            format!(
+                "looks like a {} on line {} of {field}: redact and retry",
+                f.kind, f.line
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kinds(text: &str) -> Vec<&'static str> {
+        scan(text).into_iter().map(|f| f.kind).collect()
+    }
+
+    #[test]
+    fn detects_each_pattern() {
+        assert_eq!(
+            kinds("-----BEGIN RSA PRIVATE KEY-----"),
+            ["private key block"]
+        );
+        assert_eq!(
+            kinds("key sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWX"),
+            ["Anthropic API key"]
+        );
+        assert_eq!(
+            kinds("sk-ABCDEFGHIJKLMNOPQRSTUVWXYZ123456"),
+            ["API key (sk-)"]
+        );
+        assert_eq!(kinds("AKIAABCDEFGHIJKLMNOP"), ["AWS access key id"]);
+        assert_eq!(
+            kinds("ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"),
+            ["GitHub token"]
+        );
+        assert_eq!(kinds("xoxb-1234567890-abcdefghij"), ["Slack token"]);
+        assert_eq!(
+            kinds(&format!("hk_{}", "a".repeat(64))),
+            ["harness API key"]
+        );
+        assert_eq!(
+            kinds("postgres://user:hunter2@db.example.com/x"),
+            ["database URL with password"]
+        );
+        assert_eq!(
+            kinds("API_KEY = 'abcdefghijklmnopqrstuvwxyz012345'"),
+            ["credential assignment"]
+        );
+    }
+
+    #[test]
+    fn hex64_only_counts_near_key_words() {
+        let hex = format!("0x{}", "ab".repeat(32));
+        assert!(
+            scan(&format!("tx hash {hex}")).is_empty(),
+            "transaction hashes must pass"
+        );
+        assert_eq!(
+            kinds(&format!("wallet private key {hex}")),
+            ["private key (hex)"]
+        );
+    }
+
+    #[test]
+    fn reports_line_numbers_and_never_the_value() {
+        let text = "fine\nfine\nghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+        let f = scan(text);
+        assert_eq!(
+            f,
+            vec![Finding {
+                kind: "GitHub token",
+                line: 3
+            }]
+        );
+        let msg = describe(&f, "body");
+        assert_eq!(
+            msg,
+            "looks like a GitHub token on line 3 of body: redact and retry"
+        );
+        assert!(!msg.contains("ghp_"));
+    }
+
+    #[test]
+    fn ordinary_prose_is_clean() {
+        assert!(
+            scan("The join key is signal_intents.idempotency_key; see [[other-memory]].")
+                .is_empty()
+        );
+        assert!(scan("Set the token budget to 5000 tokens per session.").is_empty());
+    }
+}

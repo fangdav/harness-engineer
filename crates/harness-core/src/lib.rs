@@ -1,3 +1,4 @@
 //! Pure logic shared by the server and the CLI. No I/O lives here (rule 10).
 
+pub mod secrets;
 pub mod types;
