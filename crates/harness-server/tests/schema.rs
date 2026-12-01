@@ -86,4 +86,11 @@ async fn migrate_twice_is_a_no_op(db: PgPool) {
             .await
             .unwrap();
     assert_eq!(applied, 1);
+    let rls: bool = sqlx::query_scalar(
+        "select relrowsecurity from pg_class where oid = 'public._sqlx_migrations'::regclass",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert!(rls, "Supabase exposes `public` through its Data API");
 }

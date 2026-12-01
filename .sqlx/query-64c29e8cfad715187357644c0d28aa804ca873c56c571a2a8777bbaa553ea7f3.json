@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id, name, description, body, revision from harness.memories\n           where archived_at is null and (embedding is null or embedding_model is distinct from $1)\n           order by updated_at desc limit $2",
+  "query": "select id, name, description, body, revision, updated_at from harness.memories\n           where archived_at is null and superseded_by is null\n             and (embedding is null or embedding_model is distinct from $1)\n             and ($2::timestamptz is null or (updated_at, id) < ($2, $3::uuid))\n           order by updated_at desc, id desc limit $4",
   "describe": {
     "columns": [
       {
@@ -57,11 +57,24 @@
             "name": "revision"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "memories",
+            "name": "updated_at"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "Text",
+        "Timestamptz",
+        "Uuid",
         "Int8"
       ]
     },
@@ -70,8 +83,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "29e377f44c90d0e02467bc0886ae6455aa36678909dcb5e617a89ec62fd4729b"
+  "hash": "64c29e8cfad715187357644c0d28aa804ca873c56c571a2a8777bbaa553ea7f3"
 }

@@ -56,14 +56,18 @@ pub async fn add_member(db: &PgPool, slug: &str, handle: &str, admin: bool) -> a
 }
 
 pub async fn remove_member(db: &PgPool, slug: &str, handle: &str) -> anyhow::Result<()> {
-    sqlx::query!(
+    let n = sqlx::query!(
         r#"delete from harness.project_members m using harness.projects p, harness.users u
            where m.project_id = p.id and m.user_id = u.id and p.slug = $1 and u.handle = $2"#,
         slug,
         handle
     )
     .execute(db)
-    .await?;
+    .await?
+    .rows_affected();
+    if n == 0 {
+        bail!("{handle} is not a member of {slug} (or no such project or user)");
+    }
     Ok(())
 }
 
@@ -159,6 +163,10 @@ pub async fn migrate(db: &PgPool) -> anyhow::Result<()> {
     // when the role is named `harness` (`search_path` starts with "$user"), so 0001 re-runs.
     migrator.dangerous_set_table_name("public._sqlx_migrations");
     migrator.run(db).await?;
+    // Supabase exposes `public` through its Data API, so the bookkeeping table needs RLS too.
+    sqlx::query("alter table public._sqlx_migrations enable row level security")
+        .execute(db)
+        .await?;
     Ok(())
 }
 
@@ -197,27 +205,44 @@ pub enum AdminCmd {
     List,
 }
 
-pub async fn run(db: &PgPool, cmd: AdminCmd) -> anyhow::Result<()> {
-    match cmd {
-        AdminCmd::Migrate => migrate(db).await?,
-        AdminCmd::AddUser { handle } => println!("user {} created", add_user(db, &handle).await?),
+/// Runs one command and returns what belongs on stdout. `add-key` returns only the key, so
+/// `KEY=$(harness-server admin add-key alice)` works; its key id goes to stderr.
+pub async fn run(db: &PgPool, cmd: AdminCmd) -> anyhow::Result<String> {
+    Ok(match cmd {
+        AdminCmd::Migrate => {
+            migrate(db).await?;
+            String::new()
+        }
+        AdminCmd::AddUser { handle } => format!("user {} created\n", add_user(db, &handle).await?),
         AdminCmd::AddKey { handle, label } => {
             let (id, key) = add_key(db, &handle, label.as_deref()).await?;
-            println!("key id {id}\n{key}\n(shown once; store it now)");
+            eprintln!("key id {id} (shown once; store the key now)");
+            format!("{key}\n")
         }
-        AdminCmd::RevokeKey { key_id } => revoke_key(db, key_id).await?,
+        AdminCmd::RevokeKey { key_id } => {
+            revoke_key(db, key_id).await?;
+            String::new()
+        }
         AdminCmd::AddProject { slug, name } => {
             let name = name.unwrap_or_else(|| slug.clone());
-            println!("project {} created", add_project(db, &slug, &name).await?);
+            format!("project {} created\n", add_project(db, &slug, &name).await?)
         }
         AdminCmd::AddMember {
             slug,
             handle,
             admin,
-        } => add_member(db, &slug, &handle, admin).await?,
-        AdminCmd::RemoveMember { slug, handle } => remove_member(db, &slug, &handle).await?,
-        AdminCmd::Restore { slug, name } => restore(db, &slug, &name).await?,
-        AdminCmd::List => print!("{}", list(db).await?),
-    }
-    Ok(())
+        } => {
+            add_member(db, &slug, &handle, admin).await?;
+            String::new()
+        }
+        AdminCmd::RemoveMember { slug, handle } => {
+            remove_member(db, &slug, &handle).await?;
+            String::new()
+        }
+        AdminCmd::Restore { slug, name } => {
+            restore(db, &slug, &name).await?;
+            String::new()
+        }
+        AdminCmd::List => list(db).await?,
+    })
 }

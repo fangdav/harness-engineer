@@ -2,7 +2,7 @@ pub mod memories;
 pub mod search;
 pub mod wakeup;
 
-use harness_core::types::{Source, TEAM_PROJECT};
+use harness_core::types::Source;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -66,25 +66,15 @@ pub async fn scope_for(db: &PgPool, user_id: Uuid, slug: &str) -> Result<Scope, 
     if slug.is_empty() {
         return Err(DomainError::MissingProject);
     }
-    let row = sqlx::query!(
-        r#"select p.id, t.id as team_id,
-                  exists(select 1 from harness.project_members m where m.project_id = p.id and m.user_id = $2) as "member!",
-                  exists(select 1 from harness.project_members m where m.project_id = t.id and m.user_id = $2) as "in_team!"
-           from harness.projects p cross join harness.projects t
-           where p.slug = $1 and t.slug = $3"#,
-        slug,
-        user_id,
-        TEAM_PROJECT
-    )
-    .fetch_optional(db)
-    .await?
-    .ok_or_else(|| DomainError::UnknownProject(slug.to_string()))?;
+    let row = crate::adapters::db::scope::membership(db, user_id, slug)
+        .await?
+        .ok_or_else(|| DomainError::UnknownProject(slug.to_string()))?;
     if !row.member {
         return Err(DomainError::NotMember(slug.to_string()));
     }
     Ok(Scope {
         user_id,
-        project_id: row.id,
+        project_id: row.project_id,
         project_slug: slug.to_string(),
         team_id: row.team_id,
         in_team: row.in_team,

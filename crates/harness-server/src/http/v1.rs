@@ -39,12 +39,7 @@ async fn me(
     State(state): State<AppState>,
     Extension(actor): Extension<Actor>,
 ) -> Result<Json<Me>, ApiError> {
-    let projects = sqlx::query_scalar!(
-        "select p.slug from harness.projects p join harness.project_members m on m.project_id = p.id where m.user_id = $1 order by p.slug collate \"C\"",
-        actor.user_id
-    )
-    .fetch_all(&state.db)
-    .await?;
+    let projects = crate::adapters::db::scope::project_slugs(&state.db, actor.user_id).await?;
     Ok(Json(Me {
         handle: actor.handle,
         projects,

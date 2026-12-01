@@ -98,8 +98,9 @@ pub(crate) fn db_error_kind(e: &sqlx::Error) -> &'static str {
 }
 
 /// Best effort: a slow or failing embedder never fails the write; the backfill task retries.
+/// The vector is stored only if the memory is still at `revision`, the one just committed.
 /// Failures are logged by kind only, never with the text.
-pub async fn embed_and_store(state: &AppState, id: Uuid, text: String) {
+pub async fn embed_and_store(state: &AppState, id: Uuid, revision: i32, text: String) {
     let texts = [text];
     let call = state.embedder.embed(&texts, Kind::Document);
     match tokio::time::timeout(Duration::from_secs(3), call).await {
@@ -108,7 +109,14 @@ pub async fn embed_and_store(state: &AppState, id: Uuid, text: String) {
         Ok(Err(e)) => tracing::warn!(kind = %e, "embedding failed; backfill will retry"),
         Ok(Ok(mut vectors)) => {
             if let Some(v) = vectors.pop()
-                && let Err(e) = db::store_embedding(&state.db, id, v, state.embedder.model()).await
+                && let Err(e) = db::store_embedding_at_revision(
+                    &state.db,
+                    id,
+                    revision,
+                    v,
+                    state.embedder.model(),
+                )
+                .await
             {
                 tracing::warn!(kind = db_error_kind(&e), "storing embedding failed");
             }
@@ -116,7 +124,7 @@ pub async fn embed_and_store(state: &AppState, id: Uuid, text: String) {
     }
 }
 
-/// The write is already committed, so a failed log line must not turn success into an error.
+/// The work is already done (a write committed, a memory read), so a failed log line must not turn success into an error.
 async fn log_after_commit(
     state: &AppState,
     scope: &Scope,
@@ -207,6 +215,7 @@ pub async fn write(
     embed_and_store(
         state,
         id,
+        1,
         embedding_text(&input.name, &input.description, &input.body),
     )
     .await;
@@ -242,16 +251,7 @@ pub async fn get(
     let m = rows.remove(0);
     let links = refs(db::links_of(&state.db, scope, m.id).await?);
     let backlinks = refs(db::backlinks_of(&state.db, scope, &m.name).await?);
-    access::log_access(
-        &state.db,
-        actor.user_id,
-        Some(scope.project_id),
-        AccessKind::Get,
-        None,
-        &[m.id],
-        actor.source,
-    )
-    .await?;
+    log_after_commit(state, scope, actor, AccessKind::Get, m.id).await;
     Ok(MemoryView {
         name: m.name,
         project: m.project_slug,
@@ -319,7 +319,13 @@ pub async fn update(
     }
     tx.commit().await?;
     if input.body.is_some() || input.description.is_some() {
-        embed_and_store(state, id, embedding_text(&name, &description, &body)).await;
+        embed_and_store(
+            state,
+            id,
+            revision,
+            embedding_text(&name, &description, &body),
+        )
+        .await;
     }
     log_after_commit(state, scope, actor, AccessKind::Update, id).await;
     Ok(revision)

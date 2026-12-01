@@ -87,6 +87,119 @@ async fn middleware_accepts_valid_keys_and_rejects_the_rest(db: PgPool) {
     );
 }
 
+async fn call_with_header(app: &Router, authorization: &str) -> (StatusCode, String) {
+    let req = Request::get("/whoami").header("authorization", authorization);
+    let res = app
+        .clone()
+        .oneshot(req.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = res.status();
+    let body = axum::body::to_bytes(res.into_body(), 1 << 16)
+        .await
+        .unwrap();
+    (status, String::from_utf8_lossy(&body).into_owned())
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_bearer_scheme_is_case_insensitive_and_other_schemes_are_refused(db: PgPool) {
+    let s = common::seed(db).await;
+    let (_, key) = admin::add_key(&s.state.db, "alice", None).await.unwrap();
+    let app = app(s.state.clone());
+    for scheme in ["bearer", "BEARER", "Bearer"] {
+        assert_eq!(
+            call_with_header(&app, &format!("{scheme} {key}")).await,
+            (StatusCode::OK, "alice agent".into())
+        );
+    }
+    for header in [
+        format!("Basic {key}"),
+        "Bearer".into(),
+        "Bearer ".into(),
+        key,
+    ] {
+        assert_eq!(
+            call_with_header(&app, &header).await,
+            (StatusCode::UNAUTHORIZED, "missing bearer token".into()),
+            "{header}"
+        );
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn last_used_is_not_rewritten_within_a_minute(db: PgPool) {
+    let s = common::seed(db).await;
+    let (_, key) = admin::add_key(&s.state.db, "alice", None).await.unwrap();
+    let app = app(s.state.clone());
+    let last_used = || async {
+        sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>(
+            "select last_used_at from harness.api_keys",
+        )
+        .fetch_one(&s.state.db)
+        .await
+        .unwrap()
+    };
+    call(&app, Some(&key), None).await;
+    let first = last_used().await;
+    assert!(first.is_some());
+    call(&app, Some(&key), None).await;
+    assert_eq!(last_used().await, first);
+    sqlx::query("update harness.api_keys set last_used_at = now() - interval '2 minutes'")
+        .execute(&s.state.db)
+        .await
+        .unwrap();
+    call(&app, Some(&key), None).await;
+    assert!(last_used().await > Some(chrono::Utc::now() - chrono::Duration::minutes(1)));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn remove_member_names_what_is_missing_and_removes_the_membership(db: PgPool) {
+    let s = common::seed(db).await;
+    admin::remove_member(&s.state.db, "fight-stack", "bob")
+        .await
+        .unwrap();
+    let again = admin::remove_member(&s.state.db, "fight-stack", "bob")
+        .await
+        .unwrap_err();
+    assert_eq!(
+        again.to_string(),
+        "bob is not a member of fight-stack (or no such project or user)"
+    );
+    for (slug, handle) in [("no-such-project", "alice"), ("fight-stack", "nobody")] {
+        assert!(
+            admin::remove_member(&s.state.db, slug, handle)
+                .await
+                .is_err()
+        );
+    }
+    assert!(
+        harness_server::domain::scope_for(&s.state.db, s.bob.user_id, "fight-stack")
+            .await
+            .is_err()
+    );
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn add_key_prints_only_the_key_on_stdout(db: PgPool) {
+    let s = common::seed(db).await;
+    let out = admin::run(
+        &s.state.db,
+        admin::AdminCmd::AddKey {
+            handle: "alice".into(),
+            label: None,
+        },
+    )
+    .await
+    .unwrap();
+    let key = out.strip_suffix('\n').unwrap();
+    assert!(!key.contains('\n'));
+    assert!(
+        key.len() == 67
+            && key.starts_with("hk_")
+            && key[3..].chars().all(|c| c.is_ascii_hexdigit())
+    );
+}
+
 #[sqlx::test(migrations = "../../migrations")]
 async fn only_the_hash_is_stored_and_last_used_is_recorded(db: PgPool) {
     let s = common::seed(db).await;

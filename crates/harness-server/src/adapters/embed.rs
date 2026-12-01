@@ -105,7 +105,7 @@ impl Embedder {
                     .post(format!("{base_url}/v1/embeddings"))
                     .timeout(REQUEST_TIMEOUT)
                     .bearer_auth(api_key)
-                    .json(&serde_json::json!({"input": texts, "model": model, "input_type": input_type}))
+                    .json(&serde_json::json!({"input": texts, "model": model, "input_type": input_type, "output_dimension": EMBED_DIM}))
                     .send()
                     .await
                     .map_err(|e| request_kind(&e))?
@@ -192,6 +192,7 @@ mod voyage_tests {
                 assert_eq!(headers["authorization"], "Bearer test-key");
                 assert_eq!(body["input_type"], "query");
                 assert_eq!(body["model"], "voyage-4");
+                assert_eq!(body["output_dimension"], 1024);
                 let one = vec![0.5f32; EMBED_DIM];
                 let two = vec![0.25f32; EMBED_DIM];
                 Json(json!({"data": [{"embedding": two, "index": 1}, {"embedding": one, "index": 0}]}))

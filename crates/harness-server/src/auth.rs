@@ -1,4 +1,4 @@
-use crate::{domain::Actor, state::AppState};
+use crate::{adapters::db::auth as db, domain::Actor, state::AppState};
 use axum::{
     extract::{Request, State},
     http::{StatusCode, header::AUTHORIZATION},
@@ -19,6 +19,13 @@ pub fn hash_key(key: &str) -> Vec<u8> {
     Sha256::digest(key.as_bytes()).to_vec()
 }
 
+/// The token of an `Authorization: Bearer <token>` header; the scheme is case-insensitive (RFC 9110).
+fn bearer_token(header: &str) -> Option<&str> {
+    let (scheme, token) = header.split_once(' ')?;
+    let token = token.trim();
+    (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then_some(token)
+}
+
 pub async fn auth_middleware(
     State(state): State<AppState>,
     mut req: Request,
@@ -28,30 +35,17 @@ pub async fn auth_middleware(
         .headers()
         .get(AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
+        .and_then(bearer_token)
         .map(str::to_string);
     let Some(token) = token else {
         return (StatusCode::UNAUTHORIZED, "missing bearer token").into_response();
     };
-    let row = sqlx::query!(
-        r#"select k.id, k.revoked_at, u.id as user_id, u.handle
-           from harness.api_keys k join harness.users u on u.id = k.user_id where k.key_hash = $1"#,
-        hash_key(&token)
-    )
-    .fetch_optional(&state.db)
-    .await;
-    match row {
+    match db::find_key(&state.db, &hash_key(&token)).await {
         Ok(Some(r)) if r.revoked_at.is_some() => {
             (StatusCode::UNAUTHORIZED, "key revoked").into_response()
         }
         Ok(Some(r)) => {
-            let touched = sqlx::query!(
-                "update harness.api_keys set last_used_at = now() where id = $1 and (last_used_at is null or last_used_at < now() - interval '1 minute')",
-                r.id
-            )
-            .execute(&state.db)
-            .await;
-            if let Err(e) = touched {
+            if let Err(e) = db::touch_key(&state.db, r.id).await {
                 tracing::warn!(
                     kind = crate::domain::memories::db_error_kind(&e),
                     "updating last_used_at failed"

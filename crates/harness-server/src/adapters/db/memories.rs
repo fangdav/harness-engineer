@@ -136,24 +136,42 @@ pub async fn replace_links(
     Ok(())
 }
 
-pub async fn store_embedding(
-    db: impl sqlx::PgExecutor<'_>,
-    id: Uuid,
-    vector: Vec<f32>,
-    model: &str,
-) -> sqlx::Result<()> {
-    // Runtime query: sqlx macros can't type-check pgvector's `vector` parameter.
-    sqlx::query("update harness.memories set embedding = $1, embedding_model = $2 where id = $3")
-        .bind(pgvector::Vector::from(vector))
-        .bind(model)
-        .bind(id)
-        .execute(db)
-        .await?;
-    Ok(())
+pub struct BackfillRow {
+    pub id: Uuid,
+    pub name: String,
+    pub description: String,
+    pub body: String,
+    pub revision: i32,
+    pub updated_at: DateTime<Utc>,
 }
 
-/// Stores the vector only if the memory is still at `revision`, so a slow backfill can't overwrite
-/// the cleared embedding of a newer edit with a vector of the old text.
+/// Live memories with no vector from `model`, newest first, continuing after the `(updated_at, id)`
+/// cursor so one tick can walk the whole backlog and attempt each row once.
+pub async fn backfill_batch(
+    db: impl sqlx::PgExecutor<'_>,
+    model: &str,
+    after: Option<(DateTime<Utc>, Uuid)>,
+    limit: i64,
+) -> sqlx::Result<Vec<BackfillRow>> {
+    let (after_at, after_id) = after.unzip();
+    sqlx::query_as!(
+        BackfillRow,
+        r#"select id, name, description, body, revision, updated_at from harness.memories
+           where archived_at is null and superseded_by is null
+             and (embedding is null or embedding_model is distinct from $1)
+             and ($2::timestamptz is null or (updated_at, id) < ($2, $3::uuid))
+           order by updated_at desc, id desc limit $4"#,
+        model,
+        after_at,
+        after_id,
+        limit
+    )
+    .fetch_all(db)
+    .await
+}
+
+/// Stores the vector only if the memory is still at `revision`, so a slow embed of an old revision
+/// can't overwrite the cleared embedding (or the vector) of a newer edit.
 pub async fn store_embedding_at_revision(
     db: impl sqlx::PgExecutor<'_>,
     id: Uuid,
@@ -161,6 +179,7 @@ pub async fn store_embedding_at_revision(
     vector: Vec<f32>,
     model: &str,
 ) -> sqlx::Result<bool> {
+    // Runtime query: sqlx macros can't type-check pgvector's `vector` parameter.
     let done = sqlx::query(
         "update harness.memories set embedding = $1, embedding_model = $2 where id = $3 and revision = $4",
     )

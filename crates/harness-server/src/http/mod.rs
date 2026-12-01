@@ -56,8 +56,7 @@ impl IntoResponse for ApiError {
 }
 
 async fn healthz(State(state): State<AppState>) -> Result<&'static str, StatusCode> {
-    sqlx::query_scalar!(r#"select 1 as "one!""#)
-        .fetch_one(&state.db)
+    crate::adapters::db::ping(&state.db)
         .await
         .map(|_| "ok")
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)

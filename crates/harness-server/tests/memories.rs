@@ -120,6 +120,41 @@ async fn duplicate_invalid_and_secret_writes_are_rejected(db: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
+async fn a_project_memory_may_supersede_the_authors_own_private_one(db: PgPool) {
+    let s = common::seed(db).await;
+    let a = s.scope(&s.alice, "fight-stack").await;
+    let mut draft = input("draft-note", "private draft");
+    draft.visibility = Visibility::Private;
+    memories::write(&s.state, &a, &s.alice, draft)
+        .await
+        .unwrap();
+    let mut shared = input("shared-note", "final text");
+    shared.supersedes = Some("draft-note".into());
+    memories::write(&s.state, &a, &s.alice, shared)
+        .await
+        .unwrap();
+    let old = memories::get(&s.state, &a, &s.alice, "draft-note")
+        .await
+        .unwrap();
+    assert_eq!(old.superseded_by.as_deref(), Some("shared-note"));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn get_succeeds_when_only_the_access_log_insert_fails(db: PgPool) {
+    let s = common::seed(db).await;
+    let a = s.scope(&s.alice, "fight-stack").await;
+    memories::write(&s.state, &a, &s.alice, input("m", "body"))
+        .await
+        .unwrap();
+    sqlx::query("alter table harness.access_log rename to access_log_gone")
+        .execute(&s.state.db)
+        .await
+        .unwrap();
+    let v = memories::get(&s.state, &a, &s.alice, "m").await.unwrap();
+    assert_eq!(v.body, "body");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
 async fn links_and_backlinks_resolve(db: PgPool) {
     let s = common::seed(db).await;
     let a = s.scope(&s.alice, "fight-stack").await;

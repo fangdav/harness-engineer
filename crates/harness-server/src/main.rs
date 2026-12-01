@@ -27,6 +27,7 @@ enum Cmd {
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .json()
+        .with_writer(std::io::stderr)
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
@@ -37,7 +38,10 @@ async fn main() -> anyhow::Result<()> {
         .connect(&std::env::var("DATABASE_URL")?)
         .await?;
     match cli.cmd {
-        Cmd::Admin { cmd } => admin::run(&db, cmd).await,
+        Cmd::Admin { cmd } => {
+            print!("{}", admin::run(&db, cmd).await?);
+            Ok(())
+        }
         Cmd::Serve => serve(db).await,
     }
 }
