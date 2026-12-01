@@ -1,4 +1,5 @@
 pub mod memories;
+pub mod search;
 
 use harness_core::types::{Source, TEAM_PROJECT};
 use sqlx::PgPool;
