@@ -9,7 +9,7 @@
   ],
   "didnt": [
     "The first unattended run failed: the background app had none of my shell's network settings. Only a real run could show that.",
-    "Agent-written knowledge is messy: notes point at things that don't exist.",
+    "One safety test failed: the agent proposed again a rule a person had already rejected. So adding rules stays off until it passes; only removing stale ones is allowed.",
     "My tests were built to need team knowledge. I have not yet measured ordinary tasks, or when more memory starts to hurt."
   ],
   "learned": [
@@ -33,7 +33,7 @@
     [
       "03 + 05",
       "Nightly lane",
-      "Opened its first real pull request: two sessions hit the same error, so it proposed one new rule, with the evidence and how to undo it.",
+      "Opened its first real pull request, with evidence. Its skills passed 4 of 5 held-out test suites (68 of 72 runs).",
       "First PR open"
     ],
     [
