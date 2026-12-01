@@ -5,4 +5,5 @@ pub mod auth;
 pub mod backfill;
 pub mod domain;
 pub mod http;
+pub mod mcp;
 pub mod state;

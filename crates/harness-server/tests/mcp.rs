@@ -1,0 +1,263 @@
+mod common;
+use harness_server::{admin, http::router};
+use rmcp::{
+    ClientLifecycleMode, ClientServiceExt, RoleClient,
+    model::{
+        CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, Implementation,
+        ProtocolVersion,
+    },
+    service::RunningService,
+    transport::{
+        StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
+    },
+};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+async fn serve(db: PgPool) -> (String, String) {
+    let s = common::seed(db).await;
+    let (_, key) = admin::add_key(&s.state.db, "alice", None).await.unwrap();
+    let app = router(s.state, vec!["localhost".into(), "127.0.0.1".into()]);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (url, key)
+}
+
+fn args(v: Value) -> serde_json::Map<String, Value> {
+    v.as_object().unwrap().clone()
+}
+
+fn text(r: &CallToolResult) -> String {
+    r.content[0].as_text().unwrap().text.clone()
+}
+
+async fn connect(
+    url: String,
+    key: &str,
+    lifecycle: ClientLifecycleMode,
+) -> RunningService<RoleClient, ClientConfig> {
+    let transport = StreamableHttpClientTransport::from_config(
+        StreamableHttpClientTransportConfig::with_uri(url).auth_header(key),
+    );
+    ClientConfig::new(
+        ClientCapabilities::default(),
+        Implementation::new("test", "0"),
+    )
+    .serve_with_lifecycle(transport, lifecycle)
+    .await
+    .unwrap()
+}
+
+async fn call(
+    client: &RunningService<RoleClient, ClientConfig>,
+    name: &'static str,
+    a: Value,
+) -> CallToolResult {
+    client
+        .call_tool(CallToolRequestParams::new(name).with_arguments(args(a)))
+        .await
+        .unwrap()
+}
+
+/// Both lifecycles: the stateless 2026-07-28 path and the legacy session path.
+async fn exercise_every_tool(url: String, key: &str, lifecycle: ClientLifecycleMode) {
+    let client = connect(url, key, lifecycle).await;
+
+    let tools = client.list_tools(Default::default()).await.unwrap();
+    let mut names: Vec<_> = tools.tools.iter().map(|t| t.name.to_string()).collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "memory_archive",
+            "memory_get",
+            "memory_search",
+            "memory_update",
+            "memory_write"
+        ]
+    );
+    let description = |n: &str| {
+        tools
+            .tools
+            .iter()
+            .find(|t| t.name == n)
+            .and_then(|t| t.description.as_deref().map(str::to_string))
+            .unwrap()
+    };
+    assert!(
+        description("memory_search")
+            .starts_with("Search team memory before assuming how this repo works.")
+    );
+    assert!(description("memory_write").starts_with(
+        "Search first; write durable, non-obvious facts future sessions need; one fact per memory."
+    ));
+
+    let w = call(
+        &client,
+        "memory_write",
+        json!({"project": "fight-stack", "name": "relaunch-rule",
+        "description": "armed but no orders", "type": "feedback", "body": "relaunch the engine"}),
+    )
+    .await;
+    assert_ne!(w.is_error, Some(true), "{}", text(&w));
+    assert_eq!(
+        serde_json::from_str::<Value>(&text(&w)).unwrap(),
+        json!({"name": "relaunch-rule", "revision": 1})
+    );
+
+    let s = call(
+        &client,
+        "memory_search",
+        json!({"project": "fight-stack", "query": "relaunch"}),
+    )
+    .await;
+    assert!(text(&s).contains("relaunch-rule"));
+
+    let g = call(
+        &client,
+        "memory_get",
+        json!({"project": "fight-stack", "name": "relaunch-rule"}),
+    )
+    .await;
+    assert!(text(&g).contains("\"revision\": 1"));
+
+    let u = call(
+        &client,
+        "memory_update",
+        json!({"project": "fight-stack", "name": "relaunch-rule",
+        "base_revision": 1, "body": "relaunch the engine, then check fills"}),
+    )
+    .await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&text(&u)).unwrap(),
+        json!({"revision": 2})
+    );
+
+    let stale = call(
+        &client,
+        "memory_update",
+        json!({"project": "fight-stack", "name": "relaunch-rule", "base_revision": 1, "body": "x"}),
+    )
+    .await;
+    assert_eq!(stale.is_error, Some(true));
+    assert_eq!(
+        text(&stale),
+        "stale: current revision is 2; call memory_get, merge, retry"
+    );
+
+    let dup = call(
+        &client,
+        "memory_write",
+        json!({"project": "fight-stack", "name": "relaunch-rule",
+        "description": "d", "type": "feedback", "body": "b"}),
+    )
+    .await;
+    assert_eq!(text(&dup), "name exists: use memory_update");
+
+    let v2 = call(
+        &client,
+        "memory_write",
+        json!({"project": "fight-stack", "name": "relaunch-rule-v2",
+        "description": "d", "type": "feedback", "body": "b", "supersedes": "relaunch-rule"}),
+    )
+    .await;
+    assert_ne!(v2.is_error, Some(true), "{}", text(&v2));
+    let old = call(
+        &client,
+        "memory_get",
+        json!({"project": "fight-stack", "name": "relaunch-rule"}),
+    )
+    .await;
+    assert!(text(&old).contains("superseded by relaunch-rule-v2"));
+
+    let a = call(
+        &client,
+        "memory_archive",
+        json!({"project": "fight-stack", "name": "relaunch-rule-v2", "reason": "test"}),
+    )
+    .await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&text(&a)).unwrap(),
+        json!({"archived": true})
+    );
+    let gone = call(
+        &client,
+        "memory_get",
+        json!({"project": "fight-stack", "name": "relaunch-rule-v2"}),
+    )
+    .await;
+    assert_eq!(text(&gone), "archived: restore via admin");
+
+    let missing = call(&client, "memory_search", json!({"query": "relaunch"})).await;
+    assert_eq!(missing.is_error, Some(true));
+    assert_eq!(
+        text(&missing),
+        "pass `project` from the session-start note (e.g. `fight-stack`)"
+    );
+
+    let denied = call(
+        &client,
+        "memory_search",
+        json!({"project": "other", "query": "relaunch"}),
+    )
+    .await;
+    assert_eq!(text(&denied), "not a member of other");
+
+    client.cancel().await.unwrap();
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn tools_work_end_to_end_stateless(db: PgPool) {
+    let (url, key) = serve(db).await;
+    exercise_every_tool(
+        url,
+        &key,
+        ClientLifecycleMode::Discover {
+            preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+        },
+    )
+    .await;
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn tools_work_end_to_end_with_legacy_sessions(db: PgPool) {
+    let (url, key) = serve(db).await;
+    exercise_every_tool(url, &key, ClientLifecycleMode::Initialize).await;
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn unauthenticated_clients_are_refused(db: PgPool) {
+    let (url, _) = serve(db).await;
+    let transport = StreamableHttpClientTransport::from_uri(url);
+    let result = ClientConfig::new(
+        ClientCapabilities::default(),
+        Implementation::new("test", "0"),
+    )
+    .serve_with_lifecycle(
+        transport,
+        ClientLifecycleMode::Auto {
+            preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+            legacy_version: Some(ProtocolVersion::V_2025_11_25),
+        },
+    )
+    .await;
+    assert!(result.is_err());
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn foreign_hosts_and_oversized_bodies_are_refused(db: PgPool) {
+    let (url, key) = serve(db).await;
+    let http = reqwest::Client::new();
+    let post = |body: String| {
+        http.post(&url)
+            .bearer_auth(&key)
+            .header("content-type", "application/json")
+            .header("accept", "application/json, text/event-stream")
+            .body(body)
+    };
+    let big = json!({"jsonrpc": "2.0", "id": 1, "method": "ping", "pad": "x".repeat(300 * 1024)});
+    assert_eq!(post(big.to_string()).send().await.unwrap().status(), 413);
+    let evil = post("{}".into()).header("host", "evil.example");
+    assert_eq!(evil.send().await.unwrap().status(), 403);
+}

@@ -63,9 +63,10 @@ async fn healthz(State(state): State<AppState>) -> Result<&'static str, StatusCo
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
 }
 
-pub fn router(state: AppState, _allowed_hosts: Vec<String>) -> Router {
+pub fn router(state: AppState, allowed_hosts: Vec<String>) -> Router {
     let protected = Router::new()
         .nest("/v1", v1::routes())
+        .nest_service("/mcp", crate::mcp::service(state.clone(), allowed_hosts))
         .layer(from_fn_with_state(state.clone(), auth_middleware));
     Router::new()
         .route("/healthz", get(healthz))
