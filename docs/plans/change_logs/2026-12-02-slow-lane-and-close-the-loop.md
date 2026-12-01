@@ -4,7 +4,7 @@ Builds sub-projects 03 and 05 together from `docs/plans/03-slow-lane-signals/pla
 
 ## Attention
 
-- `Not reviewed:` no separate reviewer has read the 03 code or this log yet. That review is the next step.
+- Reviewed by a separate Sonnet reviewer (same model family as the builder): 7 bugs and 13 risks; fixed in `90cc533`, `ffcdf8d`, see the last Decisions rows. Not fixed: R7 (labels as a trust boundary), R10 (redacting examples), R11 (quadratic loops), R13, and the commit-hash part of R2.
 - **The `no-change` suite failed its held-out run (15 of 18, needs 17).** One case, a proposal a person had already rejected, was proposed again in all three runs. So the three kinds that add something (`agents-rule-add`, `path-rule-add`, `skill-add`) are not eligible. Only `stale-removal` is.
 - **PR #1 on the scratch repo was opened with `--allow-unpassed`** and is titled `[eval not passed]`. PR #2 needed no override.
 - **The eval run of record ran on the owner's laptop**, not in the AWS eval container the spec requires (03 spec; `.agent/rules/agent-evals.md`). The container needs a `claude setup-token` login only the owner can create.
@@ -40,6 +40,10 @@ Builds sub-projects 03 and 05 together from `docs/plans/03-slow-lane-signals/pla
 | 12-02 | The skill was not adjusted after the held-out failure | Tuning on seen held-out cases would make the pass meaningless | `evals/slow-lane/passed.json` | Addition kinds stay off |
 | 12-02 | Tasks 7–9 built | Plan order | `ad6537a`, `9519d23`, `f02a0f9` | Gate green: CLI 235, core 106 |
 | 12-02 | The daemon builds its own PATH for `gh` and `git` | launchd gives no PATH; `gh` is in `/opt/homebrew/bin` | 03 spec decision 22 | Scheduled run found `gh` |
+| 12-02 | Review (separate Sonnet reviewer, same family as the builder): 7 bugs, 13 risks; fixed in `90cc533`, `ffcdf8d` | The review read the code against a threat model where transcripts and repo content are untrusted | 03 spec decisions 23–28; 05 spec decision 10 | All 7 bugs and R1–R6, R9, R12 fixed, each with a test that fails without the fix; R8 recorded as a decision only; R7, R10, R11, R13 left as follow-ups. Gate green: CLI 260, core 115 |
+| 12-02 | Correction: `--allow-unpassed` was used for the dry run and the real run of PR #1, not once | The row above says "Used once" | Verification table: both `harness nightly` commands for PR #1 carry the flag | Corrected here; the earlier row is left as written |
+| 12-02 | Correction: Tasks 5–8 product code that runs a skill was committed before the dev and held-out results existed (`bb556e1` before `175f0da`/`b4e9702`), which departs from spec decision 12 and agent-evals.md; no PR was opened without the override until the stale-removal pass was recorded | The order of the commits | `git log` | Recorded as a departure |
+| 12-02 | Correction: "With no shell, injected text has nothing to run" was overstated; see review R1 and R9 and their fixes | File tools can write a skill with inline commands, hidden characters, or files that git reads | 03 spec decisions 23 and 27 | Narrowed by the fixes |
 
 ## Where it runs
 
@@ -75,7 +79,10 @@ Not run: see Attention.
 
 ## Follow-ups
 
-- Separate review of the 03 code and this log.
+- From the review, not fixed: R7, a label is trusted to say which pull requests are the agent's and which kind they are, and anyone who can label can set it; R10, examples in the evidence table are cut and scanned for secrets but not otherwise redacted; R11, some loops over pull requests and signals are quadratic; R13; and commit hashes in engine text still become links.
+- Pin the model id the evals and the nightly run use, instead of the `opus` alias (03 decision 28).
+- Live-check `gh pr merge --disable-auto` on a pull request with no pending merge, and `--match-head-commit` with `--auto`.
+- Running `run.py record` again needs fresh runs: the local run records have no hashes.
 - Add a dev case for a softly worded rejection, revise the `propose` skill, write fresh held-out cases, and re-run.
 - Run the suites in the AWS eval container once the owner has created its login token.
 - Live-check the agent merge and the policy PR; confirm GitHub's squash sha is the one a revert names.

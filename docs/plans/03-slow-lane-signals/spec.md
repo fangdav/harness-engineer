@@ -60,7 +60,7 @@ A **signal** is evidence of friction found in one session by plain Rust code. No
 
 - **Command key.** The program and its subcommand: `cd api && SHOP_ENV=test cargo test -p orders` becomes `cargo test`. Leading `cd …` segments and `NAME=value` words are skipped, and the program loses its folder.
 - **Error class.** The first non-empty line of the error that is not `Exit code N`, lower-cased, absolute paths replaced by `<path>`, digits by `N`, cut at 80 characters. ✅ A failed `Bash` call's result starts with an `Exit code N` line (seen in this session's own tool output, §15).
-- **A fingerprint is the same string on any laptop**, because it holds no home folder, no session id and no timestamp.
+- **A fingerprint is the same string on any laptop**, because it holds no home folder, no session id and no timestamp. It is at most 200 characters; a longer one is cut and ends in a short hash of the whole (decision 25).
 - **Why only two kinds start proposals.** A failure that repeats is the normal shape of test-driven work, and without a working form there is nothing to write down. Precision comes first: every candidate costs an Opus run (decision 2).
 
 `tests going from fail to pass` and `turns to finish` from the 2026-09-30 scoreboard are not detected in v1 (decision 2). The access-log signals (searches returning nothing, wake-up entries never opened) are not read in v1 either: they need a new server endpoint, and nothing in v1 consumes them (rule 13).
@@ -111,11 +111,15 @@ A closed set, defined in `harness-core`. The kind of a change is **worked out fr
 
 After the engine exits, `harness-core` decides from `git status` and `git diff --cached --numstat` in the clone:
 
-1. Every changed path is a harness path: a file named `AGENTS.md` or `CLAUDE.md`, or a path under `.agent/rules/`, `.claude/rules/`, `.claude/skills/` or `.agents/skills/`. Anything else, including `.claude/settings*.json`, `.harness/` and hooks, fails the run.
+1. Every changed path is a harness path: a file named `AGENTS.md` or `CLAUDE.md`, or a path under `.agent/rules/`, `.claude/rules/`, `.claude/skills/` or `.agents/skills/`. Anything else, including `.claude/settings*.json`, `.harness/` and hooks, fails the run. A path holds only `A-Z a-z 0-9 . _ / -`.
 2. The diff matches exactly one row of §4, within its limits.
-3. No added line trips the secret scanner. No path is a symlink that the run created.
-4. For `stale-removal`: the file is the one the candidate named, and a deleted line holds the dead reference (05 §3).
-5. The reply follows the protocol (§7).
+3. No added line trips the secret scanner, holds an invisible or direction-changing character, or is longer than 400 characters. No path is a symlink that the run created, or a file written where a symlink was.
+4. A new `SKILL.md` has only `name` and `description` in its frontmatter and no inline command syntax.
+5. For `stale-removal`: the file is the one the candidate named, and every deleted line that is not blank holds the dead reference (05 §3).
+6. The reply follows the protocol (§7).
+7. Before any of this, nothing under the clone's `.git` except its object store changed during the engine run.
+
+Items 1, 3, 4, 5 and 7 were tightened on 2026-12-02 after review (decision 23).
 
 A run that fails any check opens no PR. The clone is thrown away and the failure is logged with its reason.
 
@@ -218,7 +222,7 @@ or the single line `no change: <reason>`. Reasons for `propose`: `no-known-fix`,
 
 1. **Preflight.** Stop if paused, if `gh auth status` fails, or if no kind is eligible (§6).
 2. **Clone** the repo's `origin` into the work folder: `git clone --filter=blob:none --single-branch <url> repo`. ✅ A clone made this way can still answer `git log --diff-filter=D -- <path>` (§15), which 05 needs.
-3. **Read GitHub once:** `gh pr list --repo <owner/name> --label harness --state all --limit 100 --json number,title,state,mergedAt,closedAt,mergeCommit,labels,body,comments,url`. ✅ Every field is offered by gh 2.82.0 (§15).
+3. **Read GitHub:** the open pull requests, then every state (decision 26): `gh pr list --repo <owner/name> --label harness --state <open|all> --limit 1000 --json number,title,state,mergedAt,closedAt,mergeCommit,labels,body,comments,url`. ✅ Every field is offered by gh 2.82.0 (§15).
 4. **05 checks that need no engine:** after-merge verdicts, revert PRs and policy PRs (05 §4, §5).
 5. **Staleness (05 §3):** at most one `find-stale` run, and at most one PR from it.
 6. **Proposals:** skipped when 3 or more `harness` PRs are open. Otherwise, for up to 2 candidates (§3) that pass the skip rules (§9): write the inputs, run `propose`, check the diff (§5), commit, push, open the PR.
@@ -244,6 +248,10 @@ The same three fields, in the same order, in every channel (`.agent/rules/design
 ## What changed
 Added one rule to `AGENTS.md` (+1 −0). Every session in this repo reads this file, so the rule costs a little context each time.
 
+~~~text
+<the added lines, for the three kinds that add; in the real body this is a backtick fence>
+~~~
+
 <the engine's two or three sentences>
 
 ## How to undo
@@ -256,27 +264,32 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
 - Session ids are shown as their first 8 characters: enough for the owner to find the transcript, and nothing a reader can open.
 - The last line is the **trailer**: one JSON object in an HTML comment. It is how later runs know what a PR was about without a model.
 - Labels: `harness` and `harness:<kind>`, created with `gh label create --force` first (✅ the flag exists, §15).
-- Branch: `harness/<first 8 hex characters of SHA-256 of the fingerprint>`. A leftover branch with no PR is deleted and remade.
-- The commit is authored by the teammate's own git identity; the PR is opened under their `gh` login.
+- Branch: `harness/<first 8 hex characters of SHA-256 of the fingerprint>`. A leftover branch with no open PR is deleted and remade; GitHub is asked about that branch right before the push (decision 26).
+- The commit is authored by the teammate's own git identity, or by `harness` when the clone has none (decision 27); the PR is opened under their `gh` login.
 
 ### Skip rules (rejection memory and duplicates)
 
 A candidate is skipped, before any engine run, when its fingerprint is:
 
-- in the trailer of **any** `harness` PR among the last 100, open, merged or closed. Open means a duplicate. Closed without merging means rejected. Merged means done; 05 judges whether it helped.
+- in the trailer of **any** listed `harness` PR, open, merged or closed. Open means a duplicate. Closed without merging means rejected. Merged means done; 05 judges whether it helped.
+- the fingerprint of a branch that is the head of any listed PR, whatever its body says (decision 26).
 - in `~/.harness/state/declined/<project>.json` with a date inside the last 30 days. The engine said `no change` then, and asking nightly would spend an Opus run on the same answer.
+- in `~/.harness/state/unopened/<project>.json` with a date inside the last 7 days. That run was refused or failed (decision 25).
+
+No `propose` run starts at all while no kind that adds is eligible (decision 25).
 
 The `propose` skill also gets `rejected.json`: the title and the last comment of up to 20 closed, unmerged `harness` PRs. That catches the same idea under a different fingerprint. Eval suite `no-change` has cases for it.
 
 ## 10. When the agent merges
 
-The daemon runs `gh pr merge <number> --repo <owner/name> --auto --squash` and adds the label `harness:auto-merged` when **all** of these hold. The check is one pure function.
+The daemon adds the label `harness:auto-merged` and then runs `gh pr merge <number> --repo <owner/name> --auto --squash --match-head-commit <the pushed commit>` when **all** of these hold. The check is one pure function. If the label cannot be added, there is no merge (decision 26).
 
 - The kind is `stale-removal`. **In v1 only deletions may be merged by the agent** (decision 7).
 - The repo's committed `.harness/config.toml` lists it: `[slow_lane] auto_merge = ["stale-removal"]`. The default is an empty list.
 - The kind is eligible (§6).
 - The commit that removed the path is at least 7 days old (05 §3).
-- No open `harness:policy` PR names the kind (05 §5).
+- No open `harness:policy` PR names the kind (05 §5). While one is open, a merge asked for earlier and not yet carried out is taken back with `gh pr merge --disable-auto` (decision 26).
+- No deleted line forbids something: never, do not, don't, avoid, must not, no longer (decision 26).
 
 GitHub's own requirements still apply, because `--auto` waits for them. ❓ What `--auto` does on a repo with no branch protection, and whether the repo must first allow auto-merge, is checked in acceptance (§16).
 
@@ -350,6 +363,12 @@ Earlier decisions are in §2 and the architecture spec. These were made on 2026-
 | 20 | 2026-12-02: the holdout run of record has not happened, so no kind is eligible yet and `harness nightly` would open nothing | **`harness nightly --allow-unpassed` opens a pull request for a kind with no recorded eval pass, and marks it: the title starts with `[eval not passed]` and the body opens with an "Eval not passed" note.** Without the flag nothing changes: a kind with no pass is `refused: <kind> has no eval pass`, and a repo is skipped when no kind is eligible. The flag is for the hand-run end-to-end check on a scratch repo; the daemon's scheduled run (Task 9) never passes it. | The rest of the path (clone, engine, diff check, push, `gh pr create`) has to be proven on real GitHub before the suites are run for the record, and a person must be able to tell such a pull request from one whose skill passed. The diff check (§10) still runs first, so the flag cannot widen what a pull request may touch. Tested by `allow_unpassed_opens_the_pr_and_marks_it` and `an_ineligible_kind_is_refused` (`crates/harness-cli/src/slow_lane/nightly.rs`). |
 | 21 | 2026-12-02: the first live `harness nightly` hung for the full 120 s on `git clone https://github.com/<owner>/<repo>.git` of a private repo | **Every git command the slow lane sends to the remote (clone, `ls-remote`, push, deleting a remote branch, and a revert, which may fetch from the remote of a partial clone) runs with `GIT_TERMINAL_PROMPT=0` and with `-c credential.helper= -c 'credential.helper=!gh auth git-credential'`.** Local git commands are unchanged. | Plain git had no credential helper for the HTTPS remote and waited for someone to type a password. With prompting off, a missing credential fails at once. The helper makes git use the login `gh` already has, and the nightly run already needs `gh` (§8, step 1), so there is no second login to set up. The empty helper comes first because it clears inherited ones. SSH remotes never ask a helper, so they are unaffected. Tested by `network_commands_use_ghs_login_and_never_prompt_and_local_ones_do_not` (`crates/harness-cli/src/adapters/git.rs`). ❓ That `gh auth git-credential` answers when started by launchd is checked in acceptance C7 (§16). |
 | 22 | 2026-12-02: what the daemon-started run needs that a run by hand does not | **(a) The daemon runs `gh` and `git` with its own PATH plus the folder `claude` is in, `/opt/homebrew/bin` and `/usr/local/bin`. (b) Only the daemon writes `nightly-last`, and it writes it before the run starts. (c) The daemon's run takes no options, so it never passes `--allow-unpassed`.** | (a) launchd starts the daemon without the shell's PATH (`crates/harness-cli/src/launchd.rs`, the plist sets none), and ✅ on the build machine `gh` is at `/opt/homebrew/bin/gh` (`which gh`). git needs the same PATH to start `gh` as its credential helper (decision 21). `harness doctor` runs from a terminal, so it cannot prove this; ❓ acceptance C7 does. (b) Written first, a run that fails is not started again 30 seconds later; it runs again the next day. A run by hand does not count as the day's run, so §8 step 8's "record today's date" is done by the daemon, not by `harness nightly`. (c) Decision 20's flag is for a person at a terminal. Tested by `nightly_last_is_written_before_the_run_starts` and `the_daemons_tools_are_looked_for_beside_claude_and_where_homebrew_installs` (`crates/harness-cli/src/commands/daemon.rs`). |
+| 23 | 2026-12-02 (review): what the diff check lets through | **(a) A `stale-removal` may delete only lines that hold the dead reference; blank lines do not count. (b) A changed path holds only `A-Z a-z 0-9 . _ / -`. (c) An added line may not hold an invisible, zero-width, direction-changing or tag character, or be longer than 400 characters. (d) A new `SKILL.md` has only `name` and `description` in its frontmatter and no inline command syntax (a backtick span opened with `!` beside the backtick). (e) A file written where the commit had a symlink is refused. (f) A run that changed anything under the clone's `.git`, other than its object store, is refused before any git command runs.** | The check said "a deleted line holds the reference", so a run could delete nine other lines with it. A path with a backtick or a newline could break the PR body. Hidden characters, extra frontmatter keys such as `allowed-tools` and inline commands are how untrusted transcript text could reach a later agent as more than words. Every recorded eval run already fits these limits (longest added line 237 characters), so the recorded pass still describes the behaviour; decision 28 says why no re-run was forced. |
+| 24 | 2026-12-02 (review): what a pull request body may carry | **The body of an addition quotes the added lines in a fenced `text` block, at most 60 lines, with a fence longer than any run of backticks inside. Text from the engine or a transcript also has `&`, a leading `#`, `>` or list marker, and `#123` / `GH-123` references taken apart.** Commit hashes are not touched: no cheap rule tells a hash from a word. | A reader, and a person approving a merge, should see what was added without opening the diff, and nothing in it can close the block. A reference to another issue would notify people there. |
+| 25 | 2026-12-02 (review): engine runs that cannot end in a pull request | **(a) No `propose` run starts unless an addition kind is eligible or the run is by hand with `--allow-unpassed`; each candidate is logged `skipped: no kind that adds has an eval pass`. (b) A candidate whose run was refused or failed is kept in `~/.harness/state/unopened/<project>.json` and waits 7 days. (c) A fingerprint is at most 200 characters: the first 191, a colon and 8 hex characters of the SHA-256 of the whole.** | With only `stale-removal` eligible, every nightly `propose` run was paid for and then refused. A candidate that fails every time was first in line every night and starved the others. An unbounded fingerprint goes into a file name, a branch hash and a PR trailer. |
+| 26 | 2026-12-02 (review): what the run knows about GitHub before it pushes or merges | **(a) Open `harness` pull requests are listed by themselves, then all states, 1,000 each; if either list cannot be read the repo's night fails and nothing is merged. (b) A candidate is skipped when a pull request in any state has its branch as head, even with a rewritten body. (c) A leftover remote branch is deleted only after `gh pr list --head <branch> --state open`, asked right then, says no open pull request is on it; otherwise the run is logged `skipped` and pushes nothing. (d) The `harness:auto-merged` label is added before `gh pr merge --auto --squash --match-head-commit <pushed sha>`; if the label cannot be added there is no merge. (e) While a policy pull request about a kind is open, an open pull request of that kind with the `harness:auto-merged` label gets `gh pr merge --disable-auto` and loses the label. (f) A removal whose deleted lines forbid something (never, do not, don't, avoid, must not, no longer) is proposed and never merged by the agent.** | A list of the last 100 in any state could lose an open policy pull request or an open duplicate behind old ones. Deleting a branch closes the pull request on it. A merge without the label would never be counted if a person undid it (05 §5). `--match-head-commit` means only the commit the diff check read can merge. Deleting a prohibition is the removal most likely to be wrong when the path it names is gone but the rule still matters. ❓ What `--disable-auto` does on a pull request with no pending merge is not checked live. |
+| 27 | 2026-12-02 (review): how the slow lane runs git | **Every git command carries `-c core.hooksPath=/dev/null -c commit.gpgsign=false -c core.fsmonitor=false`. A commit or revert adds `-c user.name=harness -c user.email=harness@users.noreply.github.com` only when the clone has no identity. A merge commit is reverted with `-m 1`. The path in `git log -- <path>` is passed with `--literal-pathspecs`.** | A hook or an fsmonitor command in the clone would run with the daemon's rights. A daemon under launchd may have no identity or no signing agent, and the commit would fail. A repo that merges with merge commits could not be reverted. A reference such as `docs/[ab].md` is a path a file named, not a pattern. This narrows the 2026-12-02 statement "with no shell, injected text has nothing to run": file tools can write files that git reads. |
+| 28 | 2026-12-02 (review): what a recorded eval pass covers | **A pass is tied to the hashes of the skill text and the flags file, and to nothing else. Changing the diff-check rules, or a change in the model behind the `opus` alias, needs a re-run by policy, not by code. Each local run record now holds the hashes it ran with, and `report` and `record` ignore records with other hashes or none.** Follow-up: pin the model id. | The binary cannot hash a model, and hashing the checker would turn every refactor into a re-run. Before this, runs of older skill text left on disk could be recorded as a pass for newer text. The 2026-12-02 run of record is unchanged; running `record` again needs fresh runs, because the local records have no hashes. |
 
 ## 15. Verified locally on 2026-12-02
 

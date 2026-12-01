@@ -28,7 +28,7 @@ Studies found always-loaded context files often add cost without raising success
 1. In the fresh clone, read every harness file (the same path set as 03 §5).
 2. Take each backticked span that looks like a repo path: no spaces, has a `/`, and does not start with `/`, `~`, `$`, `<` or `http`, and holds none of `*`, `{`, `…`.
 3. Keep those that do not exist in the clone, tried from the repo root and from the harness file's own folder.
-4. Ask git who removed it: `git log --diff-filter=D --format=%H%x09%cI%x09%s -1 -- <path>`. ✅ This returns the commit for a deleted path and for the old name of a renamed one, and nothing for a path that never existed (03 §15, git probe).
+4. Ask git who removed it: `git --literal-pathspecs log --diff-filter=D --format=%H%x09%cI%x09%s -1 -- <path>`. ✅ This returns the commit for a deleted path and for the old name of a renamed one, and nothing for a path that never existed (03 §15, git probe).
 5. A reference is a **stale candidate** when that commit exists and is at least 7 days old.
 
 Step 4 is what ties the check to merged code. An example path, a planned path or a path in another repo never existed here, so it is never a candidate.
@@ -37,7 +37,7 @@ Step 4 is what ties the check to merged code. An example path, a planned path or
 
 - At most one candidate a night goes to the engine, as `stale.json`: the file, the line, the reference, and the removing commit's short hash, date and subject.
 - The skill deletes exactly that instruction, or replies `no change: still-true | needs-edit | not-an-instruction`. An instruction that only needs its path updated is `needs-edit`: v1 deletes or leaves alone, and never rewrites (03 decision 8).
-- Code then checks the diff: deletions only, at most 10 lines, in the named file, and a deleted line holds the dead reference (03 §5).
+- Code then checks the diff: deletions only, at most 10 lines, in the named file, and every deleted line that is not blank holds the dead reference (03 §5).
 
 ### The PR
 
@@ -55,10 +55,10 @@ Deleted one instruction from `AGENTS.md` (+0 −1):
 ## How to undo
 Close this pull request. If it is already merged, revert its one commit: `gh pr view <number> --json mergeCommit`, then `git revert <that sha>`.
 
-<!-- harness {"v":1,"kind":"stale-removal","fingerprints":["stale:AGENTS.md:scripts/seed.sh"],"sessions":[]} -->
+<!-- harness {"v":1,"kind":"stale-removal","fingerprints":["stale:AGENTS.md:scripts/seed.sh:93b084fd"],"sessions":[]} -->
 ```
 
-The fingerprint `stale:<file>:<path>` goes through the same skip rules as any candidate (03 §9), so a closed staleness PR is not opened again.
+The fingerprint `stale:<file>:<path>:<hash of the line>` (decision 10) goes through the same skip rules as any candidate (03 §9), so a closed staleness PR is not opened again.
 
 ## 4. Effect of merged changes
 
@@ -126,6 +126,7 @@ Made on 2026-12-02 under the owner's standing instruction of 2026-12-01. "(was Q
 | 7 | Is the effect computed from one laptop's sessions or the team's? | **This laptop's**, because signals are local in v1 (03 decision 3). | Two laptops may reach different verdicts; the revert PR's trailer means at most one is opened. Team-wide rates arrive with the server table, when it is needed. |
 | 8 | 2026-12-02: how many policy PRs, and how a later run knows one was opened | **One per undone agent merge: the trailer fingerprint is `policy:<kind>:#<undone PR>`.** No new one is opened for a kind while one is open. | A policy PR closed unmerged means the team kept the right after seeing that one revert. A fingerprint of the kind alone would then hide every later revert of the same kind for good. Tested by `an_undone_agent_merge_opens_a_policy_pr` and `a_closed_policy_pr_restores_the_right` (`crates/harness-cli/src/slow_lane/nightly.rs`). |
 | 9 | 2026-12-02: a merged signal-driven change that someone already reverted | **No verdict and no revert PR.** | The change is no longer in the repo, so its after window measures nothing, and a second revert would re-apply nothing useful. |
+| 10 | 2026-12-02 (review): which line a staleness candidate is, and what may be deleted for it | **The fingerprint is `stale:<file>:<path>:<first 8 hex characters of SHA-256 of the line's text>`. A pull request with the earlier form `stale:<file>:<path>` still suppresses the candidate. The diff may delete only lines that hold the dead reference. A deleted line that forbids something is never merged by the agent. The path goes to `git log` as a literal pathspec. A revert PR for a merge commit uses `git revert -m 1`.** | With one fingerprint per file and path, a closed pull request about one line hid every other line naming the same dead path for good. The other four are in 03 decisions 23, 26 and 27. |
 
 ## 10. Not verified
 
