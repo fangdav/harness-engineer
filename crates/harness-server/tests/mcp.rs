@@ -315,3 +315,57 @@ async fn the_engine_source_header_is_recorded_on_mcp_writes(db: PgPool) {
         ]
     );
 }
+
+/// Codex's default approval mode prompts for every tool except read-only ones and those that are
+/// non-destructive and closed-world, so each tool's hints must say what it really does.
+#[sqlx::test(migrations = "../../migrations")]
+async fn tool_annotations_say_what_each_tool_does(db: PgPool) {
+    let (url, key) = serve(db).await;
+    let client = connect(url, &key, ClientLifecycleMode::Initialize).await;
+    let tools = client.list_tools(Default::default()).await.unwrap();
+    let mut hints: Vec<_> = tools
+        .tools
+        .iter()
+        .map(|t| {
+            let a = t.annotations.as_ref().unwrap();
+            (
+                t.name.to_string(),
+                a.read_only_hint,
+                a.destructive_hint,
+                a.open_world_hint,
+            )
+        })
+        .collect();
+    hints.sort();
+    assert_eq!(
+        hints,
+        [
+            ("memory_archive".to_string(), None, Some(true), Some(false)),
+            ("memory_get".to_string(), Some(true), None, None),
+            ("memory_search".to_string(), Some(true), None, None),
+            ("memory_update".to_string(), None, Some(false), Some(false)),
+            ("memory_write".to_string(), None, Some(false), Some(false)),
+        ]
+    );
+    client.cancel().await.unwrap();
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn initialize_does_not_open_a_server_side_session(db: PgPool) {
+    let (url, key) = serve(db).await;
+    let initialize = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-11-25", "capabilities": {},
+        "clientInfo": {"name": "test", "version": "0"}}});
+    let res = reqwest::Client::new()
+        .post(&url)
+        .bearer_auth(&key)
+        .header("content-type", "application/json")
+        .header("accept", "application/json, text/event-stream")
+        .body(initialize.to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert!(res.headers().get("mcp-session-id").is_none());
+    assert!(res.text().await.unwrap().contains("\"serverInfo\""));
+}

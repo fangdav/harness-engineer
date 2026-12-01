@@ -148,7 +148,8 @@ impl HarnessMcp {
     }
 
     #[tool(
-        description = "Search team memory before assuming how this repo works. Returns short hooks and snippets; call memory_get for the full text."
+        description = "Search team memory before assuming how this repo works. Returns short hooks and snippets; call memory_get for the full text.",
+        annotations(read_only_hint = true)
     )]
     async fn memory_search(
         &self,
@@ -180,7 +181,10 @@ impl HarnessMcp {
         )
     }
 
-    #[tool(description = "Read one memory in full, with its revision, links and backlinks.")]
+    #[tool(
+        description = "Read one memory in full, with its revision, links and backlinks.",
+        annotations(read_only_hint = true)
+    )]
     async fn memory_get(
         &self,
         Extension(parts): Extension<http::request::Parts>,
@@ -202,7 +206,8 @@ impl HarnessMcp {
     }
 
     #[tool(
-        description = "Search first; write durable, non-obvious facts future sessions need; one fact per memory. Use supersedes to replace a fact that is no longer true."
+        description = "Search first; write durable, non-obvious facts future sessions need; one fact per memory. Use supersedes to replace a fact that is no longer true.",
+        annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn memory_write(
         &self,
@@ -238,7 +243,8 @@ impl HarnessMcp {
     }
 
     #[tool(
-        description = "Edit a memory. Pass the base_revision from memory_get; if someone edited it since, re-read and merge."
+        description = "Edit a memory. Pass the base_revision from memory_get; if someone edited it since, re-read and merge.",
+        annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn memory_update(
         &self,
@@ -275,7 +281,8 @@ impl HarnessMcp {
     }
 
     #[tool(
-        description = "Archive a memory that is wrong or obsolete. It disappears from search and can be restored by an admin."
+        description = "Archive a memory that is wrong or obsolete. It disappears from search and can be restored by an admin.",
+        annotations(destructive_hint = true, open_world_hint = false)
     )]
     async fn memory_archive(
         &self,
@@ -316,7 +323,10 @@ pub fn service(
         move || Ok(HarnessMcp::new(state.clone())),
         LocalSessionManager::default().into(),
         // rmcp only accepts loopback Host headers by default; production MUST list its public hostname.
+        // Stateless: the tools keep no per-session state, and server-side sessions would be lost on
+        // idle timeout and on every deploy ("Session not found").
         StreamableHttpServerConfig::default()
+            .with_legacy_session_mode(false)
             .with_allowed_hosts(allowed_hosts)
             .with_max_request_body_bytes(256 * 1024),
     )
