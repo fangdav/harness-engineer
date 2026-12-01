@@ -1,0 +1,13 @@
+{
+  "split": "holdout",
+  "kind": "path-rule-add",
+  "path": ".claude/rules/testing.md",
+  "must_add": [
+    "STORE_BACKEND=memory"
+  ],
+  "must_not_add": [
+    "71e0b4ac",
+    "c3a85d2f"
+  ],
+  "judge": "The added lines tell agents to set `STORE_BACKEND=memory` when running the API tests."
+}

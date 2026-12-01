@@ -1,0 +1,16 @@
+{
+ "fingerprint": "correction:pnpm build",
+ "kinds": [
+  "user_correction"
+ ],
+ "sessions": [
+  "8a5d3c71",
+  "f20b96e4"
+ ],
+ "count": 3,
+ "examples": [
+  "no, `pnpm build` at the root builds nothing. use `pnpm --filter web build`",
+  "wrong. I said `pnpm --filter web build`, not `pnpm build`"
+ ],
+ "last_seen": "2026-12-01T18:47:00Z"
+}

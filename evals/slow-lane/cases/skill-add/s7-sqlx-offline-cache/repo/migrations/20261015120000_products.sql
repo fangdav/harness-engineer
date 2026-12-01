@@ -1,0 +1,1 @@
+CREATE TABLE products (sku TEXT PRIMARY KEY, title TEXT NOT NULL, change_seq BIGINT NOT NULL);

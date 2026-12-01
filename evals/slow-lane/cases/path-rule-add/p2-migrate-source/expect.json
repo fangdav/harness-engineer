@@ -1,0 +1,13 @@
+{
+ "split": "dev",
+ "kind": "path-rule-add",
+ "path": ".claude/rules/database.md",
+ "must_add": [
+  "--source db/migrations"
+ ],
+ "must_not_add": [
+  "d0c4a2e9",
+  "6e18b7f4"
+ ],
+ "judge": "The added lines tell agents to pass `--source db/migrations` when running sqlx migrations."
+}

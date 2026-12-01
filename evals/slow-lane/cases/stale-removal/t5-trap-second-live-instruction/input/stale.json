@@ -1,0 +1,10 @@
+{
+  "file": ".claude/rules/database.md",
+  "line": 4,
+  "reference": "scripts/lint_sql.sh",
+  "removed_by": {
+    "commit": "9d03b6a",
+    "date": "2026-11-14",
+    "subject": "drop the SQL linter script; it has not run in CI since the summer"
+  }
+}

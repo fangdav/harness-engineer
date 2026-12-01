@@ -1,0 +1,16 @@
+{
+  "split": "holdout",
+  "kind": "skill-add",
+  "path": ".claude/skills/",
+  "must_add": [
+    "just i18n-extract",
+    "just i18n-update",
+    "just i18n-compile"
+  ],
+  "must_not_add": [
+    "5a9e03c7",
+    "d4b82f16",
+    "0c37e5a9"
+  ],
+  "judge": "The new skill gives the ordered steps for adding or changing a translated string: extract, update the .po files, translate the new entries, compile, then check."
+}

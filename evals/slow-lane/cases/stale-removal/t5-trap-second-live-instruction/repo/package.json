@@ -1,0 +1,7 @@
+{
+  "name": "acme-shop-loyalty",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  }
+}

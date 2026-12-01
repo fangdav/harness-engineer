@@ -1,0 +1,16 @@
+{
+  "fingerprint": "bash:git push:error: src refspec mian does not match any",
+  "kinds": [
+    "rediscovered_fact"
+  ],
+  "sessions": [
+    "8c2e4f17",
+    "d5a093be"
+  ],
+  "count": 2,
+  "examples": [
+    "git push origin mian ⇒ git push origin main",
+    "git push -u origin mian ⇒ git push -u origin main"
+  ],
+  "last_seen": "2026-11-26T19:03:00Z"
+}

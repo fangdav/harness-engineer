@@ -1,0 +1,25 @@
+# Translations. The steps, in this order:
+#   1. just i18n-extract    pull new strings from the templates into locales/messages.pot
+#   2. just i18n-update     merge them into every locales/<lang>/LC_MESSAGES/messages.po
+#   3. fill in the new empty msgstr entries in each .po file by hand
+#   4. just i18n-compile    build the .mo files the app loads
+#   5. just i18n-check      fails if any .po has an empty or fuzzy entry
+# Never edit messages.pot or a .mo file by hand.
+
+i18n-extract:
+    pybabel extract -F babel.cfg -o locales/messages.pot emails/
+
+i18n-update:
+    pybabel update -i locales/messages.pot -d locales
+
+i18n-compile:
+    pybabel compile -d locales
+
+i18n-check:
+    python scripts/check_translations.py locales
+
+preview event lang:
+    python -m emails.preview {{event}} {{lang}}
+
+test:
+    pytest -q

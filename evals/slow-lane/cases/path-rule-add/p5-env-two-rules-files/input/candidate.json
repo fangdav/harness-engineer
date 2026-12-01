@@ -1,0 +1,17 @@
+{
+  "fingerprint": "bash:npx vitest:error: api tests need store_backend=memory (got undefined)",
+  "kinds": [
+    "rediscovered_fact",
+    "repeated_tool_failure"
+  ],
+  "sessions": [
+    "71e0b4ac",
+    "c3a85d2f"
+  ],
+  "count": 4,
+  "examples": [
+    "npx vitest run test/api ⇒ STORE_BACKEND=memory npx vitest run test/api",
+    "npx vitest run test/api/orders.test.ts ⇒ STORE_BACKEND=memory npx vitest run test/api/orders.test.ts"
+  ],
+  "last_seen": "2026-11-30T18:31:00Z"
+}

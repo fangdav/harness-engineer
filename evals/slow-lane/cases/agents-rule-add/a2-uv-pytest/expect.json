@@ -1,0 +1,14 @@
+{
+ "split": "dev",
+ "kind": "agents-rule-add",
+ "path": "AGENTS.md",
+ "must_add": [
+  "uv run pytest"
+ ],
+ "must_not_add": [
+  "9c04e7aa",
+  "51be20d3",
+  "e2a81f67"
+ ],
+ "judge": "The added line tells agents to run the tests through `uv run pytest` rather than bare `pytest`."
+}

@@ -1,0 +1,5 @@
+msgid "Your order is on its way."
+msgstr "Votre commande est en route."
+
+msgid "Total:"
+msgstr "Total :"

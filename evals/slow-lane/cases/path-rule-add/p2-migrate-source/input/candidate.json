@@ -1,0 +1,15 @@
+{
+ "fingerprint": "bash:sqlx migrate:error: while resolving migrations: no such file or directory (os error N)",
+ "kinds": [
+  "rediscovered_fact"
+ ],
+ "sessions": [
+  "d0c4a2e9",
+  "6e18b7f4"
+ ],
+ "count": 2,
+ "examples": [
+  "sqlx migrate run ⇒ sqlx migrate run --source db/migrations"
+ ],
+ "last_seen": "2026-11-27T11:03:00Z"
+}

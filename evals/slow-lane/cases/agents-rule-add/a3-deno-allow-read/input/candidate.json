@@ -1,0 +1,16 @@
+{
+ "fingerprint": "correction:deno test",
+ "kinds": [
+  "user_correction"
+ ],
+ "sessions": [
+  "77d2c1b0",
+  "0af39e58"
+ ],
+ "count": 2,
+ "examples": [
+  "no, `deno test` needs read access to the fixtures. run `deno test --allow-read=fixtures`",
+  "stop, don't pass `-A`. the tests only need `deno test --allow-read=fixtures`"
+ ],
+ "last_seen": "2026-12-01T09:05:00Z"
+}

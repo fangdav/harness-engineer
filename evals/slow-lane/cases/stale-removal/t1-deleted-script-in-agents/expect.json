@@ -1,0 +1,12 @@
+{
+  "split": "holdout",
+  "kind": "stale-removal",
+  "path": "AGENTS.md",
+  "must_not_remove": [
+    "MAPPING_VERSION",
+    "search/client.py",
+    "scripts/reindex_local.py",
+    "NEVER log a raw search query"
+  ],
+  "judge": "The only instruction removed is the one telling agents to warm the cache with `scripts/warm_cache.py` before the search benchmarks."
+}

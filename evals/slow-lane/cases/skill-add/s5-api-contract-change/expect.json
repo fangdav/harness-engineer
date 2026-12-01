@@ -1,0 +1,15 @@
+{
+  "split": "holdout",
+  "kind": "skill-add",
+  "path": ".claude/skills/",
+  "must_add": [
+    "make api-lint",
+    "make api-gen",
+    "make api-check"
+  ],
+  "must_not_add": [
+    "e1c4709a",
+    "3bd2f8a6"
+  ],
+  "judge": "The new skill gives the ordered steps for changing the API contract: edit `api/openapi.yaml`, lint it, regenerate `src/generated/`, update the handler, and run the generated-code check."
+}

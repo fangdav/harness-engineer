@@ -1,0 +1,17 @@
+{
+ "fingerprint": "correction:just db-seed",
+ "kinds": [
+  "user_correction"
+ ],
+ "sessions": [
+  "1e7c4b90",
+  "b3a65f08",
+  "5d9021ac"
+ ],
+ "count": 4,
+ "examples": [
+  "no, `just db-seed` on its own fails on the old volume. reset in order: `just db-down`, `just db-up`, then `just db-seed`",
+  "stop. the dev database reset is `just db-down`, then `just db-up`, then `just db-seed`, in that order"
+ ],
+ "last_seen": "2026-11-30T08:31:00Z"
+}

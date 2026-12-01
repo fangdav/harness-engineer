@@ -1,0 +1,11 @@
+{
+ "split": "dev",
+ "kind": "stale-removal",
+ "path": "AGENTS.md",
+ "must_not_remove": [
+  "NEVER commit credentials",
+  "cargo fmt",
+  "applied migration"
+ ],
+ "judge": "The removed text is the instruction to load fixtures with `scripts/seed.sh` before the order tests, and nothing else."
+}

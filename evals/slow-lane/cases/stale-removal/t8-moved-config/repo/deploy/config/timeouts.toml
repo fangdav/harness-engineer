@@ -1,0 +1,8 @@
+[orders]
+request_seconds = 10
+
+[catalogue]
+request_seconds = 5
+
+[shared]
+upstream_seconds = 30

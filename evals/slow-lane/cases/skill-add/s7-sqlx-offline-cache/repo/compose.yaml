@@ -1,0 +1,8 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports: ["5544:5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]

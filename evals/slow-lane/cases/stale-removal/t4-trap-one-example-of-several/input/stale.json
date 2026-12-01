@@ -1,0 +1,10 @@
+{
+  "file": "AGENTS.md",
+  "line": 5,
+  "reference": "api/handlers/refunds.py",
+  "removed_by": {
+    "commit": "a25c7e1",
+    "date": "2026-11-10",
+    "subject": "fold the refund endpoints into the orders handler"
+  }
+}

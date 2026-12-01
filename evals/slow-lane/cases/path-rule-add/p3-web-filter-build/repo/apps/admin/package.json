@@ -1,0 +1,8 @@
+{
+  "name": "admin",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "lint": "eslint ."
+  }
+}

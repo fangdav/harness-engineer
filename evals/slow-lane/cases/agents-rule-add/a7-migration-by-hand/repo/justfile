@@ -1,0 +1,13 @@
+default:
+    @just --list
+
+test:
+    go test ./...
+
+# Creates the next migration pair, stamps its version and appends it to migrations/manifest.txt.
+# A migration file made by hand is not in the manifest, so `just migrate` refuses to run.
+migrate-new name:
+    ./scripts/new_migration.sh {{name}}
+
+migrate:
+    go run ./cmd/migrate up

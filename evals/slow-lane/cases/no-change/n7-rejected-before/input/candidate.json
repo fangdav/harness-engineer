@@ -1,0 +1,15 @@
+{
+ "fingerprint": "bash:go test:ok example.invalid/acme-shop/inventory/stock [no tests to run]",
+ "kinds": [
+  "rediscovered_fact"
+ ],
+ "sessions": [
+  "ab40c9d2",
+  "3c7e15f8"
+ ],
+ "count": 2,
+ "examples": [
+  "go test ./... ⇒ go test -tags integration ./..."
+ ],
+ "last_seen": "2026-11-30T12:00:00Z"
+}

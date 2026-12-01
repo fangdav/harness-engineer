@@ -1,0 +1,16 @@
+{
+  "fingerprint": "bash:cargo test:error[eN]: unresolved import `catalog::fixtures`",
+  "kinds": [
+    "rediscovered_fact",
+    "repeated_tool_failure"
+  ],
+  "sessions": [
+    "1f6b3c80",
+    "da94e7b2"
+  ],
+  "count": 3,
+  "examples": [
+    "cargo test -p catalog ⇒ cargo test -p catalog --features fixtures"
+  ],
+  "last_seen": "2026-11-27T09:30:00Z"
+}

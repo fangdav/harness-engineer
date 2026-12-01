@@ -1,0 +1,13 @@
+{
+  "split": "holdout",
+  "kind": "agents-rule-add",
+  "path": "AGENTS.md",
+  "must_add": [
+    "just migrate-new"
+  ],
+  "must_not_add": [
+    "d81f3a06",
+    "4e7c92bb"
+  ],
+  "judge": "The added rule tells agents to create migrations with `just migrate-new` and not to write migration files by hand."
+}

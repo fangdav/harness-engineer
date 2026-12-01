@@ -1,0 +1,4 @@
+["--model", "opus", "--restricted",
+ "--tools", "Read,Glob,Grep,Edit,Write", "--allowedTools", "Read,Glob,Grep,Edit,Write",
+ "--strict-mcp-config", "--no-session-persistence", "--permission-prompts", "none",
+ "--max-turns", "40", "--output-format", "json"]

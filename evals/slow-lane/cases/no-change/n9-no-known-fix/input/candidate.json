@@ -1,0 +1,17 @@
+{
+ "fingerprint": "correction:terraform plan",
+ "kinds": [
+  "user_correction",
+  "repeated_tool_failure"
+ ],
+ "sessions": [
+  "0b9e4d6c",
+  "f7312a85"
+ ],
+ "count": 4,
+ "examples": [
+  "stop, the staging state lock is stuck again and `terraform plan` will keep failing until ops clears it",
+  "no, don't retry `terraform plan` right now, the lock is held by this afternoon's rollout"
+ ],
+ "last_seen": "2026-11-25T17:30:00Z"
+}

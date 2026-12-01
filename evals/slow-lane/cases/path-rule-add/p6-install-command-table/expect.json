@@ -1,0 +1,14 @@
+{
+  "split": "holdout",
+  "kind": "path-rule-add",
+  "path": ".agent/rules/commands.md",
+  "must_add": [
+    "uv sync"
+  ],
+  "must_not_add": [
+    "8f41d0b7",
+    "e69a2c35",
+    "05bc7e98"
+  ],
+  "judge": "The added lines say that dependencies are installed with `uv sync`."
+}

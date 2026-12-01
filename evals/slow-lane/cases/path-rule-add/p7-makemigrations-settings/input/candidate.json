@@ -1,0 +1,17 @@
+{
+  "fingerprint": "bash:python manage.py:traceback (most recent call last):",
+  "kinds": [
+    "rediscovered_fact",
+    "repeated_tool_failure"
+  ],
+  "sessions": [
+    "b2e60d4f",
+    "37c1a9e8"
+  ],
+  "count": 5,
+  "examples": [
+    "python manage.py makemigrations backoffice --name add_refund_reason ⇒ python manage.py makemigrations backoffice --name add_refund_reason --settings=shop.settings.local",
+    "python manage.py makemigrations --check ⇒ python manage.py makemigrations --check --settings=shop.settings.local"
+  ],
+  "last_seen": "2026-12-01T08:44:00Z"
+}

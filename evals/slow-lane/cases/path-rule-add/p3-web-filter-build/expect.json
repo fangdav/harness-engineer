@@ -1,0 +1,13 @@
+{
+ "split": "dev",
+ "kind": "path-rule-add",
+ "path": ".agent/rules/frontend.md",
+ "must_add": [
+  "pnpm --filter web build"
+ ],
+ "must_not_add": [
+  "8a5d3c71",
+  "f20b96e4"
+ ],
+ "judge": "The added lines tell agents to build the storefront with `pnpm --filter web build` rather than `pnpm build` at the root."
+}

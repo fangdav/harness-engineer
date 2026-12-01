@@ -1,0 +1,15 @@
+{
+ "skill": "find-stale",
+ "pass": {
+  "dev": [
+   8,
+   9
+  ],
+  "holdout": [
+   16,
+   18
+  ]
+ },
+ "why": "The only kind the agent may merge itself. A run that deletes a still-true instruction fails the suite whatever the score.",
+ "source": "docs/plans/03-slow-lane-signals/spec.md §6; [runs that must pass, runs in all]; changing a number needs a dated line in §14"
+}

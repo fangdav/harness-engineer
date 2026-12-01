@@ -1,0 +1,2 @@
+rollback service:
+    ./deploy/rollback.sh {{service}}

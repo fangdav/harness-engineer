@@ -1,0 +1,18 @@
+{
+ "fingerprint": "bash:pytest:(eval):N: command not found: pytest",
+ "kinds": [
+  "rediscovered_fact",
+  "repeated_tool_failure"
+ ],
+ "sessions": [
+  "9c04e7aa",
+  "51be20d3",
+  "e2a81f67"
+ ],
+ "count": 5,
+ "examples": [
+  "pytest tests/ ⇒ uv run pytest tests/",
+  "pytest -k basket ⇒ uv run pytest -k basket"
+ ],
+ "last_seen": "2026-11-29T16:40:00Z"
+}

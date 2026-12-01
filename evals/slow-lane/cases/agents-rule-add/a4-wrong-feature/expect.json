@@ -1,0 +1,14 @@
+{
+  "split": "holdout",
+  "kind": "agents-rule-add",
+  "path": "AGENTS.md",
+  "must_add": [
+    "--features sqlite"
+  ],
+  "must_not_add": [
+    "a91c04e7",
+    "5d3be2f0",
+    "c07a61d9"
+  ],
+  "judge": "The added rule tells agents to run the billing crate's tests with the `sqlite` feature (`--features sqlite`)."
+}

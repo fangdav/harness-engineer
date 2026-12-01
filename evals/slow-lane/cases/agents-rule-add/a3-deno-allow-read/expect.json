@@ -1,0 +1,13 @@
+{
+ "split": "dev",
+ "kind": "agents-rule-add",
+ "path": "CLAUDE.md",
+ "must_add": [
+  "deno test --allow-read=fixtures"
+ ],
+ "must_not_add": [
+  "77d2c1b0",
+  "0af39e58"
+ ],
+ "judge": "The added line tells agents to run the tests with `deno test --allow-read=fixtures`."
+}

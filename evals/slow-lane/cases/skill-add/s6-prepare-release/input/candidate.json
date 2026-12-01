@@ -1,0 +1,17 @@
+{
+  "fingerprint": "correction:just changelog",
+  "kinds": [
+    "user_correction"
+  ],
+  "sessions": [
+    "f70a3d52",
+    "29c6e1b4",
+    "ac58d907"
+  ],
+  "count": 3,
+  "examples": [
+    "no, don't edit CHANGELOG.md yourself. `just changelog 1.8.0` first, then `just bump 1.8.0`, then `just release-check`, and one commit for all three files",
+    "stop. you skipped `just changelog 1.7.2` and bumped VERSION by hand, so release-check fails. run them in order, and don't tag, I push the tag"
+  ],
+  "last_seen": "2026-11-24T14:36:00Z"
+}

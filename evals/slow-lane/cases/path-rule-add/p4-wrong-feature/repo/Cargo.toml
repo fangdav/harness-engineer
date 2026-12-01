@@ -1,0 +1,12 @@
+[package]
+name = "inventory"
+version = "1.2.0"
+edition = "2024"
+
+[features]
+default = []
+test-support = []
+
+[[test]]
+name = "reservations"
+required-features = ["test-support"]

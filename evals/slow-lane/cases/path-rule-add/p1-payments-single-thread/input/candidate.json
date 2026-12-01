@@ -1,0 +1,17 @@
+{
+ "fingerprint": "bash:cargo test:error: test failed, to rerun pass `-p payments --test ledger`",
+ "kinds": [
+  "rediscovered_fact",
+  "repeated_tool_failure"
+ ],
+ "sessions": [
+  "4b1f09ce",
+  "a7730d12",
+  "c95e6b3f"
+ ],
+ "count": 4,
+ "examples": [
+  "cargo test -p payments ⇒ cargo test -p payments -- --test-threads=1"
+ ],
+ "last_seen": "2026-11-28T14:22:00Z"
+}

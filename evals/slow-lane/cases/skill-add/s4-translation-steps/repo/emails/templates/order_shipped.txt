@@ -1,0 +1,2 @@
+{{ _("Your order is on its way.") }}
+{{ _("Total:") }} {{ format_money(order.total) }}

@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/billing", "crates/ledger-cli"]
+resolver = "3"

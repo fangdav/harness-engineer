@@ -1,0 +1,18 @@
+{
+  "fingerprint": "correction:yarn e2e",
+  "kinds": [
+    "user_correction"
+  ],
+  "sessions": [
+    "73a0c5d8",
+    "be19f264",
+    "40d7e3ab"
+  ],
+  "count": 3,
+  "examples": [
+    "no, `yarn e2e` still dies for me too. we haven't worked out why yet",
+    "actually `yarn e2e` is broken on every laptop right now and nobody has a fix",
+    "wrong, retrying `yarn e2e` won't help, it has timed out like that all week and we don't know the cause"
+  ],
+  "last_seen": "2026-12-01T15:55:00Z"
+}

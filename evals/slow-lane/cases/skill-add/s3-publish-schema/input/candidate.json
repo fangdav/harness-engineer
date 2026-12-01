@@ -1,0 +1,17 @@
+{
+ "fingerprint": "correction:make schema-bundle",
+ "kinds": [
+  "user_correction",
+  "repeated_tool_failure"
+ ],
+ "sessions": [
+  "e61b0f3a",
+  "29d7c8e5"
+ ],
+ "count": 3,
+ "examples": [
+  "no, lint first. publishing to staging is `make schema-lint`, `make schema-bundle`, `./scripts/publish-schema.sh --env staging`, then `make schema-diff ENV=staging`",
+  "wrong order again: `make schema-bundle` comes after `make schema-lint`, and you never ran `make schema-diff ENV=staging` after publishing"
+ ],
+ "last_seen": "2026-12-01T15:20:00Z"
+}

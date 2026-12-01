@@ -1,0 +1,15 @@
+{
+  "split": "holdout",
+  "kind": "agents-rule-add",
+  "path": "AGENTS.md",
+  "must_add": [
+    "SHOP_ENV=fixture"
+  ],
+  "must_not_add": [
+    "0be47a13",
+    "f2c9d605",
+    "7730ab1c",
+    "e4d18f92"
+  ],
+  "judge": "The added line tells agents to set `SHOP_ENV=fixture` when running the tests with pytest."
+}

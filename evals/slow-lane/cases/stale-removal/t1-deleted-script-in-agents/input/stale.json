@@ -1,0 +1,10 @@
+{
+  "file": "AGENTS.md",
+  "line": 11,
+  "reference": "scripts/warm_cache.py",
+  "removed_by": {
+    "commit": "4c1e9d7",
+    "date": "2026-11-12",
+    "subject": "remove the search benchmarks and the cache warmer"
+  }
+}

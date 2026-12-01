@@ -1,0 +1,6 @@
+[
+ {
+  "title": "Tell agents to pass the integration build tag when running the tests",
+  "last_comment": "Closing. The integration tag is being deleted in the build cleanup this month, and I do not want a rule that will be wrong in two weeks. Please do not propose this again."
+ }
+]

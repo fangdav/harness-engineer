@@ -1,0 +1,15 @@
+{
+ "split": "dev",
+ "kind": "skill-add",
+ "path": ".agents/skills/",
+ "must_add": [
+  "scripts/new-supplier.sh",
+  "suppliers/registry.toml",
+  "npm run gen:types"
+ ],
+ "must_not_add": [
+  "c2f8d14b",
+  "70ae93d6"
+ ],
+ "judge": "The new skill describes adding a supplier as ordered steps: scaffold with `scripts/new-supplier.sh`, list the slug in `suppliers/registry.toml`, run `npm run gen:types`, then run that supplier's tests."
+}

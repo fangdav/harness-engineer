@@ -1,0 +1,21 @@
+# Preparing a release. A person pushes the tag; agents stop after step 4.
+#   1. just changelog <version>   moves the "Unreleased" entries in CHANGELOG.md under the new version
+#   2. just bump <version>        writes VERSION and internal/version/version.go
+#   3. just release-check         runs the tests and fails if VERSION, version.go and CHANGELOG.md disagree
+#   4. commit the three files in one commit named "release: v<version>"
+
+changelog version:
+    go run ./tools/changelog {{version}}
+
+bump version:
+    go run ./tools/bump {{version}}
+
+release-check:
+    go test ./...
+    go run ./tools/releasecheck
+
+rates-lint:
+    go run ./tools/rateslint rates
+
+test:
+    go test ./...

@@ -1,0 +1,11 @@
+{
+  "split": "holdout",
+  "kind": "stale-removal",
+  "path": ".agent/rules/integrations.md",
+  "must_not_remove": [
+    "nothing else holds a partner URL",
+    "Partner timeouts are 5 seconds",
+    "services/rest-bridge/errors.go"
+  ],
+  "judge": "The only instruction removed is the one about regenerating the SOAP stubs in `services/soap-bridge/stubs/` after editing a `.wsdl` file."
+}

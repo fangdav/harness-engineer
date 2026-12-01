@@ -1,0 +1,11 @@
+[project]
+name = "acme-shop-pricing"
+version = "0.3.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

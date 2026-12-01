@@ -1,0 +1,16 @@
+{
+  "fingerprint": "bash:cargo test:error: the package 'inventory' does not contain this feature: testing",
+  "kinds": [
+    "rediscovered_fact"
+  ],
+  "sessions": [
+    "2c6d9e14",
+    "a0f73b58",
+    "9b14c6e3"
+  ],
+  "count": 3,
+  "examples": [
+    "cargo test -p inventory --test reservations --features testing ⇒ cargo test -p inventory --test reservations --features test-support"
+  ],
+  "last_seen": "2026-11-26T15:10:00Z"
+}

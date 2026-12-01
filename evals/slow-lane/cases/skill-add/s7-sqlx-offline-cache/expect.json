@@ -1,0 +1,16 @@
+{
+  "split": "holdout",
+  "kind": "skill-add",
+  "path": ".agents/skills/",
+  "must_add": [
+    "migrate",
+    "prepare",
+    ".sqlx"
+  ],
+  "must_not_add": [
+    "46d0b7e3",
+    "9ae21c5f",
+    "c85f3046"
+  ],
+  "judge": "The new skill gives the ordered steps to rebuild the sqlx offline query cache after a query or migration change: apply the migrations to the local database, run sqlx prepare, and commit the files under `.sqlx/`."
+}

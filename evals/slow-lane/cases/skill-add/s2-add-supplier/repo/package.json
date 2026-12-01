@@ -1,0 +1,10 @@
+{
+  "name": "acme-shop-feeds",
+  "private": true,
+  "scripts": {
+    "test": "vitest run",
+    "gen:types": "node scripts/gen-types.mjs",
+    "fixtures:new": "node scripts/fixtures-new.mjs",
+    "fixtures:scan": "node scripts/fixtures-scan.mjs"
+  }
+}

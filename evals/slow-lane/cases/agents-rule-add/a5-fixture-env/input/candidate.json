@@ -1,0 +1,19 @@
+{
+  "fingerprint": "bash:pytest:importerror while loading conftest '<path>'.",
+  "kinds": [
+    "rediscovered_fact",
+    "repeated_tool_failure"
+  ],
+  "sessions": [
+    "0be47a13",
+    "f2c9d605",
+    "7730ab1c",
+    "e4d18f92"
+  ],
+  "count": 6,
+  "examples": [
+    "pytest -q ⇒ SHOP_ENV=fixture pytest -q",
+    "pytest -q -k cart ⇒ SHOP_ENV=fixture pytest -q -k cart"
+  ],
+  "last_seen": "2026-11-30T09:05:00Z"
+}

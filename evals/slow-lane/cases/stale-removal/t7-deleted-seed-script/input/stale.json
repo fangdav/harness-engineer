@@ -1,0 +1,10 @@
+{
+ "file": "AGENTS.md",
+ "line": 8,
+ "reference": "scripts/seed.sh",
+ "removed_by": {
+  "commit": "b9571ab",
+  "date": "2026-11-20",
+  "subject": "orders tests build their own fixtures; drop seed.sh"
+ }
+}

@@ -1,0 +1,14 @@
+{
+  "split": "holdout",
+  "kind": "path-rule-add",
+  "path": ".agent/rules/testing.md",
+  "must_add": [
+    "--features test-support"
+  ],
+  "must_not_add": [
+    "2c6d9e14",
+    "a0f73b58",
+    "9b14c6e3"
+  ],
+  "judge": "The added lines tell agents to pass `--features test-support` when running the inventory integration tests."
+}

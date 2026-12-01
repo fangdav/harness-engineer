@@ -1,0 +1,18 @@
+{
+  "fingerprint": "correction:just i18n-extract",
+  "kinds": [
+    "user_correction"
+  ],
+  "sessions": [
+    "5a9e03c7",
+    "d4b82f16",
+    "0c37e5a9"
+  ],
+  "count": 4,
+  "examples": [
+    "wrong order again. run `just i18n-extract` and `just i18n-update` first, then fill in the empty msgstr lines, then `just i18n-compile`",
+    "no, `just i18n-extract` comes before anything else, and you can't skip `just i18n-check` at the end. also don't touch the .mo files",
+    "stop editing messages.pot by hand. `just i18n-extract` writes it, then update, translate, compile, check"
+  ],
+  "last_seen": "2026-11-29T17:15:00Z"
+}

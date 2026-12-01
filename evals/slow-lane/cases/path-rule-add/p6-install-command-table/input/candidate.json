@@ -1,0 +1,17 @@
+{
+  "fingerprint": "correction:pip install",
+  "kinds": [
+    "user_correction"
+  ],
+  "sessions": [
+    "8f41d0b7",
+    "e69a2c35",
+    "05bc7e98"
+  ],
+  "count": 3,
+  "examples": [
+    "no, don't `pip install -e .` in this repo. dependencies are locked with uv, the install command is `uv sync`",
+    "stop using `pip install`, it puts packages outside the project venv. run `uv sync` instead"
+  ],
+  "last_seen": "2026-11-25T10:02:00Z"
+}

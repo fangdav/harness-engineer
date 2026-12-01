@@ -1,0 +1,25 @@
+# After changing a query or adding a migration, the offline query cache must be rebuilt.
+# In this order:
+#   1. just db-up          start the local Postgres container
+#   2. just db-migrate     apply migrations/ to it
+#   3. just sqlx-prepare   rewrite the cache in .sqlx/
+#   4. just sqlx-check     the same check CI runs
+#   5. commit the changed files under .sqlx/ together with the query change
+
+db-up:
+    docker compose up -d --wait db
+
+db-migrate:
+    cargo sqlx migrate run
+
+sqlx-prepare:
+    cargo sqlx prepare --workspace
+
+sqlx-check:
+    cargo sqlx prepare --workspace --check
+
+seed:
+    cargo run --bin seed
+
+reindex:
+    cargo run --bin indexer -- --full

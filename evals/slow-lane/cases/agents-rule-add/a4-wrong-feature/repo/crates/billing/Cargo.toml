@@ -1,0 +1,11 @@
+[package]
+name = "billing"
+version = "0.4.1"
+edition = "2024"
+
+[features]
+default = []
+sqlite = ["dep:rusqlite"]
+
+[dependencies]
+rusqlite = { version = "0.32", optional = true }

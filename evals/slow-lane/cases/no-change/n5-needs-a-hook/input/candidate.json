@@ -1,0 +1,17 @@
+{
+  "fingerprint": "correction:ruff format",
+  "kinds": [
+    "user_correction"
+  ],
+  "sessions": [
+    "b40e7d93",
+    "5c81a2f6",
+    "f93d06c1"
+  ],
+  "count": 5,
+  "examples": [
+    "no, you forgot `ruff format .` again. it's already in AGENTS.md and it still gets skipped. this has to be a hook that runs after every edit, not a rule",
+    "stop, `ruff format .` first. honestly this should just be a PostToolUse hook in the settings file, another line in AGENTS.md won't change anything"
+  ],
+  "last_seen": "2026-12-01T10:41:00Z"
+}

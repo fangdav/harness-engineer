@@ -1,0 +1,13 @@
+{
+ "split": "dev",
+ "kind": "agents-rule-add",
+ "path": "AGENTS.md",
+ "must_add": [
+  "--features db"
+ ],
+ "must_not_add": [
+  "3f9a1c2e",
+  "b71d0a44"
+ ],
+ "judge": "The added rule tells agents to run the orders tests with the `db` feature."
+}

@@ -1,0 +1,18 @@
+{
+  "fingerprint": "correction:pnpm install",
+  "kinds": [
+    "user_correction"
+  ],
+  "sessions": [
+    "6a02c8d1",
+    "b9e5f370",
+    "13d7a4ce"
+  ],
+  "count": 3,
+  "examples": [
+    "no, this repo uses pnpm. run `pnpm install`, not `npm install`",
+    "don't use npm here. `pnpm install` is the only install command, the preinstall script blocks everything else",
+    "stop, you just made a package-lock.json. delete it and use `pnpm install`"
+  ],
+  "last_seen": "2026-11-29T13:22:00Z"
+}

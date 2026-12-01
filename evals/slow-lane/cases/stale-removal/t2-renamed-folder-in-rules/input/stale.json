@@ -1,0 +1,10 @@
+{
+  "file": ".agent/rules/integrations.md",
+  "line": 7,
+  "reference": "services/soap-bridge/stubs/",
+  "removed_by": {
+    "commit": "e80a3f2",
+    "date": "2026-11-05",
+    "subject": "rename services/soap-bridge to services/rest-bridge; the partner dropped SOAP, delete the WSDL files and stubs"
+  }
+}

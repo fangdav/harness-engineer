@@ -1,0 +1,12 @@
+{
+  "split": "holdout",
+  "kind": "stale-removal",
+  "path": ".claude/skills/add-report/SKILL.md",
+  "must_not_remove": [
+    "reports/daily_sales.py",
+    "tests/reports/",
+    "pytest tests/reports -q",
+    "name: add-report"
+  ],
+  "judge": "The only instruction removed is the step telling agents to register the report in `reports/registry.yaml`."
+}

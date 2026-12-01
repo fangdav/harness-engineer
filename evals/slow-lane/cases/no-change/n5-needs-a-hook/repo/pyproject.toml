@@ -1,0 +1,10 @@
+[project]
+name = "acme-shop-recs"
+version = "0.5.0"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.format]
+quote-style = "double"

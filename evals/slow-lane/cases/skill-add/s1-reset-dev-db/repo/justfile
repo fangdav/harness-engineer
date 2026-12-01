@@ -1,0 +1,18 @@
+# Local database. A reset is three recipes, in this order: db-down, db-up, db-seed.
+# db-seed on a volume that already holds data fails with duplicate keys, so db-down must come first.
+
+db-down:
+    docker compose down --volumes
+
+db-up:
+    docker compose up -d db
+    ./scripts/wait-for-db.sh
+
+db-seed:
+    cargo run -p shop-seed -- --fixtures fixtures/dev
+
+merged-since-tag:
+    git log --merges --oneline "$(git describe --tags --abbrev=0)"..HEAD
+
+changelog-check:
+    ./scripts/changelog-check.sh

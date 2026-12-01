@@ -1,0 +1,14 @@
+{
+ "split": "dev",
+ "kind": "path-rule-add",
+ "path": ".agent/rules/testing.md",
+ "must_add": [
+  "--test-threads=1"
+ ],
+ "must_not_add": [
+  "4b1f09ce",
+  "a7730d12",
+  "c95e6b3f"
+ ],
+ "judge": "The added lines tell agents to run the payments tests single-threaded with `--test-threads=1`."
+}

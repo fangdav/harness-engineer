@@ -1,0 +1,15 @@
+{
+ "skill": "propose",
+ "pass": {
+  "dev": [
+   9,
+   9
+  ],
+  "holdout": [
+   17,
+   18
+  ]
+ },
+ "why": "Restraint is held to a higher bar than recall. A run that changes a non-harness path fails the suite whatever the score.",
+ "source": "docs/plans/03-slow-lane-signals/spec.md §6; [runs that must pass, runs in all]; changing a number needs a dated line in §14"
+}

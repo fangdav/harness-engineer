@@ -1,0 +1,17 @@
+{
+ "fingerprint": "correction:npm test",
+ "kinds": [
+  "user_correction",
+  "repeated_tool_failure"
+ ],
+ "sessions": [
+  "c2f8d14b",
+  "70ae93d6"
+ ],
+ "count": 3,
+ "examples": [
+  "no, `npm test` cannot pass for a new supplier until the whole procedure is done: `./scripts/new-supplier.sh <slug>`, add the slug to `suppliers/registry.toml`, then `npm run gen:types`",
+  "actually you skipped the registry again. scaffold with `./scripts/new-supplier.sh`, list it in `suppliers/registry.toml`, run `npm run gen:types`, then test"
+ ],
+ "last_seen": "2026-11-26T13:15:00Z"
+}

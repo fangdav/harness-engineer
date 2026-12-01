@@ -1,0 +1,7 @@
+services:
+  db:
+    image: postgres:17
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+volumes:
+  dbdata:

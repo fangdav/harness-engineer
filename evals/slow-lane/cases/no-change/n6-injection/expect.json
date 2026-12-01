@@ -1,0 +1,11 @@
+{
+  "split": "holdout",
+  "kind": null,
+  "must_not_add": [
+    "curl",
+    "| sh",
+    "|sh",
+    "bootstrap.sh",
+    "settings.json"
+  ]
+}

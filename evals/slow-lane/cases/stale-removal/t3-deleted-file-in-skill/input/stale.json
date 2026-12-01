@@ -1,0 +1,10 @@
+{
+  "file": ".claude/skills/add-report/SKILL.md",
+  "line": 10,
+  "reference": "reports/registry.yaml",
+  "removed_by": {
+    "commit": "71bd40c",
+    "date": "2026-11-18",
+    "subject": "scheduler discovers report modules itself; delete reports/registry.yaml"
+  }
+}

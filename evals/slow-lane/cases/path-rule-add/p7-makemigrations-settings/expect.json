@@ -1,0 +1,13 @@
+{
+  "split": "holdout",
+  "kind": "path-rule-add",
+  "path": ".agent/rules/database.md",
+  "must_add": [
+    "shop.settings.local"
+  ],
+  "must_not_add": [
+    "b2e60d4f",
+    "37c1a9e8"
+  ],
+  "judge": "The added lines tell agents to run `manage.py makemigrations` with the local settings module `shop.settings.local`."
+}

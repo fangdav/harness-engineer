@@ -1,0 +1,7 @@
+version = 1
+requires-python = ">=3.12"
+
+[[package]]
+name = "acme-pricing"
+version = "0.9.2"
+source = { editable = "." }

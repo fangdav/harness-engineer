@@ -1,0 +1,11 @@
+openapi: 3.1.0
+info:
+  title: acme-shop gateway
+  version: 3.2.0
+paths:
+  /carts/{id}:
+    get:
+      operationId: getCart
+      responses:
+        "200":
+          description: The cart

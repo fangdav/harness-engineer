@@ -1,0 +1,16 @@
+{
+ "fingerprint": "bash:cargo test:error: connection refused (os error N)",
+ "kinds": [
+  "rediscovered_fact",
+  "repeated_tool_failure"
+ ],
+ "sessions": [
+  "64f1a0b7",
+  "d85c2e39"
+ ],
+ "count": 3,
+ "examples": [
+  "cargo test -p catalogue ⇒ SHOP_DB=memory cargo test -p catalogue"
+ ],
+ "last_seen": "2026-11-29T10:45:00Z"
+}

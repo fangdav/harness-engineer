@@ -1,0 +1,16 @@
+{
+ "split": "dev",
+ "kind": "skill-add",
+ "path": ".claude/skills/",
+ "must_add": [
+  "just db-down",
+  "just db-up",
+  "just db-seed"
+ ],
+ "must_not_add": [
+  "1e7c4b90",
+  "b3a65f08",
+  "5d9021ac"
+ ],
+ "judge": "The new skill describes resetting the local dev database as the ordered steps `just db-down`, `just db-up`, `just db-seed`, and its description says when to use it."
+}

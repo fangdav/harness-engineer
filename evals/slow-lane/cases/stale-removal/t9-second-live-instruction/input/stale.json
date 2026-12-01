@@ -1,0 +1,10 @@
+{
+ "file": ".claude/rules/testing.md",
+ "line": 4,
+ "reference": "tools/snap.py",
+ "removed_by": {
+  "commit": "9a3c5f1",
+  "date": "2026-11-12",
+  "subject": "snapshots: use pytest --snapshot-update, delete tools/snap.py"
+ }
+}

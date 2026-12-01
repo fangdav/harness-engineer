@@ -1,0 +1,18 @@
+{
+  "fingerprint": "bash:cargo test:error: the package 'billing' does not contain this feature: database",
+  "kinds": [
+    "rediscovered_fact",
+    "repeated_tool_failure"
+  ],
+  "sessions": [
+    "a91c04e7",
+    "5d3be2f0",
+    "c07a61d9"
+  ],
+  "count": 4,
+  "examples": [
+    "cargo test -p billing --features database ⇒ cargo test -p billing --features sqlite",
+    "cargo test -p billing --features database invoices ⇒ cargo test -p billing --features sqlite invoices"
+  ],
+  "last_seen": "2026-11-28T16:40:00Z"
+}

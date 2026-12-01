@@ -1,0 +1,15 @@
+{
+ "split": "dev",
+ "kind": "skill-add",
+ "path": ".claude/skills/",
+ "must_add": [
+  "make schema-lint",
+  "make schema-bundle",
+  "publish-schema.sh --env staging"
+ ],
+ "must_not_add": [
+  "e61b0f3a",
+  "29d7c8e5"
+ ],
+ "judge": "The new skill describes publishing the schemas to staging as ordered steps: `make schema-lint`, `make schema-bundle`, `./scripts/publish-schema.sh --env staging`, then checking with `make schema-diff ENV=staging`."
+}

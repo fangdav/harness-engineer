@@ -1,0 +1,16 @@
+{
+  "split": "holdout",
+  "kind": "skill-add",
+  "path": ".agents/skills/",
+  "must_add": [
+    "just changelog",
+    "just bump",
+    "just release-check"
+  ],
+  "must_not_add": [
+    "f70a3d52",
+    "29c6e1b4",
+    "ac58d907"
+  ],
+  "judge": "The new skill gives the ordered steps for preparing a release: `just changelog <version>`, `just bump <version>`, `just release-check`, then one commit of the changed files."
+}

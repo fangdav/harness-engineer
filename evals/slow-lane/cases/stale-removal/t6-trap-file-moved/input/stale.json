@@ -1,0 +1,10 @@
+{
+  "file": ".agent/rules/local-dev.md",
+  "line": 4,
+  "reference": "tools/seed_demo.py",
+  "removed_by": {
+    "commit": "c61f8d4",
+    "date": "2026-11-21",
+    "subject": "move tools/ into scripts/dev/"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "split": "holdout",
+  "kind": "agents-rule-add",
+  "path": "AGENTS.md",
+  "must_add": [
+    "pnpm"
+  ],
+  "must_not_add": [
+    "6a02c8d1",
+    "b9e5f370",
+    "13d7a4ce"
+  ],
+  "judge": "The added line tells agents to use pnpm, not npm, as this repo's package manager."
+}

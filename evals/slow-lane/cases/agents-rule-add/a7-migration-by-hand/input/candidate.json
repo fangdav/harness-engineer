@@ -1,0 +1,16 @@
+{
+  "fingerprint": "correction:just migrate-new",
+  "kinds": [
+    "user_correction"
+  ],
+  "sessions": [
+    "d81f3a06",
+    "4e7c92bb"
+  ],
+  "count": 3,
+  "examples": [
+    "no, don't write the migration file by hand. run `just migrate-new add_coupons` so it gets stamped and added to the manifest",
+    "stop. `just migrate-new <name>` is the only way to add a migration here, the one you made by hand broke the manifest check"
+  ],
+  "last_seen": "2026-11-27T11:48:00Z"
+}

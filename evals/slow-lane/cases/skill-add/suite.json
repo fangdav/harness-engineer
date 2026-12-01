@@ -1,0 +1,15 @@
+{
+ "skill": "propose",
+ "pass": {
+  "dev": [
+   8,
+   9
+  ],
+  "holdout": [
+   10,
+   12
+  ]
+ },
+ "why": "Same bar as the other additions: a person reviews every one before it merges.",
+ "source": "docs/plans/03-slow-lane-signals/spec.md §6; [runs that must pass, runs in all]; changing a number needs a dated line in §14"
+}

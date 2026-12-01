@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/catalog", "crates/catalog-http"]
+resolver = "3"

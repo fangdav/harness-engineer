@@ -1,0 +1,10 @@
+{
+ "file": ".agent/rules/deploy.md",
+ "line": 5,
+ "reference": "config/timeouts.toml",
+ "removed_by": {
+  "commit": "4e02d7a",
+  "date": "2026-11-18",
+  "subject": "move config/ under deploy/"
+ }
+}

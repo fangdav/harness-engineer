@@ -1,0 +1,3 @@
+getCart:
+  per_minute: 120
+  burst: 20
