@@ -45,7 +45,7 @@
   ],
   "video": "harness-walkthrough.mp4",
   "poster": "walkthrough-poster.png",
-  "demo_caption": "Product walkthrough (design mockups), 31 seconds. Live demo: bash ~/Downloads/harness-demo.sh",
+  "demo_caption": "Product walkthrough (design mockups), 31 s. Mockups: claude.ai/artifact/7CoPPfejz73C8RBstc1UMa · Live demo: bash ~/Downloads/harness-demo.sh",
   "results_title": "With team memory, the agent finishes work it otherwise can't",
   "results_setup": "Claude Code filed 12 team facts. Then fresh Codex sessions, a different vendor's agent, were tested with team memory on and off.",
   "experiments": [
