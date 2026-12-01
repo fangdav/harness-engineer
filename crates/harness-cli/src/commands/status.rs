@@ -9,6 +9,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 
 const TRIPWIRE_WINDOW: usize = 10;
 const NIGHTLY_ACTIONS: usize = 5;
+const TRIPWIRE_WARNING: &str = "condensed output is far smaller than usual; run `harness doctor`";
 
 /// What `harness status` shows. Counts, costs and memory names only (rule 2).
 #[derive(Debug, PartialEq)]
@@ -97,9 +98,7 @@ pub fn render(s: &Status) -> String {
         ));
     }
     if s.tripwire {
-        out.push_str(
-            "warning    condensed output is far smaller than usual; run `harness doctor`\n",
-        );
+        out.push_str(&format!("warning    {TRIPWIRE_WARNING}\n"));
     }
     if s.nightly_last.is_some() || !s.nightly_actions.is_empty() {
         out.push_str(&match s.nightly_last {
@@ -111,6 +110,39 @@ pub fn render(s: &Status) -> String {
         }
     }
     out
+}
+
+/// What `harness status --json` prints, for the menu-bar app (04 spec §4). The same facts as
+/// `render`, so the terminal and the app agree.
+pub fn json(s: &Status) -> serde_json::Value {
+    let daemon = if !s.daemon_loaded {
+        "not_running"
+    } else if s.paused {
+        "paused"
+    } else {
+        "running"
+    };
+    let warnings: Vec<&str> = s.tripwire.then_some(TRIPWIRE_WARNING).into_iter().collect();
+    serde_json::json!({
+        "daemon": daemon,
+        "paused": s.paused,
+        "waiting": s.waiting,
+        "due": s.due,
+        "retrying": s.retrying,
+        "runs_today": s.runs_today,
+        "daily_cap": s.daily_cap,
+        "cost_today_usd": s.cost_today_usd,
+        // Whole seconds: the app's date reader is only known to read that form (04 spec §4).
+        "last_run": s.last_run.as_ref().map(|(at, project, ok, said)| serde_json::json!({
+            "at": at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            "project": project,
+            "ok": ok,
+            "said": said,
+        })),
+        "warnings": warnings,
+        "nightly_last": s.nightly_last.map(|day| day.to_string()),
+        "nightly_actions": s.nightly_actions,
+    })
 }
 
 /// Stops the daemon from starting engine runs. Hooks keep queuing, so nothing is lost.
@@ -152,6 +184,61 @@ mod tests {
             nightly_last: None,
             nightly_actions: vec![],
         }
+    }
+
+    #[test]
+    fn json_is_exactly_what_the_menu_bar_app_decodes() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../menubar/Tests/HarnessMenuBarTests/Fixtures/status.json"
+        ))
+        .unwrap();
+        assert_eq!(json(&status()), fixture);
+    }
+
+    #[test]
+    fn json_says_not_running_before_paused_and_keeps_whole_seconds() {
+        let paused = json(&Status {
+            paused: true,
+            ..status()
+        });
+        assert_eq!(paused["daemon"], "paused");
+        assert_eq!(paused["paused"], true);
+        let got = json(&Status {
+            paused: true,
+            daemon_loaded: false,
+            tripwire: true,
+            last_run: Some((
+                "2026-12-02T10:14:00.039188Z".parse().unwrap(),
+                "acme-shop".into(),
+                false,
+                "HTTP 403".into(),
+            )),
+            nightly_last: Some("2026-12-02".parse().unwrap()),
+            nightly_actions: vec!["acme-shop skipped: in PR #12 (closed)".into()],
+            ..status()
+        });
+        assert_eq!(
+            got,
+            serde_json::json!({
+                "daemon": "not_running",
+                "paused": true,
+                "waiting": 2,
+                "due": 1,
+                "retrying": 1,
+                "runs_today": 3,
+                "daily_cap": 20,
+                "cost_today_usd": 0.42,
+                "last_run": {"at": "2026-12-02T10:14:00Z", "project": "acme-shop", "ok": false, "said": "HTTP 403"},
+                "warnings": ["condensed output is far smaller than usual; run `harness doctor`"],
+                "nightly_last": "2026-12-02",
+                "nightly_actions": ["acme-shop skipped: in PR #12 (closed)"],
+            })
+        );
+        let never = json(&Status {
+            last_run: None,
+            ..status()
+        });
+        assert_eq!(never["last_run"], serde_json::Value::Null);
     }
 
     #[test]

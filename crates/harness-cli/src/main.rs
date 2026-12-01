@@ -69,7 +69,11 @@ enum Cmd {
         once: bool,
     },
     /// Show the fast lane: the daemon, the queue, today's runs and their reported cost
-    Status,
+    Status {
+        /// Print JSON instead of text (the menu-bar app reads this)
+        #[arg(long)]
+        json: bool,
+    },
     /// Stop starting engine runs (hooks keep queuing)
     Pause,
     /// Start engine runs again
@@ -301,9 +305,13 @@ async fn main() -> anyhow::Result<()> {
             }
         }
         Cmd::Daemon { once } => commands::daemon::run(&home, once).await?,
-        Cmd::Status => {
+        Cmd::Status { json } => {
             let status = commands::status::gather(&home, chrono::Utc::now(), &mut run)?;
-            print!("{}", commands::status::render(&status));
+            if json {
+                println!("{}", commands::status::json(&status));
+            } else {
+                print!("{}", commands::status::render(&status));
+            }
         }
         Cmd::Pause => {
             commands::status::pause(&home)?;

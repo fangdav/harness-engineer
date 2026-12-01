@@ -1,0 +1,19 @@
+{
+  "daemon": "running",
+  "paused": false,
+  "waiting": 2,
+  "due": 1,
+  "retrying": 1,
+  "runs_today": 3,
+  "daily_cap": 20,
+  "cost_today_usd": 0.42,
+  "last_run": {
+    "at": "2026-12-02T10:14:00Z",
+    "project": "acme-shop",
+    "ok": true,
+    "said": "filed: orders-tests-need-db-feature"
+  },
+  "warnings": [],
+  "nightly_last": null,
+  "nightly_actions": []
+}
