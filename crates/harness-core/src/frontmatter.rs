@@ -40,14 +40,26 @@ fn split_at_closing_fence(rest: &str) -> Option<(&str, String)> {
     None
 }
 
-pub fn parse_memory_file(text: &str) -> Result<ParsedMemory, String> {
+fn front_and_body(text: &str) -> Result<(Front, String), String> {
     let rest = text
         .strip_prefix("---\n")
         .or_else(|| text.strip_prefix("---\r\n"))
         .ok_or("missing frontmatter")?;
     let (yaml, body) = split_at_closing_fence(rest).ok_or("unclosed frontmatter")?;
-    let front: Front =
-        serde_yaml_ng::from_str(yaml).map_err(|e| format!("bad frontmatter: {e}"))?;
+    let front = serde_yaml_ng::from_str(yaml).map_err(|e| format!("bad frontmatter: {e}"))?;
+    Ok((front, body))
+}
+
+/// True when `text` opens with frontmatter that gives a `name` and a `description`: what a
+/// `SKILL.md` needs for both Claude Code and Codex to load it.
+pub fn has_name_and_description(text: &str) -> bool {
+    front_and_body(text).is_ok_and(|(front, _)| {
+        !front.name.trim().is_empty() && !front.description.trim().is_empty()
+    })
+}
+
+pub fn parse_memory_file(text: &str) -> Result<ParsedMemory, String> {
+    let (front, body) = front_and_body(text)?;
     let meta = front.metadata;
     let memory_type = match meta.as_ref().and_then(|m| m.memory_type.as_deref()) {
         Some(t) => Some(t.parse::<MemoryType>()?),
@@ -128,6 +140,20 @@ mod tests {
             parse_memory_file("---\nname: n\ndescription: d\nmetadata:\n  type: bogus\n---\nbody")
                 .unwrap_err();
         assert_eq!(err, "unknown MemoryType: bogus");
+    }
+
+    #[test]
+    fn a_skill_needs_a_name_and_a_description() {
+        let skill = "---\nname: seed-the-db\ndescription: Use when order tests need data.\nallowed-tools: Bash\n---\n\n1. Run `just seed`.\n";
+        assert!(has_name_and_description(skill));
+        for bad in [
+            "1. Run `just seed`.\n",
+            "---\nname: seed-the-db\n---\nbody",
+            "---\nname: seed-the-db\ndescription: \"\"\n---\nbody",
+            "---\nname: seed-the-db\ndescription: d\n",
+        ] {
+            assert!(!has_name_and_description(bad), "{bad:?}");
+        }
     }
 
     #[test]

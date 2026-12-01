@@ -10,7 +10,10 @@ use anyhow::Context;
 use clap::{Parser, Subcommand};
 use commands::doctor::{self, Check};
 use daemon::fast_lane::Server;
-use harness_core::condenser::{CondenserConfig, Keep};
+use harness_core::{
+    change::StaleTarget,
+    condenser::{CondenserConfig, Keep},
+};
 use settings::Home;
 use std::time::Duration;
 
@@ -101,6 +104,19 @@ enum Cmd {
     Signals {
         #[arg(required = true)]
         transcripts: Vec<std::path::PathBuf>,
+    },
+    /// Developer command: judge the uncommitted change in a clone with the product's diff check.
+    /// The JSON is the answer; the exit code is 0 for a refusal too
+    #[command(hide = true)]
+    CheckChange {
+        #[arg(long)]
+        repo: std::path::PathBuf,
+        /// For a staleness run: the file the dead reference is in
+        #[arg(long, requires = "stale_ref")]
+        stale_file: Option<String>,
+        /// For a staleness run: the dead reference a deleted line must hold
+        #[arg(long, requires = "stale_file")]
+        stale_ref: Option<String>,
     },
     /// Agent hook entry points (installed by `harness setup`)
     Hook {
@@ -312,6 +328,17 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Signals { transcripts } => {
             let counts = commands::slow::signal_counts(&transcripts, chrono::Utc::now())?;
             println!("{}", serde_json::to_string(&counts)?);
+        }
+        Cmd::CheckChange {
+            repo,
+            stale_file,
+            stale_ref,
+        } => {
+            let stale = stale_file
+                .zip(stale_ref)
+                .map(|(file, reference)| StaleTarget { file, reference });
+            let verdict = commands::slow::check_change(&mut run, &repo, stale.as_ref());
+            println!("{verdict}");
         }
         Cmd::Hook { .. } => unreachable!("handled above"),
     }

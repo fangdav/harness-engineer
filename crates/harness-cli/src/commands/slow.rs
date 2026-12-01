@@ -1,13 +1,19 @@
 //! Hidden developer commands for the slow lane.
 
+use crate::{adapters::git, process::Runner};
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use harness_core::{
+    change::{self, StaleTarget},
     condenser,
     signals::{self, SessionSignals, SignalKind},
 };
 use serde::Serialize;
-use std::{collections::BTreeMap, path::PathBuf};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 #[derive(Debug, Serialize)]
 struct KindCounts {
@@ -69,9 +75,85 @@ pub fn signal_counts(transcripts: &[PathBuf], now: DateTime<Utc>) -> anyhow::Res
     })
 }
 
+/// What `harness check-change` prints: the product's own verdict on the uncommitted change in
+/// `repo`. The eval harness grades with it, so a refusal is an answer, not a failure.
+pub fn check_change(run: &mut Runner, repo: &Path, stale: Option<&StaleTarget>) -> Value {
+    let changes = match git::changed_files(run, repo) {
+        Ok(changes) => changes,
+        Err(e) => return json!({"error": format!("{e:#}")}),
+    };
+    if changes.is_empty() {
+        return json!({"unchanged": true});
+    }
+    match change::check(&changes, stale) {
+        Ok(checked) => json!(checked),
+        Err(e) => json!({"error": e}),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::adapters::git::testing::{repo_with, run};
+
+    const RULES: &str = "# AGENTS.md\n\n19. **ALWAYS settle defaults by ablation.**\n20. **ALWAYS run the gate.**\n";
+
+    #[test]
+    fn check_change_reads_a_real_git_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        repo_with(
+            repo,
+            &[("AGENTS.md", RULES), ("src/orders.rs", "// orders\n")],
+        );
+        assert_eq!(
+            check_change(&mut run, repo, None),
+            json!({"unchanged": true})
+        );
+
+        let added = "21. **ALWAYS run the order tests with `--features db`.**";
+        std::fs::write(repo.join("AGENTS.md"), format!("{RULES}{added}\n")).unwrap();
+        assert_eq!(
+            check_change(&mut run, repo, None).to_string(),
+            json!({"kind": "agents-rule-add", "path": "AGENTS.md", "added": [added], "removed": []})
+                .to_string()
+        );
+
+        std::fs::write(repo.join("src/orders.rs"), "// orders, edited\n").unwrap();
+        assert_eq!(
+            check_change(&mut run, repo, None),
+            json!({"error": "2 files changed; a harness change touches one"})
+        );
+    }
+
+    #[test]
+    fn check_change_accepts_a_removal_only_for_the_stale_target_it_was_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        let before = "1. Use `scripts/seed.sh` first.\n2. Run the gate.\n";
+        repo_with(repo, &[("AGENTS.md", before)]);
+        std::fs::write(repo.join("AGENTS.md"), "2. Run the gate.\n").unwrap();
+        assert_eq!(
+            check_change(&mut run, repo, None),
+            json!({"error": "AGENTS.md lost lines; only the staleness check may delete"})
+        );
+        let stale = StaleTarget {
+            file: "AGENTS.md".into(),
+            reference: "scripts/seed.sh".into(),
+        };
+        assert_eq!(
+            check_change(&mut run, repo, Some(&stale)),
+            json!({"kind": "stale-removal", "path": "AGENTS.md", "added": [], "removed": ["1. Use `scripts/seed.sh` first."]})
+        );
+    }
+
+    #[test]
+    fn check_change_on_a_folder_git_cannot_read_is_an_error_in_the_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = check_change(&mut run, dir.path(), None);
+        let error = out["error"].as_str().unwrap();
+        assert!(error.contains("not a git repository"), "{error}");
+    }
 
     const SMOKE: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
