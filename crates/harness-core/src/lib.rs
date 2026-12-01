@@ -8,5 +8,6 @@ pub mod links;
 pub mod rrf;
 pub mod secrets;
 pub mod signals;
+pub mod stale;
 pub mod types;
 pub mod wakeup;

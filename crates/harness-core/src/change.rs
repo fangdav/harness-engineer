@@ -4,6 +4,7 @@
 use crate::{
     frontmatter, secrets,
     signals::{BAR_DAYS, Candidate, SignalKind},
+    stale::DeadRef,
 };
 use chrono::{DateTime, Duration, Utc};
 use regex::Regex;
@@ -318,37 +319,38 @@ fn what_changed(checked: &Checked) -> String {
         1 => "one line".to_string(),
         n => format!("{n} lines"),
     };
-    let (what, cost) = match checked.kind {
+    let (what, rest) = match checked.kind {
         ChangeKind::SkillAdd => (
             format!("Added the skill `{path}`"),
-            "Agents see only its name and description until a task calls for it, so it costs almost no context until then.",
+            ". Agents see only its name and description until a task calls for it, so it costs almost no context until then.".to_string(),
         ),
         ChangeKind::PathRuleAdd => (
             format!(
                 "Added {} to the rules file `{path}`",
                 lines(checked.added.len())
             ),
-            "Agents open a rules file only for work in its area, so it costs context only then.",
+            ". Agents open a rules file only for work in its area, so it costs context only then.".to_string(),
         ),
         ChangeKind::AgentsRuleAdd => (
             match checked.added.len() {
                 1 => format!("Added one rule to `{path}`"),
                 n => format!("Added {} to `{path}`", lines(n)),
             },
-            "Every session in this repo reads this file, so the rule costs a little context each time.",
+            ". Every session in this repo reads this file, so the rule costs a little context each time.".to_string(),
         ),
-        ChangeKind::StaleRemoval => (
-            format!("Deleted {} from `{path}`", lines(checked.removed.len())),
-            "",
-        ),
+        ChangeKind::StaleRemoval => {
+            let quoted: Vec<String> = checked.removed.iter().map(|l| format!("> {l}")).collect();
+            (
+                format!("Deleted one instruction from `{path}`"),
+                format!(":\n\n{}", quoted.join("\n")),
+            )
+        }
     };
     format!(
-        "{what} (+{} −{}). {cost}",
+        "{what} (+{} −{}){rest}",
         checked.added.len(),
         checked.removed.len()
     )
-    .trim_end()
-    .to_string()
 }
 
 fn re(pattern: &str) -> Regex {
@@ -399,16 +401,34 @@ pub fn pr_title(title: &str, passed: bool) -> String {
     format!("{mark}{}", plain(title, TITLE_CHARS))
 }
 
-/// The pull request body: evidence, what changed, how to undo, then the trailer. Code writes
-/// everything except `summary`, so counts and session ids cannot be invented. `passed` is as in
-/// `pr_title`.
+const SUBJECT_CHARS: usize = 120;
+
+/// Every harness pull request has these three sections in this order, then the trailer.
+fn body(passed: bool, why: &str, what: &str, trailer: &Trailer) -> String {
+    let note = if passed { "" } else { UNPASSED_NOTE };
+    format!(
+        "{note}## Why (evidence)\n\
+         {why}\n\
+         \n\
+         ## What changed\n\
+         {what}\n\
+         \n\
+         ## How to undo\n\
+         Close this pull request. If it is already merged, revert its one commit: `gh pr view <number> --json mergeCommit`, then `git revert <that sha>`.\n\
+         \n\
+         {}\n",
+        trailer_line(trailer)
+    )
+}
+
+/// The body of a proposal. Code writes everything except `summary`, so counts and session ids
+/// cannot be invented. `passed` is as in `pr_title`.
 pub fn render_body(
     candidate: &Candidate,
     checked: &Checked,
     summary: &str,
     passed: bool,
 ) -> String {
-    let note = if passed { "" } else { UNPASSED_NOTE };
     let kinds: Vec<&str> = candidate.kinds.iter().map(|k| label(*k)).collect();
     let sessions: Vec<String> = candidate.sessions.iter().map(|s| code(s)).collect();
     let example: Vec<String> = candidate
@@ -416,39 +436,54 @@ pub fn render_body(
         .first()
         .map(|e| e.split(" ⇒ ").map(code).collect())
         .unwrap_or_default();
-    let trailer = trailer_line(&Trailer {
-        v: 1,
-        kind: checked.kind.as_str().to_string(),
-        fingerprints: vec![candidate.fingerprint.clone()],
-        sessions: candidate.sessions.clone(),
-        reverts: None,
-    });
-    format!(
-        "{note}## Why (evidence)\n\
-         {} sessions in the last {BAR_DAYS} days hit the same problem, {} times in all.\n\
+    let why = format!(
+        "{} sessions in the last {BAR_DAYS} days hit the same problem, {} times in all.\n\
          \n\
          | Signal | Sessions | Times | Example |\n\
          |---|---|---|---|\n\
-         | {} | {} | {} | {} |\n\
-         \n\
-         ## What changed\n\
-         {}\n\
-         \n\
-         {}\n\
-         \n\
-         ## How to undo\n\
-         Close this pull request. If it is already merged, revert its one commit: `gh pr view <number> --json mergeCommit`, then `git revert <that sha>`.\n\
-         \n\
-         {trailer}\n",
+         | {} | {} | {} | {} |",
         candidate.sessions.len(),
         candidate.count,
         kinds.join("; "),
         sessions.join(", "),
         candidate.count,
         example.join(" ⇒ "),
+    );
+    let what = format!(
+        "{}\n\n{}",
         what_changed(checked),
-        plain(summary, SUMMARY_CHARS),
-    )
+        plain(summary, SUMMARY_CHARS)
+    );
+    let trailer = Trailer {
+        v: 1,
+        kind: checked.kind.as_str().to_string(),
+        fingerprints: vec![candidate.fingerprint.clone()],
+        sessions: candidate.sessions.clone(),
+        reverts: None,
+    };
+    body(passed, &why, &what, &trailer)
+}
+
+/// The body of a staleness removal (05 spec §3). The evidence is the removing commit, and the
+/// deleted lines are quoted from the diff, so none of it is the engine's wording.
+pub fn render_stale_body(dead: &DeadRef, checked: &Checked, passed: bool) -> String {
+    let why = format!(
+        "{} was removed by commit `{}` on {} (\"{}\"). {} line {} still tells agents to use it.",
+        code(&dead.target.reference),
+        dead.removed_by.short(),
+        dead.removed_by.date.format("%Y-%m-%d"),
+        plain(&dead.removed_by.subject, SUBJECT_CHARS),
+        code(&dead.target.file),
+        dead.line,
+    );
+    let trailer = Trailer {
+        v: 1,
+        kind: checked.kind.as_str().to_string(),
+        fingerprints: vec![dead.fingerprint()],
+        sessions: vec![],
+        reverts: None,
+    };
+    body(passed, &why, &what_changed(checked), &trailer)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -1115,8 +1150,50 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
         );
         assert_eq!(
             what_changed(&checked(ChangeKind::StaleRemoval, "AGENTS.md", 0, 2)),
-            "Deleted 2 lines from `AGENTS.md` (+0 −2)."
+            "Deleted one instruction from `AGENTS.md` (+0 −2):\n\n> x\n> x"
         );
+    }
+
+    #[test]
+    fn the_stale_pr_body_is_exactly_this() {
+        let dead = DeadRef {
+            target: StaleTarget {
+                file: "AGENTS.md".into(),
+                reference: "scripts/seed.sh".into(),
+            },
+            line: 14,
+            removed_by: crate::stale::Removal {
+                commit: "b9571ab0c1d2e3f405162738495a6b7c8d9e0f12".into(),
+                date: "2026-11-20T10:00:00Z".parse().unwrap(),
+                subject: "drop seed, cc @dana".into(),
+            },
+        };
+        let checked = Checked {
+            kind: ChangeKind::StaleRemoval,
+            path: "AGENTS.md".into(),
+            added: vec![],
+            removed: vec![
+                "14. **ALWAYS load fixtures with `scripts/seed.sh` before running the order tests.**"
+                    .into(),
+            ],
+        };
+        assert_eq!(
+            render_stale_body(&dead, &checked, true),
+            r#"## Why (evidence)
+`scripts/seed.sh` was removed by commit `b9571ab` on 2026-11-20 ("drop seed, cc dana"). `AGENTS.md` line 14 still tells agents to use it.
+
+## What changed
+Deleted one instruction from `AGENTS.md` (+0 −1):
+
+> 14. **ALWAYS load fixtures with `scripts/seed.sh` before running the order tests.**
+
+## How to undo
+Close this pull request. If it is already merged, revert its one commit: `gh pr view <number> --json mergeCommit`, then `git revert <that sha>`.
+
+<!-- harness {"v":1,"kind":"stale-removal","fingerprints":["stale:AGENTS.md:scripts/seed.sh"],"sessions":[]} -->
+"#
+        );
+        assert!(render_stale_body(&dead, &checked, false).starts_with("> **Eval not passed.** "));
     }
 
     #[test]

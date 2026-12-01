@@ -1242,6 +1242,15 @@ pub fn path_refs(text: &str) -> Vec<PathRef>;
 
 In `run_repo`, before proposals: list tracked files with `git ls-files`, keep those where `is_harness_path`, read each, take `path_refs`, drop paths that exist from the repo root or from the file's folder, ask `removed_by` for the rest, keep those removed at least 7 days before `now`, drop those with a `skip_reason` for `stale:<file>:<path>`. For the first one left: write `stale.json`, run `Skill::FindStale`, then the same steps 6–9 as a proposal, with `check(.., Some(&target))`.
 
+*As built (2026-12-02):*
+- The staleness step runs before proposals and makes its own clone; it runs only when `stale-removal` is eligible (or with `--allow-unpassed`). Each run logs one `scanned` action with the three counts.
+- A proposal and a staleness removal are the two cases of one `Job` enum, so both go through the same engine, diff-check, push and PR path.
+- `path_refs` also leaves out a span with a `..` part: it is not a path inside the repo, and git refuses to answer for it.
+- A harness file that is a symlink (this repo's `CLAUDE.md`) is not scanned: its target is scanned under its own name, and an edit through the link would show up as a change to the target, which the diff check would refuse.
+- A reference removed less than 7 days ago is logged as `skipped: removed N days ago; waits for 7`.
+- The staleness PR body has no engine sentences (05 §3): the deleted lines are quoted from the diff. Only the title is the engine's.
+- Step 3 was run with the scanner on a local clone of this repo, not through `harness nightly`, which would have asked the real GitHub and written to the real `~/.harness`.
+
 - [ ] **Step 3: Run the scanner on this repo and record the counts**
 
 `harness nightly --repo . --dry-run` on a clone of harness-engineer itself prints how many path references its harness files hold, how many are missing, and how many git says were removed. Record the three numbers in 05 §10 (the "path pattern" row). Do not open a PR here.

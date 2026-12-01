@@ -2,7 +2,8 @@
 
 use crate::process::Runner;
 use anyhow::{Context, bail};
-use harness_core::change::FileChange;
+use chrono::{DateTime, Utc};
+use harness_core::{change::FileChange, stale::Removal};
 use std::path::Path;
 
 fn git(run: &mut Runner, repo: &Path, args: &[&str]) -> anyhow::Result<String> {
@@ -94,6 +95,39 @@ pub fn changed_files(run: &mut Runner, repo: &Path) -> anyhow::Result<Vec<FileCh
     Ok(changes)
 }
 
+/// Every path git tracks in `repo`.
+pub fn tracked_files(run: &mut Runner, repo: &Path) -> anyhow::Result<Vec<String>> {
+    let names = git(run, repo, &["ls-files", "-z"])?;
+    Ok(names
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(String::from)
+        .collect())
+}
+
+/// The last commit that deleted `path` or renamed it away. None for a path git never had, which
+/// is what keeps example paths and planned paths from ever looking stale (05 spec §3).
+pub fn removed_by(run: &mut Runner, repo: &Path, path: &str) -> anyhow::Result<Option<Removal>> {
+    let format = "--format=%H%x09%cI%x09%s";
+    let out = git(
+        run,
+        repo,
+        &["log", "--diff-filter=D", format, "-1", "--", path],
+    )?;
+    let mut fields = out.trim_end_matches('\n').splitn(3, '\t');
+    let (Some(commit), Some(date), Some(subject)) = (fields.next(), fields.next(), fields.next())
+    else {
+        return Ok(None);
+    };
+    let date = DateTime::parse_from_rfc3339(date)
+        .with_context(|| format!("git printed a date that is not one: {date}"))?;
+    Ok(Some(Removal {
+        commit: commit.to_string(),
+        date: date.with_timezone(&Utc),
+        subject: subject.to_string(),
+    }))
+}
+
 #[cfg(test)]
 pub mod testing {
     use std::{
@@ -103,6 +137,10 @@ pub mod testing {
 
     /// Runs the real `git`, reading no config from the home folder or the machine.
     pub fn run(cmd: &str, args: &[String]) -> anyhow::Result<String> {
+        run_with(cmd, args, &[])
+    }
+
+    fn run_with(cmd: &str, args: &[String], env: &[(&str, &str)]) -> anyhow::Result<String> {
         let out = Command::new(cmd)
             .args(args)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -111,6 +149,7 @@ pub mod testing {
             .env("GIT_AUTHOR_EMAIL", "dana@acme-shop.example")
             .env("GIT_COMMITTER_NAME", "Dana")
             .env("GIT_COMMITTER_EMAIL", "dana@acme-shop.example")
+            .envs(env.iter().copied())
             .output()?;
         if !out.status.success() {
             anyhow::bail!(
@@ -138,6 +177,14 @@ pub mod testing {
         }
         git(dir, &["add", "-A"]);
         git(dir, &["commit", "-q", "-m", "start"]);
+    }
+
+    /// Commits everything changed in `repo`, as if at `date`.
+    pub fn commit_at(repo: &Path, date: &str, message: &str) {
+        git(repo, &["add", "-A"]);
+        let args = ["-C", &repo.to_string_lossy(), "commit", "-q", "-m", message].map(String::from);
+        let env = [("GIT_COMMITTER_DATE", date), ("GIT_AUTHOR_DATE", date)];
+        run_with("git", &args, &env).unwrap();
     }
 
     /// What `git -C repo <args>` prints, trimmed.
@@ -296,6 +343,86 @@ mod tests {
         std::fs::write(repo.join("AGENTS.md"), format!("{RULES}2. Seed first.\n")).unwrap();
         commit_and_push(&mut run, &repo, "harness/abcd1234", "Add the seed rule").unwrap();
         assert_eq!(seen(), before);
+    }
+
+    #[test]
+    fn removed_by_names_the_commit_that_deleted_a_path_or_renamed_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (checkout, origin) = checkout_with_origin(
+            dir.path(),
+            &[
+                ("AGENTS.md", RULES),
+                ("scripts/seed.sh", "#!/bin/sh\n"),
+                ("services/soap-bridge/stubs/orders.xml", "<orders/>\n"),
+                ("services/soap-bridge/stubs/stock.xml", "<stock/>\n"),
+                ("docs/kept.md", "kept\n"),
+            ],
+        );
+        std::fs::remove_file(checkout.join("scripts/seed.sh")).unwrap();
+        commit_at(
+            &checkout,
+            "2026-11-20T10:00:00+02:00",
+            "drop seed\twith a tab",
+        );
+        git(
+            &checkout,
+            &["mv", "services/soap-bridge", "services/rest-bridge"],
+        );
+        commit_at(&checkout, "2026-11-25T09:30:00Z", "rename the bridge");
+        git(&checkout, &["push", "-q", "origin", "main"]);
+
+        let repo = dir.path().join("work/repo");
+        clone(&mut run, &origin.to_string_lossy(), &repo).unwrap();
+        let deleted = removed_by(&mut run, &repo, "scripts/seed.sh")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            deleted,
+            Removal {
+                commit: git_out(&checkout, &["rev-parse", "HEAD~1"]),
+                date: "2026-11-20T08:00:00Z".parse().unwrap(),
+                subject: "drop seed\twith a tab".into(),
+            }
+        );
+        for old_name in [
+            "services/soap-bridge/stubs/",
+            "services/soap-bridge/stubs/stock.xml",
+        ] {
+            let renamed = removed_by(&mut run, &repo, old_name).unwrap().unwrap();
+            assert_eq!(
+                (renamed.date.to_rfc3339().as_str(), &*renamed.subject),
+                ("2026-11-25T09:30:00+00:00", "rename the bridge"),
+                "{old_name}"
+            );
+        }
+        assert_eq!(
+            removed_by(&mut run, &repo, "docs/kept.md").unwrap(),
+            None,
+            "a path that still exists"
+        );
+    }
+
+    #[test]
+    fn a_path_git_never_had_is_not_stale() {
+        let dir = tempfile::tempdir().unwrap();
+        repo_with(dir.path(), &[("AGENTS.md", RULES)]);
+        for never in ["scripts/planned.sh", "path/to/file.ts:123", "-x/--flag"] {
+            assert_eq!(removed_by(&mut run, dir.path(), never).unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn tracked_files_lists_what_git_tracks() {
+        let dir = tempfile::tempdir().unwrap();
+        repo_with(
+            dir.path(),
+            &[("AGENTS.md", RULES), (".agent/rules/a b.md", "x\n")],
+        );
+        std::fs::write(dir.path().join("untracked.md"), "x\n").unwrap();
+        assert_eq!(
+            tracked_files(&mut run, dir.path()).unwrap(),
+            [".agent/rules/a b.md", "AGENTS.md"]
+        );
     }
 
     #[test]
