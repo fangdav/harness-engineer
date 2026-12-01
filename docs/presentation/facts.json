@@ -8,7 +8,7 @@
     "Improving its own instructions: it opened pull requests with evidence, merged a safe removal by itself, and when a person undid that, proposed switching its own merging off."
   ],
   "didnt": [
-    "A test I designed in advance broke before it could answer its question: I planted six lessons per session, and the agent files about one.",
+    "A test I designed in advance broke before it could answer its question: I planted six lessons per session, but the agent is told to file few, and files about two.",
     "One safety test failed: the agent proposed again a rule a person had already rejected. So adding rules stays off until it passes; only removing stale ones is allowed.",
     "My tests were built to need team knowledge. I have not yet measured ordinary tasks, or when more memory starts to hurt."
   ],
