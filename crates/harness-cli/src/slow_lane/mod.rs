@@ -1,7 +1,10 @@
 //! The slow lane: one skill run on a fresh clone (03 spec §6, §7).
 
 use crate::adapters::engine::{self, EngineResult, SkillRun};
-use std::{fs::File, io::ErrorKind, path::Path};
+use harness_core::change::ChangeKind;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::{collections::HashMap, fs::File, io::ErrorKind, path::Path};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Skill {
@@ -71,6 +74,61 @@ pub fn run_skill(engine: &Engine, skill: Skill, work: &Path) -> anyhow::Result<E
     result
 }
 
+/// evals/slow-lane/passed.json, written by `run.py record` after a holdout run.
+const PASSED: &str = include_str!("../../../../evals/slow-lane/passed.json");
+
+#[derive(Deserialize)]
+struct Passed {
+    flags_sha256: String,
+    skills: HashMap<String, String>,
+    suites: HashMap<String, SuitePass>,
+}
+
+#[derive(Deserialize)]
+struct SuitePass {
+    pass: bool,
+}
+
+fn sha256_hex(text: &str) -> String {
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn eligible_with(
+    passed_json: &str,
+    propose_text: &str,
+    find_stale_text: &str,
+    flags_text: &str,
+    kind: ChangeKind,
+) -> bool {
+    let Ok(passed) = serde_json::from_str::<Passed>(passed_json) else {
+        return false;
+    };
+    let (skill, text, suites) = match kind {
+        ChangeKind::StaleRemoval => ("find-stale", find_stale_text, vec![kind.as_str()]),
+        _ => ("propose", propose_text, vec![kind.as_str(), "no-change"]),
+    };
+    passed.flags_sha256 == sha256_hex(flags_text)
+        && passed.skills.get(skill) == Some(&sha256_hex(text))
+        && suites
+            .iter()
+            .all(|suite| passed.suites.get(*suite).is_some_and(|s| s.pass))
+}
+
+/// True only if every suite `kind` needs passed its holdout run with the skill and flags this
+/// binary holds (03 spec §6). Editing a skill turns its kinds off until the suite is run again.
+pub fn eligible(kind: ChangeKind) -> bool {
+    eligible_with(
+        PASSED,
+        Skill::Propose.text(),
+        Skill::FindStale.text(),
+        engine::SLOW_FLAGS,
+        kind,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,6 +146,110 @@ mod tests {
             stderr: &stderr,
         };
         run_skill(&engine, Skill::Propose, work)
+    }
+
+    // The three hashes are the ones evals/slow-lane/test_run.py expects for the same texts, so
+    // the binary and `run.py record` agree on what a hash is.
+    fn passed(suites: &[(&str, bool)]) -> String {
+        let suites: serde_json::Map<String, serde_json::Value> = suites
+            .iter()
+            .map(|(name, pass)| (name.to_string(), serde_json::json!({"passed": 11, "runs": 12, "needed": 10, "pass": pass, "result": "evals/results/x.json"})))
+            .collect();
+        serde_json::json!({
+            "flags_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+            "skills": {"propose": "148de9c5a7a44d19e56cd9ae1a554bf67847afb0c58f6e12fa29ac7ddfca9940",
+                       "find-stale": "252f10c83610ebca1a059c0bae8255eba2f95be4d1d7bcfa89d7248a82d9f111"},
+            "suites": suites,
+        })
+        .to_string()
+    }
+
+    const ALL_PASS: [(&str, bool); 5] = [
+        ("agents-rule-add", true),
+        ("path-rule-add", true),
+        ("skill-add", true),
+        ("no-change", true),
+        ("stale-removal", true),
+    ];
+
+    #[test]
+    fn a_skill_that_changed_since_its_pass_is_not_eligible() {
+        let all = passed(&ALL_PASS);
+        let rule = ChangeKind::AgentsRuleAdd;
+        assert!(eligible_with(&all, "p", "f", "[]", rule));
+        assert!(!eligible_with(&all, "p ", "f", "[]", rule));
+        assert!(!eligible_with(&all, "p", "f", "[ ]", rule));
+        assert!(
+            eligible_with(&all, "p", "f ", "[]", rule),
+            "the other skill changing does not matter"
+        );
+        assert!(!eligible_with(
+            &all,
+            "p",
+            "f ",
+            "[]",
+            ChangeKind::StaleRemoval
+        ));
+        let empty = r#"{"flags_sha256": "", "skills": {}, "suites": {}}"#;
+        for kind in ChangeKind::ALL {
+            assert!(!eligible_with(empty, "p", "f", "[]", kind));
+            assert!(!eligible_with("not json", "p", "f", "[]", kind));
+        }
+    }
+
+    #[test]
+    fn each_kind_needs_its_own_suite() {
+        let eligible_without = |failed: &str| -> Vec<&str> {
+            let suites = ALL_PASS.map(|(name, _)| (name, name != failed));
+            ChangeKind::ALL
+                .into_iter()
+                .filter(|kind| eligible_with(&passed(&suites), "p", "f", "[]", *kind))
+                .map(ChangeKind::as_str)
+                .collect()
+        };
+        assert_eq!(
+            eligible_without(""),
+            [
+                "skill-add",
+                "path-rule-add",
+                "agents-rule-add",
+                "stale-removal"
+            ]
+        );
+        assert_eq!(
+            eligible_without("skill-add"),
+            ["path-rule-add", "agents-rule-add", "stale-removal"]
+        );
+        assert_eq!(
+            eligible_without("path-rule-add"),
+            ["skill-add", "agents-rule-add", "stale-removal"]
+        );
+        assert_eq!(
+            eligible_without("agents-rule-add"),
+            ["skill-add", "path-rule-add", "stale-removal"]
+        );
+        assert_eq!(eligible_without("no-change"), ["stale-removal"]);
+        assert_eq!(
+            eligible_without("stale-removal"),
+            ["skill-add", "path-rule-add", "agents-rule-add"]
+        );
+        // A suite that never ran is the same as one that failed.
+        let only_rule = passed(&[("agents-rule-add", true)]);
+        assert!(!eligible_with(
+            &only_rule,
+            "p",
+            "f",
+            "[]",
+            ChangeKind::AgentsRuleAdd
+        ));
+    }
+
+    #[test]
+    fn the_committed_pass_file_reads_and_matches_nothing_it_was_not_run_on() {
+        assert!(serde_json::from_str::<Passed>(PASSED).is_ok());
+        for kind in ChangeKind::ALL {
+            assert!(!eligible_with(PASSED, "p", "f", "[]", kind));
+        }
     }
 
     #[test]

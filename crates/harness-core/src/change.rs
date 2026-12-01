@@ -16,6 +16,13 @@ pub enum ChangeKind {
 }
 
 impl ChangeKind {
+    pub const ALL: [ChangeKind; 4] = [
+        ChangeKind::SkillAdd,
+        ChangeKind::PathRuleAdd,
+        ChangeKind::AgentsRuleAdd,
+        ChangeKind::StaleRemoval,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             ChangeKind::SkillAdd => "skill-add",

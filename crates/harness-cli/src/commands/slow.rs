@@ -13,7 +13,7 @@ use crate::{
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use harness_core::{
-    change::{self, StaleTarget},
+    change::{self, ChangeKind, StaleTarget},
     condenser,
     signals::{self, SessionSignals, SignalKind},
 };
@@ -121,9 +121,15 @@ pub fn slow_run(
 
 /// What `harness slow-skills` prints: the exact text an eval pass is tied to (03 spec §6).
 pub fn built_skills() -> Value {
+    let eligible: Vec<&str> = ChangeKind::ALL
+        .into_iter()
+        .filter(|kind| slow_lane::eligible(*kind))
+        .map(ChangeKind::as_str)
+        .collect();
     json!({
         "flags": engine::SLOW_FLAGS,
         "skills": {"propose": Skill::Propose.text(), "find-stale": Skill::FindStale.text()},
+        "eligible": eligible,
     })
 }
 
