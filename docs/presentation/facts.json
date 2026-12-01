@@ -39,8 +39,8 @@
     [
       "04",
       "Menu-bar app",
-      "Review proposals, see status, pause.",
-      "Outlined"
+      "Shows the daemon, today's runs and cost, and the open proposals. Built; final on-screen check pending.",
+      "Built"
     ]
   ],
   "video": "harness-demo.mp4",
