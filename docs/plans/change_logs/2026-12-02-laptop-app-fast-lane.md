@@ -6,7 +6,7 @@ Builds sub-project 02 from `docs/plans/02-laptop-app-fast-lane/plan.md` (Tasks 1
 
 - Reviewed by a separate Sonnet reviewer (same model family as the builder): 2 bugs and 10 risks, fixed in `2553bdb` and the commit after it; see the last Decisions row.
 - **Task 10 (the condenser ablation) is not run.** The condenser's content defaults are therefore still the base arm by assumption, which rule 19 does not allow as a final answer. The harness for it exists and is tested without a model (`4fbcb0a`).
-- **B8's three database counts are not run.** The canary was checked through the API only (absent from the filed memory and from search). The SSM tunnel to the database closed earlier in the day.
+- **B8's database counts were run later (see the B8 database row):** 0 in memories, 0 in revisions. The access log holds the canary 3 times, and all 3 are this check's own `harness search <canary>` calls, so the plan's third count cannot be 0 as written. No row came from the engine.
 - **The laptop app is now installed for real on the owner's Mac**: `Stop` and `SessionEnd` hooks in `~/.claude/settings.json` (backups beside it), LaunchAgent `com.harness-engineer.daemon`, and `[fast_lane]` keys in `~/.config/harness/config.toml`. It only queues sessions from repos that have a `.harness/config.toml`. To remove: `launchctl bootout gui/$(id -u)/com.harness-engineer.daemon`, delete `~/Library/LaunchAgents/com.harness-engineer.daemon.plist`, and delete the harness hook entries.
 - Three synthetic test memories remain in the live project `acme-shop`: `parcelwren-chunk-37`, `fixtures-need-shop-env`, `nightly-export-tz-chatham`. `acme-shop` is a test-only project.
 - Deploy order matters from now on: the server refuses engine writes without `X-Harness-Project`, so a laptop binary older than `7254648` cannot file memories.
@@ -60,14 +60,16 @@ Live acceptance, run by the lead on 2026-12-01 (PT) against the deployed server:
 | B6 | Daemon booted out, `server_url` pointed at `127.0.0.1:9`, `harness daemon --once`; then config restored and setup re-run | `server unreachable: queue kept`, attempts 0, no new run line; after restore the queue drained in 70 s |
 | B7 | `harness pause`, a real session, wait past the debounce, `harness status` | `paused`, 1 waiting, no new run line; after resume `filed: nightly-export-tz-chatham`, `3 of 20 runs, reported cost $0.07` |
 | B8 | Canary in the transcript; in the filed memory; in `harness search` | 5; 0; 0. `~/.harness/work` empty |
+| B8 database | Through SSM as `fleet`, `psql` on the server machine with the server's own `DATABASE_URL` (never printed): the plan's three counts, then the matching access-log rows without their query text | `memories` 0; `memory_revisions` 0; `access_log` 2 at first count, 3 after this check's own search. Each matching row: `kind: search`, `source: agent`, query length 22 (the canary alone is 22 characters), at 19:12, 19:28 and 22:43 UTC, the times `harness search <canary>` was run by hand. Controls: 194 memories, 196 access-log rows in all. `grep -rn "reqwest\|client::" crates/harness-cli/src/daemon crates/harness-cli/src/adapters` printed nothing; `~/.harness/work` empty |
 | Engine limits, live | `GET /v1/search` with `X-Harness-Source: engine`, `X-Harness-Project: acme-shop` | `project=fight-stack` → 403; `project=acme-shop` → 200 |
 
-Not run: Task 10 (ablation); B8's three SQL counts; Codex sessions (out of v1 scope, spec decision 2).
+Not run: Task 10 (ablation); Codex sessions (out of v1 scope, spec decision 2).
 
 ## Follow-ups
 
 - Run the condenser ablation and record the defaults (Task 10, rule 19).
-- Run B8's SQL counts through the SSM tunnel.
+- Reword B8's third count in the plan: exclude `kind = 'search'` rows written by the check's own `harness search <canary>`, or count only `source = 'engine'` rows.
+- `harness search <canary>` returns unrelated memories (vector search always returns nearest neighbours), so B8's "finds nothing" really means "no result contains the canary".
 - Codex condenser; Linux.
 - `.agent/rules/architecture.md` still shows the shorter engine recipe and `WatchPaths`; `api.md` still says `tokio::process`; `debugging.md` should list the proxy under daemon failure modes.
 - Copy `NO_PROXY` for the daemon, and decide whether the daemon's own preflight should use the proxy.
