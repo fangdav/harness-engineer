@@ -90,3 +90,17 @@ Run again after the binary shrank to 2.69 MB and the daemon moved to a single-th
 - `harness status` afterwards: queue 0, "today 6 of 20 runs, reported cost $0.15", last run ok.
 
 Also seen the same evening, and by design: three one-prompt sessions from the 01 acceptance re-run were queued and then removed with no run and no log line. A session with fewer than three prompts is dropped (`crates/harness-cli/src/daemon/pass.rs:708`, test `a_session_with_fewer_than_three_prompts_is_dropped_without_moving_its_offset`). Whether that drop should leave a line in `daemon.log` is open; today it is silent.
+
+## Correction — 2026-12-01 22:12 PT: lessons filed from a real working session
+
+Until now every filed lesson came from a session with an invented rule. This one is real work.
+
+- This repo was opted in as project `harness-engineer` (`harness-server admin add-project` and `add-member` over SSM; `harness init --project harness-engineer`; `.harness/config.toml` committed in `e0f2ce4`). `harness doctor`: key in `_team`, `acme-shop`, `fight-stack`, `harness-engineer`.
+- The session is the Claude Code session that built this project (id `2f19a56c`, one transcript file). Its Stop hook queued it; the daemon ran 750 s after the watcher started, past the ten-minute quiet period.
+- Run record (`~/.harness/logs/runs.jsonl`): raw 30,641,973 bytes condensed to 578,457 (1.9%), `tripwire` false, `exit_ok` true, `is_error` false, 35 turns, 119.6 s, reported cost $1.53.
+- It filed four memories, each confirmed on the server with `source` `engine`, `revision` 1, `visibility` `project`: `claude-p-blocks-writes-under-dot-claude-folder`, `launchd-daemon-lacks-shell-env-proxy-path`, `supabase-pooler-host-and-ssm-tunnel-fallback` (type `reference`), `harness-cli-binary-crate-dead-code-gate`. Bodies are 932 to 1,094 characters; none holds a key-shaped string or an `@` (`python3 -I real-check.py` in scratch, which prints no body).
+- `harness status`: "today 7 of 20 runs, reported cost $1.68".
+
+What this does not show: whether the four lessons are the right four. Nobody has read them for accuracy or for something private that the scanner does not know. The owner should read them (`harness get <name> --project harness-engineer`).
+
+Cost note: one very long session cost $1.53, against 1 to 5 cents for a short one. The daily cap counts runs, not dollars.
