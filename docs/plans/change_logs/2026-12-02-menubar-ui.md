@@ -80,3 +80,26 @@ This replaces the Attention line that nobody has seen the panel drawn.
 
 Not checked by eye: dark versus light mode side by side, larger text, VoiceOver, a click on a proposal row, and Pause then Resume in the real app. A first capture was aimed wrong, caught other windows on the screen, and was deleted without being kept or described.
 - **Fixed after the on-screen check:** a pull request labelled `harness:policy` listed its kind as "unlabelled", because `policy` is not a change kind (`crates/harness-cli/src/adapters/github.rs`, `open_prs`). The test `a_policy_pull_request_lists_as_policy_not_unlabelled` failed first (left "unlabelled", right "policy"). Live after `cargo install`: `harness proposals --json` gives #5 `policy`, #2 `stale-removal`, #1 `agents-rule-add`, no problems. Gate: 273 CLI tests pass.
+
+## Correction — 2026-12-02 (later): Pause, Resume and a proposal click done in the real app
+
+This replaces "Not checked by eye: clicking a proposal, Pause/Resume in the real app".
+
+Done in `~/Applications/Harness.app` by pressing the real buttons through the macOS accessibility API (a small Swift script, kept outside the repo). Each press is the same action VoiceOver performs.
+
+| Press | What `harness status --json` said next | Panel after |
+|---|---|---|
+| start | `paused = False`, `daemon = running` | button reads "Pause" |
+| Pause | `paused = True`, `daemon = paused` | button reads "Resume" |
+| Resume | `paused = False`, `daemon = running` | button reads "Pause" |
+| The row for pull request 6 | Chrome tabs on `https://github.com/fangdav/harness-scratch/pull/6`: 1 before, 2 after | app still the same process a minute later |
+
+**One change.** A proposal row is now spoken as "Open pull request 6 of fangdav/harness-scratch: <title>" ([HarnessMenuBarApp.swift](../../../menubar/Sources/HarnessMenuBar/HarnessMenuBarApp.swift)). I did not read the row's spoken name before adding this, so I cannot say what it was.
+
+**Finding, not explained.** During these checks the app exited by itself with status 0 four times. Three followed a restart within about a second of killing the previous copy. One did not: started with `open`, alive at 28 s, gone by 43 s. Five trials from a settled start (untouched, opened, opened and closed, opened and read twice) all stayed alive for 40 s, and so did the run in the table. No crash report and no system log line. The only quit call in the app is the Quit button (`HarnessMenuBarApp.swift:169`). If the app is ever found not running, this is the first thing to suspect.
+
+Tool note: AppleScript's System Events reports no name for any SwiftUI button in the panel, with or without an explicit label, so it cannot be used to check them.
+
+Verification: `swift test --package-path menubar` 16 tests, 0 failures.
+
+Still not checked: dark and light side by side, larger text, and VoiceOver itself reading the panel aloud.

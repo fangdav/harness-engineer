@@ -104,3 +104,23 @@ Until now every filed lesson came from a session with an invented rule. This one
 What this does not show: whether the four lessons are the right four. Nobody has read them for accuracy or for something private that the scanner does not know. The owner should read them (`harness get <name> --project harness-engineer`).
 
 Cost note: one very long session cost $1.53, against 1 to 5 cents for a short one. The daily cap counts runs, not dollars.
+
+## Correction — 2026-12-02 (later): the format warning fired on a healthy session; threshold reset by the spec's own rule
+
+**Seen.** The menu-bar panel showed "condensed output is far smaller than usual; run `harness doctor`". The run behind it was a healthy three-prompt session: 586,903 raw bytes, 1,056 condensed, 0.18%, under the 0.2% tripwire.
+
+**Measured** (sizes only, no transcript text):
+
+| Sessions | Condensed share of raw |
+|---|---|
+| 4 from `ablation.py sizes` (2.0 to 8.5 MB raw) | 0.74%, 0.86%, 1.41%, 2.05% |
+| 3 long real runs from `~/.harness/logs/runs.jsonl` | 1.89%, 2.18%, 3.30% |
+| 7 runs of seeded three-prompt sessions (about 600 KB raw each) | 0.18% to 0.41% |
+
+Median of the 14: 0.57%. The spec's rule (§3) is a tenth of the re-measured median, so the threshold is now 0.05% (spec decision 23, `crates/harness-cli/src/daemon/pass.rs:53`). The test was changed first and failed on the real numbers, then passed.
+
+**Limits.** Half the sample is seeded sessions, which pulls the median down; on the 7 long sessions alone the median is 1.89% and 0.2% would stand. The lower threshold catches fewer partial format breaks on short sessions. The warning already in the panel stays until that run leaves the last ten.
+
+**Gap found, not fixed.** If the transcript format changes so far that no user prompt is read, the session counts as under three prompts and is dropped before any run (`pass.rs:199`). The tripwire only looks at runs (`pass.rs:247`), so it never fires for the break it is named for. Recorded in spec §3 as unverified. A fix needs a decision on what to show when many sessions in a row are dropped.
+
+Gate: 485 Rust tests pass, clippy and fmt clean, sqlx check clean.

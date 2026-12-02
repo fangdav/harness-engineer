@@ -274,6 +274,7 @@ struct Panel: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Open pull request \(proposal.number) of \(proposal.repo): \(proposal.title)")
                     .help("Open the pull request. Its page shows the evidence and how to undo it.")
                 }
                 if p.proposals.count > Tokens.Limit.proposals {

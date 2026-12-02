@@ -50,7 +50,7 @@ pub fn backoff(attempts: u32) -> Duration {
 
 pub const BATCH_BUDGET_BYTES: usize = 600_000;
 const TRIPWIRE_MIN_RAW: u64 = 100_000;
-const TRIPWIRE_RATIO: f64 = 0.002;
+const TRIPWIRE_RATIO: f64 = 0.0005;
 
 /// How many of the sessions, in order, go into this run. Always at least one.
 pub fn plan_batch(sizes: &[usize], budget: usize) -> usize {
@@ -822,15 +822,18 @@ mod tests {
 
     #[test]
     fn a_tiny_condensed_share_of_a_large_slice_trips_the_wire() {
-        assert!(tripwire(200_000, 300));
+        assert!(tripwire(200_000, 90));
         assert!(!tripwire(200_000, 4_000));
         assert!(!tripwire(50_000, 10));
+        // A healthy three-prompt session as measured on 2026-12-02: most of its bytes are bookkeeping.
+        assert!(!tripwire(586_903, 1_056));
+        assert!(tripwire(30_000_000, 10_000));
 
         let w = world();
         w.session("11111111-aaaa", "acme-shop", 3, 60);
         w.append(
             "11111111-aaaa",
-            serde_json::json!({"type": "new-bookkeeping", "blob": "x".repeat(200_000)}),
+            serde_json::json!({"type": "new-bookkeeping", "blob": "x".repeat(2_000_000)}),
         );
         w.pass(MEMBER, &mut |_, _| reply("nothing to file"));
         let runs = state::runs(&w.home);
