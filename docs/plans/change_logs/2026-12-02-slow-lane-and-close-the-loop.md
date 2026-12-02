@@ -142,3 +142,27 @@ Result: [evals/results/2026-12-02-slow-lane-holdout.json](../../../evals/results
 | The pull request | `gh pr view 6`, `gh pr diff 6` | title "Add AGENTS.md rule for the docs build output folder", no eval warning; labels `harness`, `harness:agents-rule-add`; body has the evidence table with both session ids, what changed, how to undo and the trailer; diff is +1 line in `AGENTS.md` |
 
 Limits: one author, one model family for the replacement case and for the judge of the change; the owner has not read decision 29. PR #2 was merged by the agent session acting as the reviewer, not by the owner, so it counts as a person's merge in the per-kind counts without a person having read it. PR #1 still carries its "[eval not passed]" title from the earlier override.
+
+## Correction — 2026-12-02 (later): the after-merge check ran live on a merged rule addition
+
+Before this, the after-merge check (05 spec §4) had never run live. It leaves removals out (`crates/harness-cli/src/slow_lane/nightly.rs:502`), and the only merged pull requests were removals (#2, #4).
+
+| Step | Command | Result |
+|---|---|---|
+| Merge a rule addition | `gh pr merge 6 --squash` on `fangdav/harness-scratch`, by me acting as the reviewer | `#6 MERGED at 2026-12-02T09:39:01Z`, commit `5fdde0d` |
+| Run the lane | `harness nightly --repo ~/harness-scratch` | `effect: #6: too-early (before 0 of 5 sessions, after 0 of 0)`; `counts: agents-rule-add: 1 open, 1 merged, 0 closed unmerged, 0 reverted`; `skipped: in PR #6 (merged)` |
+| The lane's own log | the `effect` line in `~/.harness/logs/` | the same verdict, with the fingerprint `bash:build-docs.sh:error: no output folder given` |
+
+**Close-the-loop checks, all four, with where each is shown:**
+
+| Check (05 spec) | Run live | Evidence |
+|---|---|---|
+| §3 Staleness scan and removal PR | yes | first live table above (PR #2) |
+| §5 Agent merge of an opted-in kind | yes | second live table (PR #4) |
+| §5 Policy PR after a person's revert | yes | second live table (PR #5) |
+| §4 After-merge verdict | yes, verdict `too-early` | this section (PR #6) |
+| §4 A `did-not-help` verdict and its revert PR | **no** | needs 14 days and 10 later sessions after a merge; the earliest date for #6 is 2026-12-16. Covered until then by the unit tests in `crates/harness-core/src/effect.rs` and `nightly.rs` |
+
+**Limit found.** A session on the merge day counts in neither window (`crates/harness-core/src/effect.rs:65`). Both sessions that hit this friction ran on 2026-12-02 UTC, the day of the merge, so #6 has a before rate of 0 of 5. After day 14 with 10 sessions, one later hit would read as `did-not-help` and none as `helped`. The rule was fixed before any result (05 spec §7), so it is left as written.
+
+PR #6 was merged by the agent session acting as the reviewer. The owner has not read it.
