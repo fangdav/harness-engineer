@@ -50,3 +50,21 @@ Not run:
 ## Correction — 2026-12-02, later
 
 - The Linux build of the CLI with `native-tls` is now run: CI run 46791669154 on `ubuntu-latest` passed `cargo fmt --check`, `cargo clippy` and `cargo test --workspace` for commit `b07079d`. The second follow-up is closed.
+
+## Correction — 2026-12-01 20:50 PT: installed and deployed
+
+- Installed with `cargo install --path crates/harness-cli --locked` and restarted the daemon with `launchctl kickstart -k`. Measured 45 s later, past one pass:
+
+  | Daemon | Before | After |
+  |---|---|---|
+  | Threads (`ps -M`) | 15 | 1 |
+  | Memory (`top`, private) | 2.9 MB | 2.0 MB |
+  | CPU over 15 s of `top` | 0.0% | 0.0% |
+  | Idle wake-ups per sample | 4 | 0 |
+  | Installed binary | 9.93 MB | 2.69 MB |
+
+  `harness status` afterwards: daemon running, queue 0, the same run history.
+- Server deployed with the size profile (`ship exit: 0`, `healthz 200`). Eight searches from this laptop took 1.6–2.2 s before and 1.5–1.8 s after. A bare `/healthz` takes 1.2–1.3 s from here, so the network path dominates and this cannot show a small change in server speed either way. It does show no large slowdown. The image size was not compared.
+- A1–A7 were re-run in full on this build and passed; see the Correction of the same time in [2026-12-01-thin-server-and-install.md](2026-12-01-thin-server-and-install.md).
+
+The first and third follow-ups are closed, except the image-size comparison.
