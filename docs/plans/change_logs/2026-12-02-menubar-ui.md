@@ -103,3 +103,20 @@ Tool note: AppleScript's System Events reports no name for any SwiftUI button in
 Verification: `swift test --package-path menubar` 16 tests, 0 failures.
 
 Still not checked: dark and light side by side, larger text, and VoiceOver itself reading the panel aloud.
+
+## Correction — 2026-12-02 (later still): the panel looked at in light and in dark
+
+Done in the real app: the panel captured in dark mode, the Mac switched to light for a few seconds (`tell appearance preferences to set dark mode to false`), captured again, and switched back. Each capture was the panel window's own rectangle (720 x 1178 pixels).
+
+| Mode | What I saw |
+|---|---|
+| Light | Dark text on a pale panel; headings bold; the secondary lines grey and still readable; the format warning orange; Pause and Quit as grey capsules |
+| Dark | Light text on a dark panel; the same hierarchy; the warning orange; the buttons lighter capsules with white labels |
+
+Nothing was clipped or overlapping in either, with three proposals and five nightly lines showing. No colour is named in a view (`.agent/rules/design.md`, Tokens), which is why one layout serves both.
+
+The pictures are not kept: the dark one caught a thin strip of another window along its bottom edge, so both were deleted.
+
+Seen in passing: the proposals list still showed PR #6 three minutes after it was merged, under its own "as of 5:34 PM" line. Proposals are asked for every 10 minutes (`menubar/Sources/HarnessMenuBar/HarnessMenuBarApp.swift:53`), so that is by design, and the time is shown.
+
+Still not checked: larger text, and VoiceOver reading the panel aloud. Both need a person at the screen.
