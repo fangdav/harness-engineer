@@ -19,7 +19,7 @@ enum Tokens {
         static let row: CGFloat = 8
         static let section: CGFloat = 12
         static let panelWidth: CGFloat = 360
-        static let panelHeight: CGFloat = 600
+        static let reportMax: CGFloat = 520
     }
     /// How much of a line someone else wrote the panel shows, so the buttons stay on screen.
     enum Limit {

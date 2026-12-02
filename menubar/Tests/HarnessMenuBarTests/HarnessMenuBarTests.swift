@@ -235,18 +235,22 @@ final class HarnessMenuBarTests: XCTestCase {
         XCTAssertEqual(calls(), ["pause", "resume", "status"])
     }
 
-    /// Lays the panel out as a window would, and saves a picture of it when
-    /// `HARNESS_PANEL_PICTURES` names a folder.
+    /// Sizes the panel the way a menu-bar window does: it offers no room and takes what the view
+    /// asks for. Saves a picture when `HARNESS_PANEL_PICTURES` names a folder.
     @MainActor
     private func panelHeight(_ model: Model, picture: String) -> CGFloat {
-        let host = NSHostingView(rootView: Panel(model: model).background(Color.white))
-        host.appearance = NSAppearance(named: .aqua)
-        let size = host.fittingSize
-        // Never put on screen: a window only so the view draws as it would in one.
+        let controller = NSHostingController(rootView: Panel(model: model).background(Color.white))
+        controller.view.appearance = NSAppearance(named: .aqua)
+        // Never put on screen: a window only so the view lays out and draws as it would in one.
         let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: true)
-        window.contentView = host
-        host.layoutSubtreeIfNeeded()
+            contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+        window.contentViewController = controller
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        let size = controller.sizeThatFits(in: .zero)
+        window.setContentSize(size)
+        window.layoutIfNeeded()
+        let host = controller.view
         if let folder = ProcessInfo.processInfo.environment["HARNESS_PANEL_PICTURES"],
            let image = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
             host.cacheDisplay(in: host.bounds, to: image)
@@ -269,7 +273,9 @@ final class HarnessMenuBarTests: XCTestCase {
         await many.refreshStatus()
         await many.refreshProposals()
         XCTAssertEqual(try many.proposals?.get().proposals.count, 40)
-        XCTAssertEqual(panelHeight(many, picture: "many"), Tokens.Space.panelHeight)
+        let tall = panelHeight(many, picture: "many")
+        XCTAssertGreaterThan(tall, Tokens.Space.reportMax)
+        XCTAssertLessThan(tall, Tokens.Space.reportMax + 100, "only the buttons sit below a full report")
     }
 
     func test_the_bundle_script_refuses_an_argument_and_deletes_nothing() throws {

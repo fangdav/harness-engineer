@@ -66,3 +66,16 @@ Verification:
 - Owner: open the menu once, confirm it matches `harness status`, click a proposal, try Pause and Resume, and capture a screenshot for this log and for the deck.
 - Colour contrast (review finding 12) waits for the owner's visual check.
 - Done in the review fixes: the separate review, independent refresh, the permission wording for a failed `git remote get-url`, and the time limit in `Harness.run`.
+
+## Correction — 2026-12-01 21:40 PT: the panel seen on screen, and a bug only that showed
+
+This replaces the Attention line that nobody has seen the panel drawn.
+
+- The screen was unlocked, so the panel was opened in the running `~/Applications/Harness.app` and its own window captured (the window rectangle only).
+- **Bug found by looking.** The panel opened 69 points tall with only Pause and Quit: the whole report was missing. A `MenuBarExtra` window offers its content no room and takes what it asks for. `ViewThatFits` then chose the scrolling variant, and a `ScrollView` is content at height 0. The old test passed because it measured `fittingSize` (327 points), which is not what the window asks.
+- **Reproduced first.** `NSHostingController.sizeThatFits(in: .zero)` gave 73 points for the old layout. The panel test now sizes the panel that way and failed on the old layout (lines 268 and 277) before the fix.
+- **Fix.** [menubar/Sources/HarnessMenuBar/HarnessMenuBarApp.swift](../../../menubar/Sources/HarnessMenuBar/HarnessMenuBarApp.swift): the report sits in a `ScrollView` whose height is the report's measured natural height, capped at `Tokens.Space.reportMax` (520, was `panelHeight` 600 for the whole panel). `ViewThatFits` is gone.
+- **Verified in the real app.** Rebuilt with `sh menubar/bundle.sh`, relaunched, opened the panel: window 360 by 562 points. It shows "Running", the queue, today's runs and cost, the last run, five nightly lines, "Proposals waiting for review (3)" with pull requests #5, #2 and #1 of `fangdav/harness-scratch`, and Pause and Quit. Picture: [panel-live.png](../04-menubar-ui/panel-live.png). `swift test --package-path menubar`: 16 tests, 0 failures.
+- Seen in the picture and not changed: pull request #5 (the policy request) shows its kind as "unlabelled".
+
+Not checked by eye: dark versus light mode side by side, larger text, VoiceOver, a click on a proposal row, and Pause then Resume in the real app. A first capture was aimed wrong, caught other windows on the screen, and was deleted without being kept or described.

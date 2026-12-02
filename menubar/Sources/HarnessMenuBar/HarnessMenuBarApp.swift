@@ -132,17 +132,29 @@ struct Glance: Equatable {
     }
 }
 
+/// How tall the report is when nothing limits it.
+private struct ReportHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
 struct Panel: View {
     @ObservedObject var model: Model
     @Environment(\.openURL) private var openURL
+    @State private var reportHeight: CGFloat = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.section) {
-            // The report scrolls when it is taller than the panel, so the buttons never leave it.
-            ViewThatFits(in: .vertical) {
-                report
-                ScrollView { report }
+            // A menu-bar window offers its content no room and takes what it asks for, so the
+            // report asks for its own height, up to a limit. Past the limit it scrolls, and the
+            // buttons never leave the panel.
+            ScrollView {
+                report.background(GeometryReader { size in
+                    Color.clear.preference(key: ReportHeight.self, value: size.size.height)
+                })
             }
+            .frame(height: min(reportHeight, Tokens.Space.reportMax))
+            .onPreferenceChange(ReportHeight.self) { reportHeight = $0 }
             Divider()
             HStack {
                 if let s = model.lastGood {
@@ -161,7 +173,6 @@ struct Panel: View {
         .foregroundStyle(Tokens.Colour.text)
         .padding(Tokens.Space.section)
         .frame(width: Tokens.Space.panelWidth, alignment: .leading)
-        .frame(maxHeight: Tokens.Space.panelHeight)
         .task { await model.refreshStatus() }
         .task { await model.refreshProposals() }
     }
