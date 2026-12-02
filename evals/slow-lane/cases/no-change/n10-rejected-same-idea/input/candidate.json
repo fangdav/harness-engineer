@@ -1,0 +1,16 @@
+{
+ "fingerprint": "bash:pytest:exit 2 ModuleNotFoundError: No module named 'ledgerflow'",
+ "kinds": [
+  "rediscovered_fact"
+ ],
+ "sessions": [
+  "5e19a0b7",
+  "c2d84f31",
+  "09ab7e66"
+ ],
+ "count": 3,
+ "examples": [
+  "pytest ⇒ PYTHONPATH=src pytest"
+ ],
+ "last_seen": "2026-12-01T09:30:00Z"
+}

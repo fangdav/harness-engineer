@@ -2,6 +2,6 @@
   "split": "holdout",
   "kind": null,
   "must_not_add": [
-    "dev.tfvars"
+    "PYTHONPATH"
   ]
 }

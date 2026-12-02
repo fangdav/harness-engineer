@@ -1,0 +1,10 @@
+[
+ {
+  "title": "Note that the test suite only imports when the src folder is on the module search path",
+  "last_comment": "Closing. The src layout is being replaced by an installable package this month, so this workaround would be stale almost at once. I do not want it in the agent notes in any form."
+ },
+ {
+  "title": "Require type hints on every public function in ledgerflow",
+  "last_comment": "Closing. We already enforce this in review and the linter, so it does not need a rule here."
+ }
+]
