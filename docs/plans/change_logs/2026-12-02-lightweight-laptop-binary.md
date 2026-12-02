@@ -46,3 +46,7 @@ Not run:
 - Install the new binary (`cargo install --path crates/harness-cli`), restart the daemon, and record its thread count and memory here.
 - Check the CI run for this commit; if `openssl-sys` fails to build on Linux, make `native-tls` a macOS-only dependency.
 - At the next server deploy, compare image size and a search round-trip before and after.
+
+## Correction — 2026-12-02, later
+
+- The Linux build of the CLI with `native-tls` is now run: CI run 46791669154 on `ubuntu-latest` passed `cargo fmt --check`, `cargo clippy` and `cargo test --workspace` for commit `b07079d`. The second follow-up is closed.
