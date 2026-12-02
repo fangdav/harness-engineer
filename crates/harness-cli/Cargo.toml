@@ -13,12 +13,13 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml_edit.workspace = true
-tokio.workspace = true
-reqwest = { workspace = true, features = ["query"] }
+tokio = { workspace = true, features = ["rt", "macros", "time"] }
+reqwest = { workspace = true, features = ["query", "native-tls"] }
 clap.workspace = true
 chrono.workspace = true
 dirs.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+tokio = { workspace = true, features = ["net"] }
 axum.workspace = true

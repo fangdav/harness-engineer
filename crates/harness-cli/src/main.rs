@@ -215,7 +215,7 @@ fn print_checks(checks: &[Check]) -> bool {
     checks.iter().all(|c| c.ok)
 }
 
-#[tokio::main]
+#[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     if let Cmd::Hook { event } = &cli.cmd {

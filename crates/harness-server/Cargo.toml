@@ -12,13 +12,13 @@ serde_json.workspace = true
 schemars.workspace = true
 uuid.workspace = true
 chrono.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["full"] }
 axum.workspace = true
 http.workspace = true
 sqlx.workspace = true
 pgvector.workspace = true
 rmcp.workspace = true
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["rustls"] }
 clap.workspace = true
 sha2.workspace = true
 tracing.workspace = true
