@@ -124,3 +124,19 @@ Median of the 14: 0.57%. The spec's rule (§3) is a tenth of the re-measured med
 **Gap found, not fixed.** If the transcript format changes so far that no user prompt is read, the session counts as under three prompts and is dropped before any run (`pass.rs:199`). The tripwire only looks at runs (`pass.rs:247`), so it never fires for the break it is named for. Recorded in spec §3 as unverified. A fix needs a decision on what to show when many sessions in a row are dropped.
 
 Gate: 485 Rust tests pass, clippy and fmt clean, sqlx check clean.
+
+## Correction — 2026-12-02 (later): three passes over a real session, seven lessons filed
+
+The real session is this repo's own long working session (not seeded, not an invented rule). The daemon picked it up three times as it grew, each time from the byte offset where the last pass stopped (`~/.harness/logs/runs.jsonl`, sizes and counts only):
+
+| Run (UTC) | Raw bytes read | Condensed | Reported cost | Lessons filed |
+|---|---|---|---|---|
+| 06:11 | 30,641,973 | 578,457 | $1.53 | 4 |
+| 06:41 | 327,606 | 10,799 | $0.05 | 2 |
+| 08:47 | 723,944 | 15,753 | $0.07 | 1 |
+
+The seven names, as the SessionStart hook now injects them into new sessions of this repo: `claude-p-blocks-writes-under-dot-claude-folder`, `launchd-daemon-lacks-shell-env-proxy-path`, `supabase-pooler-host-and-ssm-tunnel-fallback`, `harness-cli-binary-crate-dead-code-gate`, `worktree-session-refuses-compound-git-commands`, `fast-lane-daily-cap-counts-runs-not-dollars`, `menubar-panel-ui-testing-needs-ax-api-and-reopen`.
+
+Checked: I read the seven one-line descriptions in the injected block against what happened in the session, and each states something that did happen. The last one was filed from work done an hour earlier and came back in the next block.
+
+Not checked: the bodies. Nobody has read them for accuracy or for anything that should not be shared. All seven come from one session of one repo by one person.
