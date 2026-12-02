@@ -144,7 +144,7 @@ pub struct Proposal {
     pub repo: String,
     pub number: u64,
     pub title: String,
-    /// The change kind its `harness:<kind>` label names, or `unlabelled`.
+    /// The change kind its `harness:<kind>` label names, `policy`, or `unlabelled`.
     pub kind: String,
     /// How many sessions its trailer cites. 0 for a staleness removal, or with no trailer.
     pub sessions: usize,
@@ -163,7 +163,12 @@ pub fn open_prs(run: &mut Runner, repo: &str) -> anyhow::Result<Vec<Proposal>> {
             kind: ChangeKind::ALL
                 .into_iter()
                 .find(|kind| pr.labels.iter().any(|l| l.name == kind_label(*kind)))
-                .map_or("unlabelled", |kind| kind.as_str())
+                .map(|kind| kind.as_str())
+                .or_else(|| {
+                    let policy = pr.labels.iter().any(|l| l.name == change::POLICY_LABEL);
+                    policy.then_some("policy")
+                })
+                .unwrap_or("unlabelled")
                 .to_string(),
             sessions: change::parse_trailer(&pr.body).map_or(0, |t| t.sessions.len()),
             url: pr.url,
@@ -528,6 +533,19 @@ mod tests {
         assert_eq!(calls(dir.path())[0][6..8], ["--state", "open"]);
         let err = open_prs(&mut fake_gh(dir.path(), "", 1), "acme/shop").unwrap_err();
         assert_eq!(err.to_string(), "gh failed: gh: boom");
+    }
+
+    #[test]
+    fn a_policy_pull_request_lists_as_policy_not_unlabelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let listed =
+            serde_json::json!([{"number": 17, "title": "Stop agent merges", "state": "OPEN",
+            "headRefName": "harness/policy-stale-removal-16", "mergedAt": null, "mergeCommit": null,
+            "labels": [{"name": "harness"}, {"name": "harness:policy"}], "body": "", "comments": [],
+            "url": "https://github.com/acme/shop/pull/17"}])
+            .to_string();
+        let open = open_prs(&mut fake_gh(dir.path(), &listed, 0), "acme/shop").unwrap();
+        assert_eq!(open[0].kind, "policy");
     }
 
     #[test]

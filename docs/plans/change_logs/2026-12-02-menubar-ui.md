@@ -79,3 +79,4 @@ This replaces the Attention line that nobody has seen the panel drawn.
 - Seen in the picture and not changed: pull request #5 (the policy request) shows its kind as "unlabelled".
 
 Not checked by eye: dark versus light mode side by side, larger text, VoiceOver, a click on a proposal row, and Pause then Resume in the real app. A first capture was aimed wrong, caught other windows on the screen, and was deleted without being kept or described.
+- **Fixed after the on-screen check:** a pull request labelled `harness:policy` listed its kind as "unlabelled", because `policy` is not a change kind (`crates/harness-cli/src/adapters/github.rs`, `open_prs`). The test `a_policy_pull_request_lists_as_policy_not_unlabelled` failed first (left "unlabelled", right "policy"). Live after `cargo install`: `harness proposals --json` gives #5 `policy`, #2 `stale-removal`, #1 `agents-rule-add`, no problems. Gate: 273 CLI tests pass.
