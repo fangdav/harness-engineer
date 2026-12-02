@@ -78,3 +78,15 @@ Not run: Task 10 past its synthetic stage (`e32968e`, `3b4cd7c`, `cd085cc`; 37 S
 - Copy `NO_PROXY` for the daemon, and decide whether the daemon's own preflight should use the proxy.
 - Thread the project slug to the engine as a field instead of parsing it back out of the prompt (`crates/harness-cli/src/adapters/engine.rs:171`).
 - Update 02's row in `docs/plans/README.md`.
+
+## Correction — 2026-12-01 21:56 PT: a real session filed by the lighter build
+
+Run again after the binary shrank to 2.69 MB and the daemon moved to a single-thread runtime (see [2026-12-02-lightweight-laptop-binary.md](2026-12-02-lightweight-laptop-binary.md)), against the server redeployed the same evening.
+
+- A real Claude Code session of three prompts in `~/harness-b-scratch` (project `acme-shop`) stated an invented rule: invoice exports only produce rows with the ledger set to `kestrel-north`. Script: `file-live.sh` in scratch.
+- The hook queued it (1 item). The daemon's run was recorded 632 s after the session ended, which is the ten-minute quiet period plus the run.
+- Run record (`~/.harness/logs/runs.jsonl`, last line): `exit_ok` true, `is_error` false, 5 turns, reported cost $0.0505, 15.7 s, raw 662,010 bytes condensed to 2,564, and its `sessions` is exactly this session's id. It said "filed: invoice-export-ledger-kestrel-north".
+- The server's record of that memory: `source` `engine`, `revision` 1, `type` `project`, and it names the invented ledger.
+- `harness status` afterwards: queue 0, "today 6 of 20 runs, reported cost $0.15", last run ok.
+
+Also seen the same evening, and by design: three one-prompt sessions from the 01 acceptance re-run were queued and then removed with no run and no log line. A session with fewer than three prompts is dropped (`crates/harness-cli/src/daemon/pass.rs:708`, test `a_session_with_fewer_than_three_prompts_is_dropped_without_moving_its_offset`). Whether that drop should leave a line in `daemon.log` is open; today it is silent.

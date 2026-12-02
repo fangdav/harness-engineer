@@ -68,3 +68,5 @@ Not run:
 - A1–A7 were re-run in full on this build and passed; see the Correction of the same time in [2026-12-01-thin-server-and-install.md](2026-12-01-thin-server-and-install.md).
 
 The first and third follow-ups are closed, except the image-size comparison.
+- Correction to the thread count: 1 thread is the idle daemon before it has made a network call. After a pass that called the server it shows 2 (`ps -M`), measured twice. Still down from 15.
+- The lighter daemon filed a lesson from a real three-prompt session that evening; see the Correction of 21:56 PT in [2026-12-02-laptop-app-fast-lane.md](2026-12-02-laptop-app-fast-lane.md).
