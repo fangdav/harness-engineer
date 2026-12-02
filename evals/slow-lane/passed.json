@@ -13,14 +13,14 @@
    "result": "evals/results/2026-12-02-slow-lane-holdout.json"
   },
   "no-change": {
-   "passed": 15,
+   "passed": 18,
    "runs": 18,
    "needed": 17,
-   "pass": false,
+   "pass": true,
    "result": "evals/results/2026-12-02-slow-lane-holdout.json"
   },
   "path-rule-add": {
-   "passed": 11,
+   "passed": 12,
    "runs": 12,
    "needed": 10,
    "pass": true,
