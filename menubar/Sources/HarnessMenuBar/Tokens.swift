@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Every colour, font and distance the app uses. Only system colours and text styles, so light
-/// mode, dark mode, increased contrast and larger text follow the system with no second table.
+/// mode, dark mode and increased contrast follow the system with no second table.
 enum Tokens {
     enum Colour {
         static let text = Color.primary

@@ -2,6 +2,14 @@
 
 Checked on 2026-12-07. One row per entry in `references-agent.bib`, in file order.
 
+## What the report uses
+
+`references.bib` is the 47 entries of `references-agent.bib` that the report's text cites, 38 of them peer-reviewed (conference or journal). A script copies them, and checks that every citation has an entry and every entry is cited. So every reference in the PDF has a row in the table below that names the record it was checked against.
+
+Four things were changed by hand after copying: five titles and one venue name that the DOI registry holds in lower case were put in title case, the accents in two names were restored (Schärli, Büttcher), "Charles L A" became "Charles L. A.", and "Vardhamanan A, Sri" became "Vardhamanan, Sri".
+
+What the related-work section says each paper found was written before the table existed, from Semantic Scholar abstracts and the session's knowledge, and was not re-read against the table's "what the paper found" column line by line. ❓ Two of the proposal's sentences are weaker than they read: the abstract of `gu2025challenges` does not itself say that evaluations are one-shot, and the abstract of `joshi2025swebenchcl` describes a benchmark and reports no result.
+
 ## How to read this
 
 - **Peer-reviewed?** is `yes` for conference proceedings and journals, with a remark where the review is lighter than a main-track paper (workshops, CHI Extended Abstracts, the GECCO Companion volume, a survey monograph). `preprint`, `product page` and `own repository` do not count toward the 30.
@@ -14,7 +22,7 @@ Checked on 2026-12-07. One row per entry in `references-agent.bib`, in file orde
 ## Counts
 
 - 94 entries in total.
-- 84 are peer-reviewed (66 `@inproceedings`, 18 `@article`). Of these, 6 carry a remark: 2 workshop papers with ACM proceedings (`gottschlich2018pillars`, `greshake2023indirect`), 2 with lighter review (`vaithilingam2022expectation`, `becker2017aiprogrammer`), 1 survey monograph (`robertson2009bm25`) and 1 short paper (`chatlatanagulchai2026manifests`). Leaving all 6 out still gives 78.
+- 84 are peer-reviewed (66 `@inproceedings`, 18 `@article`). Of these, 6 carry a remark: 2 workshop papers with ACM proceedings (`gottschlich2018pillars`, `greshake2023indirect`), 2 with lighter review (`vaithilingam2022expectation`, `becker2021aiprogrammer`), 1 survey monograph (`robertson2009bm25`) and 1 short paper (`chatlatanagulchai2026manifests`). Leaving all 6 out still gives 78.
 - 10 are not peer-reviewed: 6 preprints (`gu2025challenges`, `joshi2025swebenchcl`, `fan2026vibemembench`, `gloaguen2026agentsmd`, `ye2020misim`, `lee2021codegen`), 3 product pages (`cognition_skills`, `zhao2026bugbot`, `anthropic_dreams`) and the project's own repository (`fang2026harness`).
 
 ## Changes to the 12 entries carried over from the proposal
@@ -87,10 +95,10 @@ Every key is unchanged. Nine entries are copied verbatim. Three changed:
 | `khattab2024dspy` | International Conference on Learning Representations (ICLR), 2024 | yes | ICLR 2024 proceedings page https://proceedings.iclr.cc/paper_files/paper/2024/hash/f1cf02ce09757f57c3b93c0db83181e0-Abstract-Conference.html | A programming model whose compiler optimizes LM pipelines against a metric by collecting demonstrations, beating hand-written few-shot prompts. | C |
 | `chen2024selfdebug` | International Conference on Learning Representations (ICLR), 2024 | yes | ICLR 2024 proceedings index https://proceedings.iclr.cc/paper_files/paper/2024 (listed as Conference); abstract read from https://arxiv.org/abs/2304.05128 | Few-shot prompting teaches a model to debug its own program from execution results and its own explanation of the code, with no human feedback; state of the art on Spider, TransCoder and MBPP. | C |
 | `hasabnis2021controlflag` | Proceedings of the 5th ACM SIGPLAN International Symposium on Machine Programming, 2021 | yes | Crossref record for DOI 10.1145/3460945.3464954 (https://doi.org/10.1145/3460945.3464954), registered as "Proceedings of the 5th ACM SIGPLAN International Symposium on Machine Programming (proceedings-article)" | Self-supervised mining of typical control-structure patterns flags anomalies as likely errors; it found a bug in CURL that was acknowledged and fixed. | D |
-| `mandal2019fitness` | Proceedings of Machine Learning and Systems (MLSys), 2021 | yes | OpenReview search record, forum 4DOP9rC70rN, venue "MLSys 2021" (a dblp-imported record); abstract read from the Semantic Scholar record | Learns the fitness function of a genetic-algorithm program synthesizer with a neural network, finding more correct programs in fewer generations. | D |
-| `becker2017aiprogrammer` | Proceedings of the Genetic and Evolutionary Computation Conference Companion, 2021 | yes (GECCO Companion volume: lighter review than the main track) | Crossref record for DOI 10.1145/3449726.3463125 (https://doi.org/10.1145/3449726.3463125), registered as "Proceedings of the Genetic and Evolutionary Computation Conference Companion (proceedings-article)" | A genetic-algorithm system that generates full programs with minimal human guidance on mainstream CPUs. | D |
+| `mandal2021fitness` | Proceedings of Machine Learning and Systems (MLSys), 2021 | yes | OpenReview search record, forum 4DOP9rC70rN, venue "MLSys 2021" (a dblp-imported record); abstract read from the Semantic Scholar record | Learns the fitness function of a genetic-algorithm program synthesizer with a neural network, finding more correct programs in fewer generations. | D |
+| `becker2021aiprogrammer` | Proceedings of the Genetic and Evolutionary Computation Conference Companion, 2021 | yes (GECCO Companion volume: lighter review than the main track) | Crossref record for DOI 10.1145/3449726.3463125 (https://doi.org/10.1145/3449726.3463125), registered as "Proceedings of the Genetic and Evolutionary Computation Conference Companion (proceedings-article)" | A genetic-algorithm system that generates full programs with minimal human guidance on mainstream CPUs. | D |
 | `lattner2021mlir` | 2021 IEEE/ACM International Symposium on Code Generation and Optimization (CGO), 2021 | yes | Crossref record for DOI 10.1109/cgo51591.2021.9370308 (https://doi.org/10.1109/cgo51591.2021.9370308), registered as "2021 IEEE/ACM International Symposium on Code Generation and Optimization (CGO) (proceedings-article)" | MLIR, a reusable and extensible compiler infrastructure aimed at software fragmentation and heterogeneous hardware (a course reading; only loosely related to the project). | D |
-| `lee2025criticalthinking` | Proceedings of the 2025 CHI Conference on Human Factors in Computing Systems, 2025 | yes | Crossref record for DOI 10.1145/3706598.3713778 (https://doi.org/10.1145/3706598.3713778), registered as "Proceedings of the 2025 CHI Conference on Human Factors in Computing Systems (proceedings-article)" | Survey of 319 knowledge workers: higher confidence in GenAI goes with less critical thinking, and critical thinking shifts toward verification and task stewardship. | D |
+| `lee2025critical` | Proceedings of the 2025 CHI Conference on Human Factors in Computing Systems, 2025 | yes | Crossref record for DOI 10.1145/3706598.3713778 (https://doi.org/10.1145/3706598.3713778), registered as "Proceedings of the 2025 CHI Conference on Human Factors in Computing Systems (proceedings-article)" | Survey of 319 knowledge workers: higher confidence in GenAI goes with less critical thinking, and critical thinking shifts toward verification and task stewardship. | D |
 | `lehman1980laws` | Proceedings of the IEEE, 1980 | yes | Crossref record for DOI 10.1109/proc.1980.11805 (https://doi.org/10.1109/proc.1980.11805), registered as "Proceedings of the IEEE (journal-article)" | Classifies programs by their relation to their environment and states the laws of program evolution derived from quantitative studies of real systems. | D |
 | `vaithilingam2022expectation` | CHI Conference on Human Factors in Computing Systems Extended Abstracts, 2022 | yes (CHI Extended Abstracts: lighter review than full papers) | Crossref record for DOI 10.1145/3491101.3519665 (https://doi.org/10.1145/3491101.3519665), registered as "CHI Conference on Human Factors in Computing Systems Extended Abstracts (proceedings-article)" | User study of Copilot: participants preferred it but had difficulty understanding, editing and debugging generated code, which hindered task-solving. | D |
 | `barke2023grounded` | Proceedings of the ACM on Programming Languages, 2023 | yes | Crossref record for DOI 10.1145/3586030 (https://doi.org/10.1145/3586030), registered as "Proceedings of the ACM on Programming Languages (journal-article)" | Grounded-theory study of 20 programmers: interaction with Copilot is bimodal, acceleration when the programmer knows what to do and exploration when unsure. | D |
@@ -133,9 +141,9 @@ Every key is unchanged. Nine entries are copied verbatim. Three changed:
 - **`chatlatanagulchai2026agentreadmes`** (the larger study of context files) is in ACM TOSEM, not only on arXiv.
 - **`ziegler2022productivity`** and **`ziegler2024copilot`** report the same study (the MAPS 2022 paper and its CACM 2024 version). Cite one.
 - **`gottschlich2018pillars`** is left verbatim. Its DOI is 10.1145/3211346.3211355 (MAPL 2018, pages 69-80) if the venue wants one.
-- **`mandal2019fitness`**: the venue (MLSys 2021) comes from OpenReview's dblp-imported record, and Semantic Scholar agrees on the venue. The MLSys proceedings page itself was not opened.
+- **`mandal2021fitness`**: the venue (MLSys 2021) comes from OpenReview's dblp-imported record, and Semantic Scholar agrees on the venue. The MLSys proceedings page itself was not opened.
 - **Voyager and CoALA**: OpenReview marks both "Accepted by TMLR". The year 2024 comes from OpenReview's dblp-imported records ("Trans. Mach. Learn. Res. 2024").
-- **Titles and author names are as registered.** Some ACM titles are registered in lower case (for example `bader2019getafix`, `becker2017aiprogrammer`), and OpenReview author names lack some middle-initial periods.
+- **Titles and author names are as registered.** Some ACM titles are registered in lower case (for example `bader2019getafix`, `becker2021aiprogrammer`), and OpenReview author names lack some middle-initial periods.
 
 ## Claims in the proposal, checked against the abstracts
 
@@ -162,7 +170,3 @@ Verified as peer-reviewed but left out to keep the list focused (each can be add
 - OpenReview's API began demanding a browser challenge partway through. The OpenReview records in the table were all read before that point. DSPy, which had not been reached, was verified on the ICLR proceedings site instead.
 - Only abstracts were read, not paper bodies. A claim that needs a number from inside a paper should be checked against the paper.
 - The three product pages were not re-opened.
-
-## Keys that follow the report draft
-
-- `becker2017aiprogrammer`, `mandal2019fitness` and `lee2025criticalthinking` use the keys the draft cites. The entries give the peer-reviewed venue years (GECCO Companion 2021, MLSys 2021, CHI 2025), so the first two keys carry the arXiv year, not the entry year.

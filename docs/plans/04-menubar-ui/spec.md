@@ -216,7 +216,7 @@ How v1 meets `.agent/rules/design.md`:
 **All colours, text styles, distances and icon names are in one file: `menubar/Sources/HarnessMenuBar/Tokens.swift`.** No view names a colour, font or number directly.
 
 - Colours are system colours only (`primary`, `secondary`, `green`, `orange`, `red`). The system swaps them for dark mode and for increased contrast, so there is one table, not two.
-- Text styles are system styles (`headline`, `body`, `caption`), so they follow the person's text size.
+- Text styles are system styles (`headline`, `body`, `caption`). ~~So they follow the person's text size.~~ Corrected 2026-12-07: ✅ they do not. The panel with 40 proposals drew the same pixels, 593 points tall, at `.dynamicTypeSize(.large)` and at `.accessibility5` in a throwaway test on macOS 26.7. ❓ Whether the Accessibility text-size setting reaches the app some other way was not tried, because it changes the owner's system setting. Larger text is therefore not a feature of the panel; display scaling and zoom still apply.
 - Icons are SF Symbols, which draw as template images in the menu bar.
 
 Light and dark are both checked by screenshot in acceptance D7.
