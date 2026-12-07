@@ -120,3 +120,19 @@ The pictures are not kept: the dark one caught a thin strip of another window al
 Seen in passing: the proposals list still showed PR #6 three minutes after it was merged, under its own "as of 5:34 PM" line. Proposals are asked for every 10 minutes (`menubar/Sources/HarnessMenuBar/HarnessMenuBarApp.swift:53`), so that is by design, and the time is shown.
 
 Still not checked: larger text, and VoiceOver reading the panel aloud. Both need a person at the screen.
+
+## Correction — 2026-12-07: three of the four "exits" were a restart race, not the app quitting
+
+This replaces "Finding, not explained" for the three exits that followed a restart within about a second.
+
+Reproduced in `~/Applications/Harness.app` with a script outside the repo: `kill` the app, `open` it at once, list its process id each second for 20 s, three times.
+
+| Try | What happened | The system's log |
+|---|---|---|
+| 1 | `open` printed `_LSOpenURLsWithCompletionHandler() failed with error -600`; no process for all 20 s | loginwindow: "CAS notification for appDeath for com.harness-engineer.menubar"; no check-in of a new copy |
+| 2 | No old copy to kill; the new copy stayed alive for 20 s | launchservicesd: "CHECKIN … com.harness-engineer.menubar" |
+| 3 | The old copy was killed and the new one stayed alive for 20 s | appDeath, then CHECKIN 61 ms later |
+
+So when `open` runs while the system still lists the dying copy, it tries to bring that copy forward, fails, and starts nothing. The app did not quit: a new copy never started. The only call that ends the app is the Quit button (`menubar/Sources/HarnessMenuBar/HarnessMenuBarApp.swift:169`), and nothing in the product restarts the app with `kill` then `open`. The 04 spec's Start line now says to wait for the old copy to go.
+
+Still not explained: the fourth exit (started with `open`, alive at 28 s, gone by 43 s). It was not reproduced: on 2026-12-07 a copy started at 03:29 was alive and answering five minutes later, until this check killed it.

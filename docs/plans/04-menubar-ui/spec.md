@@ -224,7 +224,7 @@ Light and dark are both checked by screenshot in acceptance D7.
 ## 7. Install and start at login
 
 - **Install.** `bash menubar/bundle.sh` builds a release binary and wraps it in `~/Applications/Harness.app`. The bundle exists for two reasons: `LSUIElement` hides the Dock icon, and Login Items accepts an app.
-- **Start.** `open ~/Applications/Harness.app`.
+- **Start.** `open ~/Applications/Harness.app`. To restart it, wait until the old copy is gone before `open`: ✅ on 2026-12-07, `kill` followed at once by `open` failed with `_LSOpenURLsWithCompletionHandler() failed with error -600` and started no new copy (1 of 3 tries), because the system still listed the dying copy. Nothing in the product restarts the app this way.
 - **Start at login: v1 adds no code for it.** A person who wants it adds `Harness.app` once under System Settings → General → Login Items. See decision 7.
 - **No Apple Developer account and no notarization in v1.** Each teammate builds the app on their own Mac from the repo. See decision 4.
 
