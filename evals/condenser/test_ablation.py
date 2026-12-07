@@ -223,10 +223,11 @@ class Report(unittest.TestCase):
             result = ablation.read_json(os.path.join(tmp, written[0]))
             with open(os.path.join(tmp, written[1]), encoding="utf-8") as f:
                 text = f.read()
-        self.assertEqual(result["decision"], {"chosen": None, "qualifying": [], "why_not": "the synthetic gate failed"})
+        self.assertEqual(result["decision"], {"chosen": None, "qualifying": [], "why_not": "dev or holdout is not complete", "gate_set_aside": True})
         self.assertFalse(result["synthetic"]["gate"][arm]["pass"])
         self.assertIn("1 of 6 runs", result["synthetic"]["gate"][arm]["reasons"])
-        self.assertIn("**Not decided: the synthetic gate failed.**", text)
+        self.assertIn("**Not decided: dev or holdout is not complete.**", text)
+        self.assertIn("The synthetic gate failed. By the 2026-12-07 amendment", text)
         self.assertIn(f"| {arm} | 1 | 0 |", text)
 
 

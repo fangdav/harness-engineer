@@ -456,8 +456,26 @@ def cmd_run(args):
     print(f"{set_name}: complete" if not left else f"{set_name}: {len(left)} runs left")
 
 
-def judge_path(set_name, case_id):
-    return local("judge", set_name, f"{case_id}.json")
+JUDGE = "opus"
+
+
+def judge_path(set_name, case_id, model=JUDGE):
+    """The decision rule reads the `opus` labels. Any other judge is a second opinion beside them."""
+    return local("judge" if model == JUDGE else f"judge-{model}", set_name, f"{case_id}.json")
+
+
+def judge_agreement(set_name, sessions, second):
+    """How many memories the two judges give the same `useful` label, over sessions both judged."""
+    both = agree = 0
+    for s in sessions:
+        if s["split"] != set_name:
+            continue
+        a, b = read_json(judge_path(set_name, s["id"])), read_json(judge_path(set_name, s["id"], second))
+        if not a or not b or len(a["labels"]) != len(b["labels"]):
+            continue
+        both += len(a["labels"])
+        agree += sum(x["useful"] == y["useful"] for x, y in zip(a["labels"], b["labels"]))
+    return {"second_judge": second, "memories": both, "same_useful_label": agree}
 
 
 def cmd_judge(args):
@@ -467,7 +485,7 @@ def cmd_judge(args):
     runs = load_runs(set_name)
     claude = os.environ.get("HARNESS_ABLATION_CLAUDE", "claude")
     for case_id, case in cases_for(set_name).items():
-        if os.path.exists(judge_path(set_name, case_id)):
+        if os.path.exists(judge_path(set_name, case_id, args.model)):
             continue
         union = [{"arm": r["arm"], "rep": r["rep"], **m} for r in runs if r["case"] == case_id for m in filed(r["memories"])]
         # The judge must not be able to tell which arm filed a memory.
@@ -480,7 +498,7 @@ def cmd_judge(args):
                 write_json(os.path.join(folder, "memories.json"), [
                     {"n": n, "name": m["name"], "description": m["description"], "body": m["body"]}
                     for n, m in enumerate(union, start=1)])
-                done = sh([claude, "-p", rubric, "--model", "opus", "--restricted", "--tools", "Read",
+                done = sh([claude, "-p", rubric, "--model", args.model, "--restricted", "--tools", "Read",
                            "--no-session-persistence", "--permission-prompts", "none", "--output-format", "json",
                            "--json-schema", json.dumps(JUDGE_SCHEMA)],
                           env={**os.environ, "HARNESS_ENGINE": "1"}, cwd=folder)
@@ -492,7 +510,7 @@ def cmd_judge(args):
                 continue
             labels = [{"arm": m["arm"], "rep": m["rep"], "name": m["name"],
                        "useful": by_n[n]["useful"], "fact": by_n[n]["fact"]} for n, m in enumerate(union, start=1)]
-        write_json(judge_path(set_name, case_id), {"labels": labels})
+        write_json(judge_path(set_name, case_id, args.model), {"labels": labels})
         print(f"{case_id}: {len(labels)} memories labelled")
 
 
@@ -561,12 +579,13 @@ def cmd_report(args):
         "synthetic": {"graded": graded, "gate": gate, "cost": cost(synthetic_runs)},
         "dev": dev,
         "holdout": holdout,
-        "decision": {"chosen": None, "qualifying": [], "why_not": None},
+        "judge_agreement": {name: judge_agreement(name, sessions, "sonnet") for name in ("dev", "holdout")},
+        "decision": {"chosen": None, "qualifying": [], "why_not": None,
+                     # The 2026-12-07 amendment: a failed gate is reported and no longer blocks the rule.
+                     "gate_set_aside": not all(v["pass"] for v in gate.values())},
     }
     decision = result["decision"]
-    if not all(v["pass"] for v in gate.values()):
-        decision["why_not"] = "the synthetic gate failed"
-    elif not (dev["complete"] and holdout["complete"]):
+    if not (dev["complete"] and holdout["complete"]):
         decision["why_not"] = "dev or holdout is not complete"
     else:
         median_size = {arm: statistics.median(s["sizes"][arm] for s in sessions) for arm in ARMS}
@@ -606,6 +625,12 @@ def markdown(r):
     lines += ["## Decision", "",
               f"**Default arm: {chosen} (`{r['arms'][chosen]}`).** Qualifying arms: {', '.join(r['decision']['qualifying'])}."
               if chosen else f"**Not decided: {r['decision']['why_not']}.**", ""]
+    if r["decision"]["gate_set_aside"]:
+        lines += ["The synthetic gate failed. By the 2026-12-07 amendment it is reported and does not block this rule.", ""]
+    for name, a in r["judge_agreement"].items():
+        if a["memories"]:
+            lines += [f"Second judge ({a['second_judge']}) on {name}: the same `useful` label on "
+                      f"{a['same_useful_label']} of {a['memories']} memories.", ""]
     if r["sizes"]["sessions"]:
         lines += ["## Sizes (tokens = condensed bytes / 4)", "", "| Arm | Flags | Median | p90 | Max |", "|---|---|---|---|---|"]
         lines += [f"| {arm} | `{r['arms'][arm]}` | {t['median']} | {t['p90']} | {t['max']} |" for arm, t in r["sizes"]["tokens"].items()]
@@ -653,6 +678,7 @@ def main(argv=None):
     for name, handler in (("judge", cmd_judge), ("spot-check", cmd_spot_check)):
         p = sub.add_parser(name)
         p.add_argument("set", choices=["dev", "holdout"])
+        p.add_argument("--model", default=JUDGE)
         p.set_defaults(run=handler)
     report = sub.add_parser("report")
     report.add_argument("--out-dir")

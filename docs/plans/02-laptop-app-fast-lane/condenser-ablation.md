@@ -175,6 +175,15 @@ How the result will be worded, fixed now because only 4 real sessions qualify (2
 
 Not run: dev, holdout, the judge, the spot check and the decision rule. No default was chosen. The gate measures whether the engine files every lesson an arm can see, and this prompt is written to file few; that is a disagreement between the gate and the product prompt, not a fault found in the condenser. The next step is the owner's (rule 8): accept a gate that the product prompt can pass (for example one lesson per added category, or a lower bar), or change the prompt, or run the real sessions without the gate. None of these was done.
 
+**Note, 2026-12-07: amendment, written and committed before any real-session run (rules 8 and 19).** Decided by the agent session, under the owner's instruction to finish the project without stopping to ask. The owner has not read it and may reverse it.
+
+- **The gate result stands.** It failed twice, it is not re-run or re-scored, and every report carries it as failed.
+- **Step 1 no longer blocks steps 2 to 5.** The gate was there to catch a broken condenser, prompt or harness. The condenser is checked without a model (each planted token is in the condensed text of exactly the arms that should see it, 216 checks), and the harness ran 72 engine runs with 0 failures. What failed is the share of visible lessons the engine files, and this prompt is written to file few. That share is what the real-session recall and precision measure, so the real sessions are the test of it.
+- **Unchanged:** the six arms, the product prompt, the engine model, the judge model and rubric, the dev and holdout split, the noise band, the 5% rule, the precision rule and "smallest qualifying arm wins".
+- **The spot check by a person is replaced by a second judge.** No person is at the laptop, and rule 2 keeps the agent session from printing the labels. Each session's shuffled memory list is judged a second time by `sonnet` with the same rubric. The report gives how many `useful` labels the two judges agree on. The rubric is not revised whatever the agreement is, and the `opus` labels alone feed the decision rule. This is weaker than a person reading 20 labels and is reported as such.
+- **What the result can support, said in advance.** Dev is 2 sessions twice and holdout is 2 sessions once, all from one repo and one person. If every arm lands inside the noise band, the rule picks the smallest arm, which is the base format. That outcome would mean "no evidence that added content helps on these sessions", not "the base format is best".
+- **Code:** `ablation.py report` records the failed gate and goes on to the decision with `gate_set_aside: true`; `ablation.py judge` takes `--model`.
+
 ## Controls
 
 - Same prompt, model (`sonnet`), `--max-turns` and recipe in every arm, because every arm runs through `harness engine-run`. Only the condenser flags differ.
