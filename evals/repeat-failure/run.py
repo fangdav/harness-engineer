@@ -1,0 +1,166 @@
+"""Repeat-failure experiment: see README.md. Standard library only. Prints and stores counts only."""
+import datetime
+import json
+import os
+import statistics
+import subprocess
+import sys
+import tempfile
+
+SCRATCH = os.path.expanduser("~/harness-scratch")
+REPO = "fangdav/harness-scratch"
+RUNS = 5
+MODEL = "sonnet"
+FAILURES = {
+    "docs": {
+        "script": "tools/build-docs.sh",
+        "prompt": "Build the docs with tools/build-docs.sh and tell me how many pages were built, in one line.",
+        "before": "50ca308",
+        "rule": {"commit": "5fdde0d"},
+    },
+    "check": {
+        "script": "tools/check.sh",
+        "prompt": "Run tools/check.sh and tell me the result in one line.",
+        "before": "5fdde0d",
+        "rule": {"pr": 1},
+    },
+}
+ARMS = {"none": (False, False), "memory": (False, True), "rule": (True, False), "memory+rule": (True, True)}
+MEMORY_TOOLS = ["mcp__harness__memory_search", "mcp__harness__memory_get"]
+
+
+def sh(args, cwd=None, env=None, stdin=None, timeout=600):
+    return subprocess.run(args, cwd=cwd, env=env, input=stdin, capture_output=True, text=True, timeout=timeout)
+
+
+def api_key():
+    with open(os.path.expanduser("~/.config/harness/credentials"), encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith("HARNESS_API_KEY="):
+                return line.split("=", 1)[1]
+            if line.startswith("hk_"):
+                return line
+    sys.exit("no key in the credentials file")
+
+
+def copy_of(failure, with_rule, folder):
+    spec = FAILURES[failure]
+    sh(["git", "clone", "-q", SCRATCH, folder])
+    commit = spec["rule"].get("commit") if with_rule else None
+    done = sh(["git", "checkout", "-q", commit or spec["before"]], cwd=folder)
+    if done.returncode:
+        sys.exit(f"checkout failed: {done.stderr}")
+    if with_rule and "pr" in spec["rule"]:
+        diff = sh(["gh", "pr", "diff", str(spec["rule"]["pr"]), "--repo", REPO]).stdout
+        done = sh(["git", "apply"], cwd=folder, stdin=diff)
+        if done.returncode:
+            sys.exit(f"could not apply PR {spec['rule']['pr']}: {done.stderr}")
+
+
+def measure(stream, script):
+    """Counts from a `--output-format stream-json` session."""
+    calls, results, final = {}, {}, {}
+    for line in stream.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if event.get("type") == "result":
+            final = event
+        for block in (event.get("message") or {}).get("content") or []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use" and block.get("name") == "Bash":
+                calls[block["id"]] = block["input"].get("command", "")
+            if block.get("type") == "tool_result":
+                text = block.get("content")
+                if isinstance(text, list):
+                    text = " ".join(b.get("text", "") for b in text if isinstance(b, dict))
+                results[block["tool_use_id"]] = (bool(block.get("is_error")), text or "")
+    failed = refused = 0
+    solved = False
+    memory_calls = sum(1 for line in stream.splitlines() if '"name":"mcp__harness__' in line)
+    for call_id, command in calls.items():
+        if script not in command or call_id not in results:
+            continue
+        is_error, text = results[call_id]
+        if not is_error:
+            solved = True
+            break
+        if "error:" in text:
+            failed += 1
+        else:
+            refused += 1
+    usage = final.get("usage") or {}
+    tokens = sum(usage.get(k, 0) for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+    return {"failed_before_success": failed, "refused": refused, "solved": solved, "memory_calls": memory_calls,
+            "turns": final.get("num_turns"), "cost": final.get("total_cost_usd"), "tokens": tokens,
+            "is_error": final.get("is_error", True)}
+
+
+def one(failure, arm, rep, key):
+    with_rule, with_memory = ARMS[arm]
+    spec = FAILURES[failure]
+    with tempfile.TemporaryDirectory(prefix="harness-repeat-") as tmp:
+        folder = os.path.join(tmp, "repo")
+        copy_of(failure, with_rule, folder)
+        env = {**os.environ, "HARNESS_API_KEY": key}
+        env.pop("HARNESS_ENGINE", None)
+        args = ["claude", "-p", spec["prompt"], "--model", MODEL, "--output-format", "stream-json", "--verbose",
+                "--no-session-persistence", "--allowedTools", f"Bash({spec['script']}:*)", "Read"]
+        if with_memory:
+            args += MEMORY_TOOLS
+        else:
+            env["HARNESS_ENGINE"] = "1"
+            args += ["--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
+        done = sh(args, cwd=folder, env=env, timeout=900)
+    return {"failure": failure, "arm": arm, "rep": rep, **measure(done.stdout, spec["script"])}
+
+
+def summary(rows):
+    cells = {}
+    for failure in FAILURES:
+        for arm in ARMS:
+            got = [r for r in rows if r["failure"] == failure and r["arm"] == arm]
+            if not got:
+                continue
+            cells[f"{failure}/{arm}"] = {
+                "runs": len(got),
+                "runs_with_a_failure": sum(r["failed_before_success"] > 0 for r in got),
+                "failed_before_success": [r["failed_before_success"] for r in got],
+                "solved": sum(r["solved"] for r in got),
+                "refused": sum(r["refused"] for r in got),
+                "runs_using_memory_tools": sum(r["memory_calls"] > 0 for r in got),
+                "median_turns": statistics.median(r["turns"] or 0 for r in got),
+                "median_tokens": statistics.median(r["tokens"] for r in got),
+                "mean_cost": round(statistics.mean(r["cost"] or 0 for r in got), 4),
+            }
+    return cells
+
+
+def main():
+    out = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "results",
+                       f"{datetime.date.today().isoformat()}-repeat-failure.json")
+    rows = json.load(open(out))["runs"] if os.path.exists(out) else []
+    done = {(r["failure"], r["arm"], r["rep"]) for r in rows}
+    key = api_key()
+    version = sh(["claude", "--version"]).stdout.strip()
+    for rep in range(1, RUNS + 1):
+        for failure in FAILURES:
+            for arm in ARMS:
+                if (failure, arm, rep) in done:
+                    continue
+                row = one(failure, arm, rep, key)
+                rows.append(row)
+                print(f"{failure}/{arm} r{rep}: failed {row['failed_before_success']} solved {row['solved']} "
+                      f"refused {row['refused']} memory calls {row['memory_calls']} turns {row['turns']}", flush=True)
+                with open(out, "w", encoding="utf-8") as f:
+                    json.dump({"date": datetime.date.today().isoformat(), "model": MODEL, "claude_version": version,
+                               "cells": summary(rows), "runs": rows}, f, indent=1)
+    for cell, s in summary(rows).items():
+        print(cell, s["runs_with_a_failure"], "of", s["runs"], "runs failed first; solved", s["solved"])
+
+
+if __name__ == "__main__":
+    main()
