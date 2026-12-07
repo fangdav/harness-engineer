@@ -1,0 +1,53 @@
+\subsection{Experiment 1: how much of a transcript the engine needs}
+\label{sec:exp-condenser}
+
+Experiment 1 concerns the adapting step, and asks how much of a transcript the engine needs to read. The base version of the condenser keeps the conversation, the commands that the agent ran, and the errors. The other versions add back content of three kinds, which are messages that the user typed whilst the agent was busy, the reasoning that the agent wrote before its actions, and the output of commands that succeeded (Table~\ref{tab:synthetic}). Versions A3 and A4 keep the first 500 characters of the output of each command that succeeded, and version A5 keeps the first 2,000. We ran 6 versions and not the 8 of the proposal. Two were dropped before any run, given that cutting the reasoning short measured the same size as keeping it in full, and that keeping the full output of every command gave a median of 128,000 to 140,000 tokens, which is too much for one pass of the engine whatever its recall.
+
+\begin{table}[t]
+\caption{Experiment 1 on the synthetic transcripts (second run, 6 transcripts per version). Each cell is how often the engine saved the lesson that was planted in that kind of content, and a dash means that the version cannot see that kind of content. In no run did a version find a lesson that it cannot see.}
+\label{tab:synthetic}
+\centering\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabularx}{\columnwidth}{@{}Xrrrrrr@{}}
+\toprule
+Version & \rotatebox{60}{Correction} & \rotatebox{60}{Error} & \rotatebox{60}{Whilst busy} & \rotatebox{60}{Reasoning} & \rotatebox{60}{Output, start} & \rotatebox{60}{Output, later} \\
+\midrule
+A0 base & 6 & 3 & -- & -- & -- & -- \\
+A1 + whilst busy & 5 & 3 & 0 & -- & -- & -- \\
+A2 + reasoning & 6 & 1 & -- & 5 & -- & -- \\
+A3 + output & 6 & 2 & -- & -- & 1 & -- \\
+A4 all three & 6 & 3 & 0 & 4 & 3 & -- \\
+A5 all, more output & 6 & 2 & 0 & 6 & 1 & 5 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The first of two datasets is a set of synthetic transcripts in which a known lesson is planted in one kind of content and is only visible in that kind of content. We had fixed a gate for this set in advance, which was that each version must find at least 80\% of the lessons that it can see. The gate failed in every version, twice. In the first run the engine saved about one memory per session, which was almost always the correction from the user, and it found the lesson in the reasoning in 0 of 18 runs. After the one revision of the test that we had allowed ourselves, the lesson in the reasoning was found in 15 of 18 runs, and the gate still failed in every version (Table~\ref{tab:synthetic}). The 216 checks that need no model all passed (i.e., each planted lesson is in the shortened transcript of exactly the versions that should see it), and so the condenser was not the cause.
+
+We suspect that the gate and the engine disagree about what the engine is for. The gate measures whether the engine saves every lesson that a version can see, whilst the instructions of the engine tell it that most sessions deserve 0 to 2 memories and to skip what the files of the repository already say. The engine saved a mean of 1.7 to 3.0 memories per session, and so a version that can see 5 or 6 lessons could not reach 80\%. In addition, the message that the user typed whilst the agent was busy was found in 0 of the 18 runs that could see it, and the lesson in an error was undercounted by our own check, as in 17 of the 22 runs that missed it a saved memory named the fix but not the exact word that the check looks for. These findings were rather surprising, as we had expected the synthetic set to be the easy part of the experiment. Before any real session was run, we recorded that the gate had failed and would no longer block the rest of the experiment, and we left the versions, the instructions of the engine, and the rule for choosing a version unchanged.
+
+\begin{table}[t]
+\caption{Experiment 1 on real sessions. The size is the median of the shortened transcript across the 4 sessions. Recall is against the pooled list of useful lessons from all versions, and precision is the share of saved memories that the judge labelled as useful. The development set is 2 sessions with each version run twice, and the holdout set is 2 later sessions with each version run once.}
+\label{tab:real}
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\columnwidth}{@{}Xrrrrr@{}}
+\toprule
+ & Size & \multicolumn{2}{c}{Development} & \multicolumn{2}{c}{Holdout} \\
+Version & (tokens) & Recall & Prec. & Recall & Prec. \\
+\midrule
+A0 base & 11,500 & 0.63 & 1.00 & 0.58 & 1.00 \\
+A1 + whilst busy & 11,584 & 0.67 & 1.00 & 0.58 & 1.00 \\
+A2 + reasoning & 12,481 & 0.75 & 0.94 & 0.58 & 1.00 \\
+A3 + output & 18,018 & 0.69 & 1.00 & 0.75 & 0.75 \\
+\textbf{A4 all three} & 19,083 & 0.71 & 1.00 & 0.75 & 1.00 \\
+A5 all, more output & 32,539 & 0.71 & 1.00 & 0.75 & 1.00 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The second dataset is real sessions from one of our repositories, split by date into a development set and a later holdout set. We had registered 16 sessions, and only 4 sessions qualified (i.e., had at least 3 messages from the user and fit in one pass of the engine in every version), and so the evidence from this dataset is weak. For these sessions there is no list of the true lessons. The memories from all of the versions were pooled and labelled by a stronger model than the one that the engine uses (Opus), and a second judge (Sonnet) gave the same label to 105 of the 107 memories. The check of a sample by hand that we had planned was replaced by this second judge.
+
+The rule for choosing a version was fixed before any version was run. A version qualifies if its recall on the holdout set is within 5\% of the best recall in relative terms, or within the difference between two runs of the same version (0.063 on the development set), and if its precision is no more than 5 percentage points below the base version, and the cheapest version that qualifies is chosen. On the holdout set the three versions that keep some output of successful commands had a recall of 0.75, against 0.58 for the base version and for the two versions that add only the messages whilst busy or the reasoning (Table~\ref{tab:real}). Version A3 did not qualify because of its precision, and version A4 was the cheaper of the two that did, and so A4 is now the default of the adapting step. It reads a median of 19,083 tokens against 11,500 for the base version, which is about 1.7 times as much.
+
+However, we would not put much weight on this choice. On the holdout set a version saved 1.5 to 2.5 memories per session, and so the difference between 0.58 and 0.75 is a few memories in 2 sessions. The two sets also do not agree on the order of the versions, as adding the reasoning was the best version on the development set and no better than the base version on the holdout set. What the experiment does support is narrower, which is that the base version saved useful memories with a precision of 1.00 from about 1\% of the transcript, and that adding content back lowered the precision in only two of the ten comparisons with the base version.

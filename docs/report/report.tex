@@ -1,0 +1,41 @@
+% CS329M final project report, in a two-column ACM conference layout (the same as the proposal).
+% Build from this folder:
+%   tectonic report.tex
+% (or pdflatex + bibtex; the source is plain ASCII)
+\PassOptionsToPackage{hyphens}{url}
+\documentclass[sigplan,10pt,nonacm]{acmart}
+\settopmatter{printfolios=true,printccs=false,printacmref=false}
+\citestyle{acmnumeric}
+\usepackage{tabularx}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usetikzlibrary{arrows.meta, fit, positioning}
+% Lets a narrow column stretch its spaces instead of running into the margin.
+\setlength{\emergencystretch}{2em}
+
+\begin{document}
+
+\title{Harness Engineer: Adapting and Optimizing a Repository's Harness over Time}
+
+\author{David Fang}
+% acmart has no field for team information, so the line takes the place of the institution.
+\affiliation[obeypunctuation=true]{\institution{Team 6 (solo project), CS 329M, Stanford University}\city{}\country{}}
+\email{davfang@stanford.edu}
+
+\input{abstract}
+
+\maketitle
+
+\input{intro}
+\input{related}
+\input{design}
+\input{experiments}
+\input{conclusion}
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{references}
+
+\input{appendix}
+
+\end{document}

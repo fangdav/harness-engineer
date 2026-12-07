@@ -1,0 +1,29 @@
+\subsection{Experiment 3: does a later session repeat the failure?}
+\label{sec:exp-repeat}
+
+Experiment 3 tests the opening scenario directly. A scratch repository holds two planted failures, each of which is a script that fails unless it is given an option that is only written in the source of the script (e.g., a docs build that needs \texttt{-{}-out site-preview}). The lesson for each failure was written by the system and was not pasted in by us, in that earlier sessions ran into the failure, the adapting step saved a memory, and the optimizing step opened a pull request that adds one rule to \texttt{AGENTS.md} (rows 1 and 6 of Table~\ref{tab:prs}). A later session is a new run of Claude Code with the Sonnet model in a fresh copy of the repository, and it is asked to run the script without being told the option. There are four conditions, which are no harness, the memory, the rule, and the memory together with the rule, with 5 runs per condition for each failure (40 runs). We count the failed runs of the planted script before its first success, read from the tool calls of the session with no judge.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[ybar, width=\columnwidth, height=46mm, bar width=9pt,
+  ymin=0, ymax=5.9, ytick={0,1,2,3,4,5}, ylabel={Runs with a failed run (of 5)}, ylabel style={font=\scriptsize},
+  symbolic x coords={no harness,memory,rule,memory and rule}, xtick=data, tick label style={font=\scriptsize}, typeset ticklabels with strut,
+  nodes near coords, nodes near coords style={font=\scriptsize}, enlarge x limits=0.18,
+  legend style={font=\scriptsize, draw=none, at={(0.98,0.98)}, anchor=north east}, legend cell align=left,
+  axis x line*=bottom, axis y line*=left, xtick style={draw=none}]
+\addplot[fill=black!25, draw=black!70] coordinates {(no harness,2) (memory,0) (rule,0) (memory and rule,0)};
+\addplot[fill=black!65, draw=black!80] coordinates {(no harness,4) (memory,0) (rule,0) (memory and rule,0)};
+\legend{docs build, check script}
+\end{axis}
+\end{tikzpicture}
+\Description{A bar chart with four conditions. With no harness, 2 of 5 runs of the docs build and 4 of 5 runs of the check script had a failed run. The other three conditions have zero.}
+\caption{Experiment 3. The number of later sessions (of 5 per bar) that ran the planted script and failed at least once before its first success. No session failed more than once.}
+\label{fig:repeat}
+\end{figure}
+
+We find that a later session repeats the failure less often with the lesson than without it (Figure~\ref{fig:repeat}). With no harness, 6 of the 10 sessions ran the script and failed, and in the other three conditions none of the 30 sessions did. Interestingly, the sessions with the memory never called a memory tool. The lesson reached them through the list of recent memories that is printed at the start of the session, and so the delivery did not depend on the agent choosing to search. With no harness, 4 of the 5 sessions on the check script stopped after the failed run, whilst the sessions on the docs build went on to find the option, and no session failed more than once. The memory was not free, as the two conditions with the memory had a mean reported cost of \$0.14 per session against \$0.12 to \$0.13 without it.
+
+However, it could be argued that this test is easier than real use. We chose the two failures, the repository is very small, and the list of recent memories was short enough that the lesson was on it. With 5 runs per cell and one model, the result shows that the lesson is delivered and followed, and it does not show how large the effect would be in a real repository. The memory and the rule were also equally good here, and so this experiment gives no evidence that moving a lesson up the ladder helps beyond the memory.
+
+A further two tests ask whether the lesson reaches a different agent. In the first, Claude Code saved 12 invented facts about a repository as memories (e.g., the value of a cache setting), and new Codex sessions were then asked a reworded question about each fact. Codex answered 11 of 12 correctly with the shared memories and 0 of 12 without them, and the one miss was a fact that it did not find. In the second, Codex was given 4 small coding tasks whose hidden checks depend on one of those facts, with 3 runs per task. With the shared memories 12 of 12 runs passed, and without them 0 of 12 passed. The runs with the shared memories were not slower (a median of 73.0 seconds against 75.5) and used fewer tokens (a median of 35,311 against 48,175), although these tasks cannot be passed without the fact, and so they measure delivery and not how often a real task needs a memory.
