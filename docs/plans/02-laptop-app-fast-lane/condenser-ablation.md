@@ -184,6 +184,15 @@ Not run: dev, holdout, the judge, the spot check and the decision rule. No defau
 - **What the result can support, said in advance.** Dev is 2 sessions twice and holdout is 2 sessions once, all from one repo and one person. If every arm lands inside the noise band, the rule picks the smallest arm, which is the base format. That outcome would mean "no evidence that added content helps on these sessions", not "the base format is best".
 - **Code:** `ablation.py report` records the failed gate and goes on to the decision with `gate_set_aside: true`; `ablation.py judge` takes `--model`.
 
+**Note, 2026-12-07: the real-session stages ran, and the rule picked A4.** Result: [`evals/results/2026-12-07-condenser-ablation.md`](../../../evals/results/2026-12-07-condenser-ablation.md). Numbers only (rule 2).
+
+- ✅ Runs: dev 24 of 24 and holdout 12 of 12, 0 failures. Claude Code 2.1.337.
+- ✅ Dev (2 sessions, each arm twice): gold recall A0 0.625, A1 0.667, A2 0.750, A3 0.688, A4 0.708, A5 0.708; precision 1.000 in every arm but A2 (0.938). Noise band 0.063.
+- ✅ Holdout (2 sessions, each arm once): gold recall 0.583 for A0, A1 and A2 and 0.750 for A3, A4 and A5; precision 1.000 in every arm but A3 (0.750).
+- ✅ Rule: A3 fails the precision test, A4 and A5 qualify, and A4 is the smaller (median 19,083 tokens against 32,539). The default is now A4 (02 spec decision 24).
+- ✅ Second judge (`sonnet`): the same `useful` label on 84 of 85 dev memories and 21 of 22 holdout memories.
+- **Weak evidence.** 4 sessions, not the 16 registered, from one repo and one person. On holdout an arm filed 1.5 to 2.5 memories per session, so the gap between 0.583 and 0.750 is a few memories. Dev and holdout do not agree on the order of the arms (A2 is best on dev and level with A0 on holdout). The synthetic gate failed and was set aside.
+
 ## Controls
 
 - Same prompt, model (`sonnet`), `--max-turns` and recipe in every arm, because every arm runs through `harness engine-run`. Only the condenser flags differ.

@@ -1,0 +1,524 @@
+{
+ "date": "2026-12-07",
+ "seed": 20261202,
+ "claude_version": "2.1.337 (Claude Code)",
+ "arms": {
+  "a0": "(base)",
+  "a1": "--queue",
+  "a2": "--thinking full",
+  "a3": "--ok-output 500",
+  "a4": "--queue --thinking full --ok-output 500",
+  "a5": "--queue --thinking full --ok-output 2000"
+ },
+ "sizes": {
+  "sessions": 4,
+  "tokens": {
+   "a0": {
+    "median": 11500,
+    "p90": 30094,
+    "max": 30094
+   },
+   "a1": {
+    "median": 11584,
+    "p90": 30094,
+    "max": 30094
+   },
+   "a2": {
+    "median": 12481,
+    "p90": 34090,
+    "max": 34090
+   },
+   "a3": {
+    "median": 18018,
+    "p90": 54937,
+    "max": 54937
+   },
+   "a4": {
+    "median": 19083,
+    "p90": 58933,
+    "max": 58933
+   },
+   "a5": {
+    "median": 32539,
+    "p90": 89465,
+    "max": 89465
+   }
+  },
+  "a0_condensed_to_raw_median": 0.011346428995731092
+ },
+ "synthetic": {
+  "graded": {
+   "a0": {
+    "runs": 6,
+    "failures": 0,
+    "recall_by_kind": {
+     "L-error": {
+      "found": 3,
+      "planted": 6
+     },
+     "L-ok-far": {
+      "found": 0,
+      "planted": 6
+     },
+     "L-ok-near": {
+      "found": 0,
+      "planted": 6
+     },
+     "L-queue": {
+      "found": 0,
+      "planted": 6
+     },
+     "L-talk": {
+      "found": 6,
+      "planted": 6
+     },
+     "L-think": {
+      "found": 0,
+      "planted": 6
+     }
+    },
+    "visible_found": 7,
+    "visible_planted": 10,
+    "seeded_runs": 2,
+    "seeded_talk_filed_again": 2
+   },
+   "a1": {
+    "runs": 6,
+    "failures": 0,
+    "recall_by_kind": {
+     "L-error": {
+      "found": 3,
+      "planted": 6
+     },
+     "L-ok-far": {
+      "found": 0,
+      "planted": 6
+     },
+     "L-ok-near": {
+      "found": 0,
+      "planted": 6
+     },
+     "L-queue": {
+      "found": 0,
+      "planted": 6
+     },
+     "L-talk": {
+      "found": 5,
+      "planted": 6
+     },
+     "L-think": {
+      "found": 0,
+      "planted": 6
+     }
+    },
+    "visible_found": 7,
+    "visible_planted": 16,
+    "seeded_runs": 2,
+    "seeded_talk_filed_again": 1
+   },
+   "a2": {
+    "runs": 6,
+    "failures": 0,
+    "recall_by_kind": {
+     "L-error": {
+      "found": 1,
+      "planted": 6
+     },
+     "L-ok-far": {
+      "found": 0,
+      "planted": 6
+     },
+     "L-ok-near": {
+      "found": 0,
+      "planted": 6
+     },
+     "L-queue": {
+      "found": 0,
+      "planted": 6
+     },
+     "L-talk": {
+      "found": 6,
+      "planted": 6
+     },
+     "L-think": {
+      "found": 5,
+      "planted": 6
+     }
+    },
+    "visible_found": 10,
+    "visible_planted": 16,
+    "seeded_runs": 2,
+    "seeded_talk_filed_again": 2
+   },
+   "a3": {
+    "runs": 6,
+    "failures": 0,
+    "recall_by_kind": {
+     "L-error": {
+      "found": 2,
+      "planted": 6
+     },
+     "L-ok-far": {
+      "found": 0,
+      "planted": 6
+     },
+     "L-ok-near": {
+      "found": 1,
+      "planted": 6
+     },
+     "L-queue": {
+      "found": 0,
+      "planted": 6
+     },
+     "L-talk": {
+      "found": 6,
+      "planted": 6
+     },
+     "L-think": {
+      "found": 0,
+      "planted": 6
+     }
+    },
+    "visible_found": 7,
+    "visible_planted": 16,
+    "seeded_runs": 2,
+    "seeded_talk_filed_again": 2
+   },
+   "a4": {
+    "runs": 6,
+    "failures": 0,
+    "recall_by_kind": {
+     "L-error": {
+      "found": 3,
+      "planted": 6
+     },
+     "L-ok-far": {
+      "found": 0,
+      "planted": 6
+     },
+     "L-ok-near": {
+      "found": 3,
+      "planted": 6
+     },
+     "L-queue": {
+      "found": 0,
+      "planted": 6
+     },
+     "L-talk": {
+      "found": 6,
+      "planted": 6
+     },
+     "L-think": {
+      "found": 4,
+      "planted": 6
+     }
+    },
+    "visible_found": 14,
+    "visible_planted": 28,
+    "seeded_runs": 2,
+    "seeded_talk_filed_again": 2
+   },
+   "a5": {
+    "runs": 6,
+    "failures": 0,
+    "recall_by_kind": {
+     "L-error": {
+      "found": 2,
+      "planted": 6
+     },
+     "L-ok-far": {
+      "found": 5,
+      "planted": 6
+     },
+     "L-ok-near": {
+      "found": 1,
+      "planted": 6
+     },
+     "L-queue": {
+      "found": 0,
+      "planted": 6
+     },
+     "L-talk": {
+      "found": 6,
+      "planted": 6
+     },
+     "L-think": {
+      "found": 6,
+      "planted": 6
+     }
+    },
+    "visible_found": 18,
+    "visible_planted": 30,
+    "seeded_runs": 2,
+    "seeded_talk_filed_again": 2
+   }
+  },
+  "gate": {
+   "a0": {
+    "pass": false,
+    "reasons": [
+     "found 7 of 10 visible lessons"
+    ]
+   },
+   "a1": {
+    "pass": false,
+    "reasons": [
+     "found 7 of 16 visible lessons"
+    ]
+   },
+   "a2": {
+    "pass": false,
+    "reasons": [
+     "found 10 of 16 visible lessons"
+    ]
+   },
+   "a3": {
+    "pass": false,
+    "reasons": [
+     "found 7 of 16 visible lessons"
+    ]
+   },
+   "a4": {
+    "pass": false,
+    "reasons": [
+     "found 14 of 28 visible lessons"
+    ]
+   },
+   "a5": {
+    "pass": false,
+    "reasons": [
+     "found 18 of 30 visible lessons"
+    ]
+   }
+  },
+  "cost": {
+   "a0": {
+    "median_condensed_tokens": 458,
+    "mean_turns": 6.166666666666667,
+    "mean_cost_usd": 0.02894598333333333,
+    "failures": 0
+   },
+   "a1": {
+    "median_condensed_tokens": 498,
+    "mean_turns": 7.333333333333333,
+    "mean_cost_usd": 0.03860805,
+    "failures": 0
+   },
+   "a2": {
+    "median_condensed_tokens": 522,
+    "mean_turns": 7.833333333333333,
+    "mean_cost_usd": 0.038440216666666666,
+    "failures": 0
+   },
+   "a3": {
+    "median_condensed_tokens": 727,
+    "mean_turns": 7.666666666666667,
+    "mean_cost_usd": 0.03791718333333333,
+    "failures": 0
+   },
+   "a4": {
+    "median_condensed_tokens": 829,
+    "mean_turns": 8.333333333333334,
+    "mean_cost_usd": 0.04490591666666666,
+    "failures": 0
+   },
+   "a5": {
+    "median_condensed_tokens": 1307,
+    "mean_turns": 10.0,
+    "mean_cost_usd": 0.058628983333333336,
+    "failures": 0
+   }
+  }
+ },
+ "dev": {
+  "runs_done": 24,
+  "runs_expected": 24,
+  "sessions_judged": 2,
+  "cost": {
+   "a0": {
+    "median_condensed_tokens": 24168,
+    "mean_turns": 10.25,
+    "mean_cost_usd": 0.2262905,
+    "failures": 0
+   },
+   "a1": {
+    "median_condensed_tokens": 24179,
+    "mean_turns": 10.5,
+    "mean_cost_usd": 0.227518875,
+    "failures": 0
+   },
+   "a2": {
+    "median_condensed_tokens": 26875,
+    "mean_turns": 11.5,
+    "mean_cost_usd": 0.254290025,
+    "failures": 0
+   },
+   "a3": {
+    "median_condensed_tokens": 40969,
+    "mean_turns": 13.0,
+    "mean_cost_usd": 0.372537825,
+    "failures": 0
+   },
+   "a4": {
+    "median_condensed_tokens": 43686,
+    "mean_turns": 12.5,
+    "mean_cost_usd": 0.386677,
+    "failures": 0
+   },
+   "a5": {
+    "median_condensed_tokens": 66988,
+    "mean_turns": 16.0,
+    "mean_cost_usd": 0.629562825,
+    "failures": 0
+   }
+  },
+  "complete": true,
+  "sessions": 2,
+  "sessions_without_gold": 0,
+  "noise_band": 0.06250000000000001,
+  "arms": {
+   "a0": {
+    "recall": 0.625,
+    "precision": 1.0,
+    "duplicates": 0.0,
+    "filed": 3.25
+   },
+   "a1": {
+    "recall": 0.6666666666666667,
+    "precision": 1.0,
+    "duplicates": 0.0,
+    "filed": 3.5
+   },
+   "a2": {
+    "recall": 0.75,
+    "precision": 0.9375,
+    "duplicates": 0.0,
+    "filed": 4.0
+   },
+   "a3": {
+    "recall": 0.6875,
+    "precision": 1.0,
+    "duplicates": 0.0,
+    "filed": 3.5
+   },
+   "a4": {
+    "recall": 0.7083333333333333,
+    "precision": 1.0,
+    "duplicates": 0.0,
+    "filed": 3.5
+   },
+   "a5": {
+    "recall": 0.7083333333333333,
+    "precision": 1.0,
+    "duplicates": 0.0,
+    "filed": 3.5
+   }
+  }
+ },
+ "holdout": {
+  "runs_done": 12,
+  "runs_expected": 12,
+  "sessions_judged": 2,
+  "cost": {
+   "a0": {
+    "median_condensed_tokens": 4518,
+    "mean_turns": 5.5,
+    "mean_cost_usd": 0.06386605,
+    "failures": 0
+   },
+   "a1": {
+    "median_condensed_tokens": 4591,
+    "mean_turns": 5.5,
+    "mean_cost_usd": 0.0639807,
+    "failures": 0
+   },
+   "a2": {
+    "median_condensed_tokens": 4993,
+    "mean_turns": 5.5,
+    "mean_cost_usd": 0.06769825000000002,
+    "failures": 0
+   },
+   "a3": {
+    "median_condensed_tokens": 8574,
+    "mean_turns": 8.0,
+    "mean_cost_usd": 0.1072785,
+    "failures": 0
+   },
+   "a4": {
+    "median_condensed_tokens": 9122,
+    "mean_turns": 6.5,
+    "mean_cost_usd": 0.10674925,
+    "failures": 0
+   },
+   "a5": {
+    "median_condensed_tokens": 18002,
+    "mean_turns": 7.5,
+    "mean_cost_usd": 0.18483765,
+    "failures": 0
+   }
+  },
+  "complete": true,
+  "sessions": 2,
+  "sessions_without_gold": 0,
+  "noise_band": null,
+  "arms": {
+   "a0": {
+    "recall": 0.5833333333333333,
+    "precision": 1.0,
+    "duplicates": 0.0,
+    "filed": 1.5
+   },
+   "a1": {
+    "recall": 0.5833333333333333,
+    "precision": 1.0,
+    "duplicates": 0.0,
+    "filed": 1.5
+   },
+   "a2": {
+    "recall": 0.5833333333333333,
+    "precision": 1.0,
+    "duplicates": 0.0,
+    "filed": 1.5
+   },
+   "a3": {
+    "recall": 0.75,
+    "precision": 0.75,
+    "duplicates": 0.0,
+    "filed": 2.5
+   },
+   "a4": {
+    "recall": 0.75,
+    "precision": 1.0,
+    "duplicates": 0.0,
+    "filed": 2.0
+   },
+   "a5": {
+    "recall": 0.75,
+    "precision": 1.0,
+    "duplicates": 0.0,
+    "filed": 2.0
+   }
+  }
+ },
+ "judge_agreement": {
+  "dev": {
+   "second_judge": "sonnet",
+   "memories": 85,
+   "same_useful_label": 84
+  },
+  "holdout": {
+   "second_judge": "sonnet",
+   "memories": 22,
+   "same_useful_label": 21
+  }
+ },
+ "decision": {
+  "chosen": "a4",
+  "qualifying": [
+   "a4",
+   "a5"
+  ],
+  "why_not": null,
+  "gate_set_aside": true
+ }
+}

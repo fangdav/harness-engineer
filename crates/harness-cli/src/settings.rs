@@ -214,7 +214,12 @@ impl Default for FastLane {
             debounce_secs: 600,
             min_prompts: 3,
             max_attempts: 8,
-            condenser: CondenserConfig::default(),
+            // Arm A4, picked by the condenser ablation (02 spec, decision 24).
+            condenser: CondenserConfig {
+                queue: true,
+                thinking: Keep::Full,
+                ok_output: Keep::Chars(500),
+            },
         }
     }
 }
@@ -510,7 +515,7 @@ mod tests {
             load_fast_lane(&home).unwrap().condenser,
             CondenserConfig {
                 ok_output: Keep::Chars(300),
-                ..CondenserConfig::default()
+                ..FastLane::default().condenser
             }
         );
         let (_dir, home) = home_with_config("[fast_lane]\nthinking = \"lots\"\n");
