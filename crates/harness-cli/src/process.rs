@@ -27,13 +27,17 @@ pub const NETWORK_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Runs `cmd`, returning its stdout. A non-zero exit or a run past `timeout` is an error.
 pub fn run(cmd: &str, args: &[String], timeout: Duration) -> anyhow::Result<String> {
-    run_on_path(None, cmd, args, timeout)
+    run_with(None, None, cmd, args, timeout)
 }
 
+/// The variables a proxy URL is passed in. `git`, `gh` and `claude` each read at least one.
+pub const PROXY_VARS: [&str; 3] = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"];
+
 /// `run`, with `path` as the PATH that `cmd` is looked up on and that it and its own children
-/// see. None keeps this process's PATH.
-pub fn run_on_path(
+/// see, and `proxy` as the proxy they go through. None keeps this process's own.
+pub fn run_with(
     path: Option<&OsStr>,
+    proxy: Option<&str>,
     cmd: &str,
     args: &[String],
     timeout: Duration,
@@ -43,6 +47,7 @@ pub fn run_on_path(
     if let Some(path) = path {
         command.env("PATH", path);
     }
+    command.envs(proxy.iter().flat_map(|p| PROXY_VARS.map(|k| (k, *p))));
     let mut child = command
         .args(args)
         .stdin(Stdio::null())
@@ -114,7 +119,13 @@ mod tests {
         // A long timeout: macOS can take seconds to let a script run for the first time when
         // many other tests are starting processes.
         let on = |cmd: &str, args: &[String]| {
-            run_on_path(Some(OsStr::new(&path)), cmd, args, Duration::from_secs(60))
+            run_with(
+                Some(OsStr::new(&path)),
+                None,
+                cmd,
+                args,
+                Duration::from_secs(60),
+            )
         };
         assert_eq!(on("acme-tool", &[]).unwrap(), "from the tool\n");
         assert_eq!(on("sh", &sh("acme-tool")).unwrap(), "from the tool\n");
@@ -127,6 +138,23 @@ mod tests {
         assert_eq!(
             err.to_string(),
             "could not run `acme-other-tool` (is it on PATH?)"
+        );
+    }
+
+    #[test]
+    fn a_given_proxy_reaches_the_command_as_all_three_variables() {
+        let show = sh("printf '%s|%s|%s' \"$HTTPS_PROXY\" \"$HTTP_PROXY\" \"$ALL_PROXY\"");
+        let out = run_with(
+            None,
+            Some("http://proxy.example:8080"),
+            "sh",
+            &show,
+            Duration::from_secs(10),
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            "http://proxy.example:8080|http://proxy.example:8080|http://proxy.example:8080"
         );
     }
 

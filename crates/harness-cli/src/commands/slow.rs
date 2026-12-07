@@ -198,7 +198,16 @@ pub fn scheduled_nightly(
         dry_run: false,
         allow_unpassed: false,
     };
-    nightly(home, &opts, now, run)
+    let done = nightly(home, &opts, now, run);
+    // Nobody watches the daemon, and `harness status` shows the end of this log: a run that
+    // failed before it reached a repo must leave a line there too.
+    if let Err(e) = &done {
+        let failed = json!({"at": now, "project": "nightly", "what": "failed", "fingerprint": "", "detail": format!("{e:#}")});
+        if let Ok(mut log) = state::log_file(home, NIGHTLY_LOG) {
+            let _ = writeln!(log, "{failed}");
+        }
+    }
+    done
 }
 
 /// The last `n` lines of nightly.jsonl as `project what: detail`, oldest first. Fingerprints

@@ -213,13 +213,21 @@ pub async fn run(home: &Home, once: bool) -> anyhow::Result<()> {
         return Ok(());
     };
     start(home);
-    let claude = settings::load_fast_lane(home).ok().map(|l| l.claude_path);
+    let lane = settings::load_fast_lane(home).ok();
     let path = tool_path(
         &std::env::var_os("PATH").unwrap_or_default(),
-        claude.as_deref(),
+        lane.as_ref().map(|l| l.claude_path.as_path()),
     );
+    // launchd gives the daemon no shell profile, so `gh` and `git` get the recorded proxy too.
+    let proxy = lane.and_then(|l| l.proxy);
     let mut tools = |cmd: &str, args: &[String]| {
-        process::run_on_path(Some(&path), cmd, args, process::NETWORK_TIMEOUT)
+        process::run_with(
+            Some(&path),
+            proxy.as_deref(),
+            cmd,
+            args,
+            process::NETWORK_TIMEOUT,
+        )
     };
     let mut state = Loop::default();
     loop {
@@ -392,6 +400,13 @@ mod tests {
             ]
         );
         assert_eq!(last(&home).as_deref(), Some("2026-12-03"));
+        // `harness status` reads this file, so a run that never reached a repo still shows there.
+        assert_eq!(
+            slow::recent_actions(&home, 5),
+            [
+                "nightly failed: gh is not logged in: run `gh auth login`: gh auth status failed: not logged in"
+            ]
+        );
         // The failed run is not started again 30 seconds later.
         let lines = nightly_at(&home, "2026-12-03T02:00:30", &mut state, &mut asked, false);
         assert_eq!((lines, asked), (vec![], 1));

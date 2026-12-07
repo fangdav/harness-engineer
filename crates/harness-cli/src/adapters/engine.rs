@@ -23,7 +23,6 @@ const OUTPUT_FILE: &str = "engine-output.json";
 const UNAVAILABLE: &str = "memory unavailable";
 const LINE_CHARS: usize = 200;
 const NAME_CHARS: usize = 80;
-const PROXY_VARS: [&str; 3] = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"];
 /// Every slow-lane flag. The eval pass in evals/slow-lane/passed.json is tied to this text.
 pub const SLOW_FLAGS: &str = include_str!("../../../../skills/slow-lane/flags.json");
 pub const SLOW_TIMEOUT: Duration = Duration::from_secs(20 * 60);
@@ -360,7 +359,11 @@ fn spawn(run: &Spawn) -> anyhow::Result<EngineResult> {
         .current_dir(run.work_dir)
         .env("HARNESS_ENGINE", "1")
         .env("HARNESS_API_KEY", run.key)
-        .envs(run.proxy.iter().flat_map(|p| PROXY_VARS.map(|k| (k, *p))))
+        .envs(
+            run.proxy
+                .iter()
+                .flat_map(|p| crate::process::PROXY_VARS.map(|k| (k, *p))),
+        )
         .stdin(Stdio::null())
         .stdout(File::create(&out_path)?)
         .stderr(run.stderr.try_clone()?)
