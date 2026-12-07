@@ -396,7 +396,7 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "nightly failed: gh is not logged in: run `gh auth login`: gh auth status failed: not logged in"
+                "nightly failed: gh could not confirm its login (logged out, or GitHub could not be reached): run `gh auth status`: gh auth status failed: not logged in"
             ]
         );
         assert_eq!(last(&home).as_deref(), Some("2026-12-03"));
@@ -404,7 +404,7 @@ mod tests {
         assert_eq!(
             slow::recent_actions(&home, 5),
             [
-                "nightly failed: gh is not logged in: run `gh auth login`: gh auth status failed: not logged in"
+                "nightly failed: gh could not confirm its login (logged out, or GitHub could not be reached): run `gh auth status`: gh auth status failed: not logged in"
             ]
         );
         // The failed run is not started again 30 seconds later.

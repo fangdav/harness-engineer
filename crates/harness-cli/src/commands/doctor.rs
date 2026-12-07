@@ -487,7 +487,7 @@ mod tests {
                 (
                     "gh login",
                     false,
-                    "gh is not logged in: run `gh auth login`".to_string()
+                    "gh could not confirm its login (logged out, or GitHub could not be reached): run `gh auth status`".to_string()
                 ),
                 (
                     "nightly repo",

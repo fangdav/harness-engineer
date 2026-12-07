@@ -28,7 +28,7 @@ fn gh(run: &mut Runner, args: &[&str]) -> anyhow::Result<String> {
 pub fn auth_status(run: &mut Runner) -> anyhow::Result<()> {
     gh(run, &["auth", "status"])
         .map(drop)
-        .context("gh is not logged in: run `gh auth login`")
+        .context("gh could not confirm its login (logged out, or GitHub could not be reached): run `gh auth status`")
 }
 
 #[derive(Deserialize)]
@@ -571,7 +571,10 @@ mod tests {
             "gh pr list printed JSON in an unexpected shape"
         );
         let err = auth_status(&mut fake_gh(dir.path(), "", 1)).unwrap_err();
-        assert_eq!(err.to_string(), "gh is not logged in: run `gh auth login`");
+        assert_eq!(
+            err.to_string(),
+            "gh could not confirm its login (logged out, or GitHub could not be reached): run `gh auth status`"
+        );
     }
 
     #[test]
