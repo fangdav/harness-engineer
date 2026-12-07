@@ -58,3 +58,13 @@ python3 -I evals/repeat-failure/run.py            # writes evals/results/<date>-
 ## Correction, 2026-12-07, after 6 runs
 
 The runner applied PR #1's diff to the newest `main`, where it no longer applies, and stopped. The two `check` runs made before that used the newest `main` as the copy before the rule. Both were discarded. The `check` copies are now the pull request's own branch (with the rule) and the commit it branched from (before the rule). The 4 `docs` runs are kept. Nothing else changed.
+
+## Note, 2026-12-07, after the outside review
+
+The measures above were registered in terms of exit codes. `run.py` reads them from the session's tool calls instead, and the two are not the same:
+
+- A call counts when its command contains the script's path. It is a **success** when the tool result is not an error, a **failed run** when the result is an error whose text contains `error:` (both planted scripts print that), and **refused** otherwise.
+- So a command that only names the script would count as a success if it ran. In these runs the session may run only `Bash(<script>:*)` and `Read`, so other commands are refused. This was not checked against each transcript; the streams were not kept.
+- 13 of the 40 runs had a refused call (12 of them in arms with a lesson). The one refused call that was looked at was the right command with `; echo` attached.
+- The allow-list also means a session in the `none` arm cannot explore with other commands, which may be why 4 of 5 `check` runs stopped after the failed run.
+- The memory arms get the two harness memory tools; the other arms get an empty MCP config and `HARNESS_ENGINE=1`, which turns the wake-up hook off.

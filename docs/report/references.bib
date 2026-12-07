@@ -1,40 +1,63 @@
-% References for the CS329M final report.
-% The first block is carried over from the proposal (checked against primary sources on 2026-10-06).
-% The second block was added for the final report; see references-notes.md for how each was checked.
+% References for the CS329M final report. Only entries that the text cites are kept.
+% references-notes.md says how each was checked.
 
-@inproceedings{jimenez2024swebench,
-  author    = {Jimenez, Carlos E. and Yang, John and Wettig, Alexander and Yao, Shunyu and Pei, Kexin and Press, Ofir and Narasimhan, Karthik},
-  title     = {{SWE-bench}: Can Language Models Resolve Real-World {GitHub} Issues?},
+@misc{anthropic_dreams,
+  author       = {{Anthropic}},
+  title        = {Dreams},
+  year         = {2026},
+  howpublished = {Claude Managed Agents documentation, \url{https://platform.claude.com/docs/en/managed-agents/dreams}},
+  note         = {Accessed October 6, 2026}
+}
+
+@article{barke2023grounded,
+  author    = {Barke, Shraddha and James, Michael B. and Polikarpova, Nadia},
+  title     = {Grounded {Copilot}: How Programmers Interact with {Code-Generating} Models},
+  journal   = {Proceedings of the ACM on Programming Languages},
+  volume    = {7},
+  number    = {OOPSLA1},
+  pages     = {85--111},
+  year      = {2023},
+  doi       = {10.1145/3586030}
+}
+
+@inproceedings{becker2021aiprogrammer,
+  author    = {Becker, Kory and Gottschlich, Justin},
+  title     = {{AI} programmer: autonomously creating software programs using genetic algorithms},
+  booktitle = {Proceedings of the Genetic and Evolutionary Computation Conference Companion},
+  pages     = {1513--1521},
+  year      = {2021},
+  doi       = {10.1145/3449726.3463125}
+}
+
+@inproceedings{chen2024selfdebug,
+  author    = {Chen, Xinyun and Lin, Maxwell and Sch{\"a}rli, Nathanael and Zhou, Denny},
+  title     = {Teaching Large Language Models to Self-Debug},
   booktitle = {International Conference on Learning Representations (ICLR)},
   year      = {2024}
 }
 
-@misc{jin2026chainswe,
-  author       = {Jin, Qirui and Tung, Lingching and Li, Kenan and Shi, Qiyang and She, Yushi and Jia, Huanzhong and Zhao, Harrison and Xia, Kejing and Du, Zhenbang and Pei, Jiaxin and Zhang, Zhenyu and Qi, Zhen and Duan, Yuyan and Lee, Wenke and Jin, Zijian},
-  title        = {{ChainSWE}: Benchmarking Coding Agents on Multi-Bug Software Maintenance},
+@misc{cognition_skills,
+  author       = {{Cognition}},
+  title        = {Skills},
   year         = {2026},
-  howpublished = {arXiv:2607.02606}
+  howpublished = {Devin documentation, \url{https://docs.devin.ai/product-guides/skills}},
+  note         = {Accessed October 6, 2026}
 }
 
-@misc{gu2025challenges,
-  author       = {Gu, Alex and Jain, Naman and Li, Wen-Ding and Shetty, Manish and Shao, Yijia and Li, Ziyang and Yang, Diyi and Ellis, Kevin and Sen, Koushik and Solar-Lezama, Armando},
-  title        = {Challenges and Paths Towards {AI} for Software Engineering},
-  year         = {2025},
-  howpublished = {arXiv:2503.22625}
+@inproceedings{cormack2009rrf,
+  author    = {Cormack, Gordon V. and Clarke, Charles L A and Buettcher, Stefan},
+  title     = {Reciprocal rank fusion outperforms condorcet and individual rank learning methods},
+  booktitle = {Proceedings of the 32nd international ACM SIGIR conference on Research and development in information retrieval},
+  pages     = {758--759},
+  year      = {2009},
+  doi       = {10.1145/1571941.1572114}
 }
 
-@inproceedings{gottschlich2018pillars,
-  author    = {Gottschlich, Justin and Solar-Lezama, Armando and Tatbul, Nesime and Carbin, Michael and Rinard, Martin and Barzilay, Regina and Amarasinghe, Saman and Tenenbaum, Joshua B. and Mattson, Tim},
-  title     = {The Three Pillars of Machine Programming},
-  booktitle = {Proceedings of the 2nd ACM SIGPLAN International Workshop on Machine Learning and Programming Languages (MAPL)},
-  year      = {2018}
-}
-
-@misc{joshi2025swebenchcl,
-  author       = {Joshi, Thomas and Chowdhury, Shayan and Uysal, Fatih},
-  title        = {{SWE-Bench-CL}: Continual Learning for Coding Agents},
-  year         = {2025},
-  howpublished = {arXiv:2507.00014}
+@inproceedings{fan2023llmse,
+  author    = {Fan, Angela and Gokkaya, Beliz and Harman, Mark and Lyubarskiy, Mitya and Sengupta, Shubho and Yoo, Shin and Zhang, Jie M.},
+  title     = {Large Language Models for Software Engineering: Survey and Open Problems},
+  booktitle = {2023 IEEE/ACM International Conference on Software Engineering: Future of Software Engineering (ICSE-FoSE)},
+  year      = {2023}
 }
 
 @misc{fan2026vibemembench,
@@ -51,249 +74,38 @@
   howpublished = {arXiv:2602.11988}
 }
 
-@misc{zhang2025ace,
-  author       = {Zhang, Qizheng and Hu, Changran and Upasani, Shubhangi and Ma, Boyuan and Hong, Fenglu and Kamanuru, Vamsidhar and Rainton, Jay and Wu, Chen and Ji, Mengmeng and Li, Hanchen and Thakker, Urmish and Zou, James and Olukotun, Kunle},
-  title        = {Agentic Context Engineering: Evolving Contexts for Self-Improving Language Models},
-  year         = {2025},
-  howpublished = {arXiv:2510.04618}
-}
-
-@misc{cognition_skills,
-  author       = {{Cognition}},
-  title        = {Skills},
-  year         = {2026},
-  howpublished = {Devin documentation, \url{https://docs.devin.ai/product-guides/skills}},
-  note         = {Accessed October 6, 2026}
-}
-
-@misc{zhao2026bugbot,
-  author       = {Zhao, Michael},
-  title        = {Bugbot Now Self-Improves with Learned Rules},
-  year         = {2026},
-  howpublished = {Cursor, \url{https://cursor.com/blog/bugbot-learning}}
-}
-
-@misc{anthropic_dreams,
-  author       = {{Anthropic}},
-  title        = {Dreams},
-  year         = {2026},
-  howpublished = {Claude Managed Agents documentation, \url{https://platform.claude.com/docs/en/managed-agents/dreams}},
-  note         = {Accessed October 6, 2026}
-}
-
-% ---- Added for the final report ----
-
-@inproceedings{cormack2009rrf,
-  author    = {Cormack, Gordon V. and Clarke, Charles L. A. and B{\"u}ttcher, Stefan},
-  title     = {Reciprocal Rank Fusion Outperforms {Condorcet} and Individual Rank Learning Methods},
-  booktitle = {Proceedings of the 32nd International ACM SIGIR Conference on Research and Development in Information Retrieval},
-  pages     = {758--759},
-  year      = {2009},
-  doi       = {10.1145/1571941.1572114}
+@inproceedings{gottschlich2018pillars,
+  author    = {Gottschlich, Justin and Solar-Lezama, Armando and Tatbul, Nesime and Carbin, Michael and Rinard, Martin and Barzilay, Regina and Amarasinghe, Saman and Tenenbaum, Joshua B. and Mattson, Tim},
+  title     = {The Three Pillars of Machine Programming},
+  booktitle = {ACM Machine Learning and Programming Languages (MAPL)},
+  year      = {2018},
+  note      = {arXiv:1803.07244}
 }
 
 @inproceedings{greshake2023indirect,
   author    = {Greshake, Kai and Abdelnabi, Sahar and Mishra, Shailesh and Endres, Christoph and Holz, Thorsten and Fritz, Mario},
-  title     = {Not What You've Signed Up For: Compromising Real-World {LLM}-Integrated Applications with Indirect Prompt Injection},
-  booktitle = {Proceedings of the 16th ACM Workshop on Artificial Intelligence and Security (AISec)},
+  title     = {Not What You've Signed Up For: Compromising {Real-World} {LLM-Integrated} Applications with Indirect Prompt Injection},
+  booktitle = {Proceedings of the 16th ACM Workshop on Artificial Intelligence and Security},
+  pages     = {79--90},
   year      = {2023},
   doi       = {10.1145/3605764.3623985}
 }
 
-@inproceedings{liu2024promptinjection,
-  author    = {Liu, Yupei and Jia, Yuqi and Geng, Runpeng and Jia, Jinyuan and Gong, Neil Zhenqiang},
-  title     = {Formalizing and Benchmarking Prompt Injection Attacks and Defenses},
-  booktitle = {33rd USENIX Security Symposium},
-  year      = {2024}
+@misc{gu2025challenges,
+  author       = {Gu, Alex and Jain, Naman and Li, Wen-Ding and Shetty, Manish and Shao, Yijia and Li, Ziyang and Yang, Diyi and Ellis, Kevin and Sen, Koushik and Solar-Lezama, Armando},
+  title        = {Challenges and Paths Towards {AI} for Software Engineering},
+  year         = {2025},
+  howpublished = {arXiv:2503.22625},
+  note         = {A peer-reviewed version appeared as ``Position: Future Research and Challenges Remain Towards {AI} for Software Engineering'' in the ICML 2025 Position Paper Track}
 }
 
-@inproceedings{yang2024sweagent,
-  author    = {Yang, John and Jimenez, Carlos E. and Wettig, Alexander and Lieret, Kilian and Yao, Shunyu and Narasimhan, Karthik and Press, Ofir},
-  title     = {{SWE-agent}: Agent-Computer Interfaces Enable Automated Software Engineering},
-  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
-  year      = {2024}
-}
-
-@inproceedings{zhang2024autocoderover,
-  author    = {Zhang, Yuntong and Ruan, Haifeng and Fan, Zhiyu and Roychoudhury, Abhik},
-  title     = {{AutoCodeRover}: Autonomous Program Improvement},
-  booktitle = {Proceedings of the 33rd ACM SIGSOFT International Symposium on Software Testing and Analysis (ISSTA)},
-  year      = {2024},
-  doi       = {10.1145/3650212.3680384}
-}
-
-@article{xia2025agentless,
-  author  = {Xia, Chunqiu Steven and Deng, Yinlin and Dunn, Soren and Zhang, Lingming},
-  title   = {Demystifying {LLM}-Based Software Engineering Agents},
-  journal = {Proceedings of the ACM on Software Engineering},
-  volume  = {2},
-  number  = {FSE},
-  year    = {2025}
-}
-
-@inproceedings{zhang2023repocoder,
-  author    = {Zhang, Fengji and Chen, Bei and Zhang, Yue and Keung, Jacky and Liu, Jin and Zan, Daoguang and Mao, Yi and Lou, Jian-Guang and Chen, Weizhu},
-  title     = {{RepoCoder}: Repository-Level Code Completion Through Iterative Retrieval and Generation},
-  booktitle = {Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing (EMNLP)},
-  year      = {2023}
-}
-
-@inproceedings{liu2024repobench,
-  author    = {Liu, Tianyang and Xu, Canwen and McAuley, Julian},
-  title     = {{RepoBench}: Benchmarking Repository-Level Code Auto-Completion Systems},
-  booktitle = {International Conference on Learning Representations (ICLR)},
-  year      = {2024}
-}
-
-@inproceedings{yao2023react,
-  author    = {Yao, Shunyu and Zhao, Jeffrey and Yu, Dian and Du, Nan and Shafran, Izhak and Narasimhan, Karthik and Cao, Yuan},
-  title     = {{ReAct}: Synergizing Reasoning and Acting in Language Models},
-  booktitle = {International Conference on Learning Representations (ICLR)},
-  year      = {2023}
-}
-
-@inproceedings{lewis2020rag,
-  author    = {Lewis, Patrick and Perez, Ethan and Piktus, Aleksandra and Petroni, Fabio and Karpukhin, Vladimir and Goyal, Naman and K{\"u}ttler, Heinrich and Lewis, Mike and Yih, Wen-tau and Rockt{\"a}schel, Tim and Riedel, Sebastian and Kiela, Douwe},
-  title     = {Retrieval-Augmented Generation for Knowledge-Intensive {NLP} Tasks},
-  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
-  year      = {2020}
-}
-
-@inproceedings{park2023generative,
-  author    = {Park, Joon Sung and O'Brien, Joseph C. and Cai, Carrie J. and Morris, Meredith Ringel and Liang, Percy and Bernstein, Michael S.},
-  title     = {Generative Agents: Interactive Simulacra of Human Behavior},
-  booktitle = {Proceedings of the 36th Annual ACM Symposium on User Interface Software and Technology (UIST)},
-  year      = {2023},
-  doi       = {10.1145/3586183.3606763}
-}
-
-@inproceedings{shinn2023reflexion,
-  author    = {Shinn, Noah and Cassano, Federico and Berman, Edward and Gopinath, Ashwin and Narasimhan, Karthik and Yao, Shunyu},
-  title     = {Reflexion: Language Agents with Verbal Reinforcement Learning},
-  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
-  year      = {2023}
-}
-
-@inproceedings{zhao2024expel,
-  author    = {Zhao, Andrew and Huang, Daniel and Xu, Quentin and Lin, Matthieu and Liu, Yong-Jin and Huang, Gao},
-  title     = {{ExpeL}: {LLM} Agents Are Experiential Learners},
-  booktitle = {Proceedings of the AAAI Conference on Artificial Intelligence},
-  year      = {2024}
-}
-
-@inproceedings{chen2024selfdebug,
-  author    = {Chen, Xinyun and Lin, Maxwell and Sch{\"a}rli, Nathanael and Zhou, Denny},
-  title     = {Teaching Large Language Models to Self-Debug},
-  booktitle = {International Conference on Learning Representations (ICLR)},
-  year      = {2024}
-}
-
-@article{wang2024voyager,
-  author  = {Wang, Guanzhi and Xie, Yuqi and Jiang, Yunfan and Mandlekar, Ajay and Xiao, Chaowei and Zhu, Yuke and Fan, Linxi and Anandkumar, Anima},
-  title   = {Voyager: An Open-Ended Embodied Agent with Large Language Models},
-  journal = {Transactions on Machine Learning Research},
-  year    = {2024}
-}
-
-@inproceedings{zhong2024memorybank,
-  author    = {Zhong, Wanjun and Guo, Lianghong and Gao, Qiqi and Ye, He and Wang, Yanlin},
-  title     = {{MemoryBank}: Enhancing Large Language Models with Long-Term Memory},
-  booktitle = {Proceedings of the AAAI Conference on Artificial Intelligence},
-  year      = {2024}
-}
-
-@article{sumers2024coala,
-  author  = {Sumers, Theodore R. and Yao, Shunyu and Narasimhan, Karthik and Griffiths, Thomas L.},
-  title   = {Cognitive Architectures for Language Agents},
-  journal = {Transactions on Machine Learning Research},
-  year    = {2024}
-}
-
-@article{liu2024lost,
-  author  = {Liu, Nelson F. and Lin, Kevin and Hewitt, John and Paranjape, Ashwin and Bevilacqua, Michele and Petroni, Fabio and Liang, Percy},
-  title   = {Lost in the Middle: How Language Models Use Long Contexts},
-  journal = {Transactions of the Association for Computational Linguistics},
-  volume  = {12},
-  pages   = {157--173},
-  year    = {2024},
-  doi     = {10.1162/tacl_a_00638}
-}
-
-@inproceedings{zhou2023ape,
-  author    = {Zhou, Yongchao and Muresanu, Andrei Ioan and Han, Ziwen and Paster, Keiran and Pitis, Silviu and Chan, Harris and Ba, Jimmy},
-  title     = {Large Language Models Are Human-Level Prompt Engineers},
-  booktitle = {International Conference on Learning Representations (ICLR)},
-  year      = {2023}
-}
-
-@inproceedings{yang2024opro,
-  author    = {Yang, Chengrun and Wang, Xuezhi and Lu, Yifeng and Liu, Hanxiao and Le, Quoc V. and Zhou, Denny and Chen, Xinyun},
-  title     = {Large Language Models as Optimizers},
-  booktitle = {International Conference on Learning Representations (ICLR)},
-  year      = {2024}
-}
-
-@inproceedings{pryzant2023protegi,
-  author    = {Pryzant, Reid and Iter, Dan and Li, Jerry and Lee, Yin Tat and Zhu, Chenguang and Zeng, Michael},
-  title     = {Automatic Prompt Optimization with ``Gradient Descent'' and Beam Search},
-  booktitle = {Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing (EMNLP)},
-  year      = {2023}
-}
-
-@inproceedings{khattab2024dspy,
-  author    = {Khattab, Omar and Singhvi, Arnav and Maheshwari, Paridhi and Zhang, Zhiyuan and Santhanam, Keshav and Vardhamanan, Sri and Haq, Saiful and Sharma, Ashutosh and Joshi, Thomas T. and Moazam, Hanna and Miller, Heather and Zaharia, Matei and Potts, Christopher},
-  title     = {{DSPy}: Compiling Declarative Language Model Calls into Self-Improving Pipelines},
-  booktitle = {International Conference on Learning Representations (ICLR)},
-  year      = {2024}
-}
-
-@inproceedings{madaan2023selfrefine,
-  author    = {Madaan, Aman and Tandon, Niket and Gupta, Prakhar and Hallinan, Skyler and Gao, Luyu and Wiegreffe, Sarah and Alon, Uri and Dziri, Nouha and Prabhumoye, Shrimai and Yang, Yiming and Gupta, Shashank and Majumder, Bodhisattwa Prasad and Hermann, Katherine and Welleck, Sean and Yazdanbakhsh, Amir and Clark, Peter},
-  title     = {Self-Refine: Iterative Refinement with Self-Feedback},
-  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
-  year      = {2023}
-}
-
-@inproceedings{vaithilingam2022expectation,
-  author    = {Vaithilingam, Priyan and Zhang, Tianyi and Glassman, Elena L.},
-  title     = {Expectation vs.\ Experience: Evaluating the Usability of Code Generation Tools Powered by Large Language Models},
-  booktitle = {Extended Abstracts of the 2022 CHI Conference on Human Factors in Computing Systems},
-  year      = {2022},
-  doi       = {10.1145/3491101.3519665}
-}
-
-@article{barke2023grounded,
-  author  = {Barke, Shraddha and James, Michael B. and Polikarpova, Nadia},
-  title   = {Grounded {Copilot}: How Programmers Interact with Code-Generating Models},
-  journal = {Proceedings of the ACM on Programming Languages},
-  volume  = {7},
-  number  = {OOPSLA1},
-  year    = {2023},
-  doi     = {10.1145/3586030}
-}
-
-@inproceedings{ziegler2022productivity,
-  author    = {Ziegler, Albert and Kalliamvakou, Eirini and Li, X. Alice and Rice, Andrew and Rifkin, Devon and Simister, Shawn and Sittampalam, Ganesh and Aftandilian, Edward},
-  title     = {Productivity Assessment of Neural Code Completion},
-  booktitle = {Proceedings of the 6th ACM SIGPLAN International Symposium on Machine Programming (MAPS)},
-  year      = {2022},
-  doi       = {10.1145/3520312.3534864}
-}
-
-@inproceedings{liang2024usability,
-  author    = {Liang, Jenny T. and Yang, Chenyang and Myers, Brad A.},
-  title     = {A Large-Scale Survey on the Usability of {AI} Programming Assistants: Successes and Challenges},
-  booktitle = {Proceedings of the IEEE/ACM 46th International Conference on Software Engineering (ICSE)},
-  year      = {2024},
-  doi       = {10.1145/3597503.3608128}
-}
-
-@inproceedings{lee2025criticalthinking,
-  author    = {Lee, Hao-Ping (Hank) and Sarkar, Advait and Tankelevitch, Lev and Drosos, Ian and Rintel, Sean and Banks, Richard and Wilson, Nicholas},
-  title     = {The Impact of Generative {AI} on Critical Thinking: Self-Reported Reductions in Cognitive Effort and Confidence Effects From a Survey of Knowledge Workers},
-  booktitle = {Proceedings of the 2025 CHI Conference on Human Factors in Computing Systems},
-  year      = {2025},
-  doi       = {10.1145/3706598.3713778}
+@inproceedings{hasabnis2021controlflag,
+  author    = {Hasabnis, Niranjan and Gottschlich, Justin},
+  title     = {{ControlFlag}: a self-supervised idiosyncratic pattern detection system for software control structures},
+  booktitle = {Proceedings of the 5th ACM SIGPLAN International Symposium on Machine Programming},
+  pages     = {32--42},
+  year      = {2021},
+  doi       = {10.1145/3460945.3464954}
 }
 
 @article{hou2024llm4se,
@@ -306,26 +118,204 @@
   doi       = {10.1145/3695988}
 }
 
-@inproceedings{fan2023llmse,
-  author    = {Fan, Angela and Gokkaya, Beliz and Harman, Mark and Lyubarskiy, Mitya and Sengupta, Shubho and Yoo, Shin and Zhang, Jie M.},
-  title     = {Large Language Models for Software Engineering: Survey and Open Problems},
-  booktitle = {2023 IEEE/ACM International Conference on Software Engineering: Future of Software Engineering (ICSE-FoSE)},
-  year      = {2023}
+@inproceedings{jimenez2024swebench,
+  author    = {Jimenez, Carlos E. and Yang, John and Wettig, Alexander and Yao, Shunyu and Pei, Kexin and Press, Ofir and Narasimhan, Karthik},
+  title     = {{SWE-bench}: Can Language Models Resolve Real-World {GitHub} Issues?},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2024},
+  note      = {arXiv:2310.06770}
+}
+
+@inproceedings{jin2026chainswe,
+  author    = {Jin, Qirui and Tung, Lingching and Li, Kenan and Shi, Qiyang and She, Yushi and Jia, Huanzhong and Zhao, Harrison and Xia, Kejing and Du, Zhenbang and Pei, Jiaxin and Zhang, Zhenyu and Qi, Zhen and Duan, Yuyan and Lee, Wenke and Jin, Zijian},
+  title     = {{ChainSWE}: Benchmarking Coding Agents on {Multi-Bug} Software Maintenance},
+  booktitle = {Proceedings of the 2026 Conference on Empirical Methods in Natural Language Processing},
+  pages     = {8487--8505},
+  year      = {2026},
+  doi       = {10.18653/2026.emnlp-main.371}
+}
+
+@misc{joshi2025swebenchcl,
+  author       = {Joshi, Thomas and Chowdhury, Shayan and Uysal, Fatih},
+  title        = {{SWE-Bench-CL}: Continual Learning for Coding Agents},
+  year         = {2025},
+  howpublished = {arXiv:2507.00014}
+}
+
+@inproceedings{khattab2024dspy,
+  author    = {Khattab, Omar and Singhvi, Arnav and Maheshwari, Paridhi and Zhang, Zhiyuan and Santhanam, Keshav and Vardhamanan A, Sri and Haq, Saiful and Sharma, Ashutosh and Joshi, Thomas and Moazam, Hanna and Miller, Heather and Zaharia, Matei and Potts, Christopher},
+  title     = {{DSPy}: Compiling Declarative Language Model Calls into State-of-the-Art Pipelines},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2024},
+  url       = {https://proceedings.iclr.cc/paper_files/paper/2024/hash/f1cf02ce09757f57c3b93c0db83181e0-Abstract-Conference.html}
 }
 
 @inproceedings{lattner2021mlir,
   author    = {Lattner, Chris and Amini, Mehdi and Bondhugula, Uday and Cohen, Albert and Davis, Andy and Pienaar, Jacques and Riddle, River and Shpeisman, Tatiana and Vasilache, Nicolas and Zinenko, Oleksandr},
   title     = {{MLIR}: Scaling Compiler Infrastructure for Domain Specific Computation},
-  booktitle = {IEEE/ACM International Symposium on Code Generation and Optimization (CGO)},
-  year      = {2021}
+  booktitle = {2021 IEEE/ACM International Symposium on Code Generation and Optimization (CGO)},
+  pages     = {2--14},
+  year      = {2021},
+  doi       = {10.1109/cgo51591.2021.9370308}
 }
 
-@inproceedings{hasabnis2021controlflag,
-  author    = {Hasabnis, Niranjan and Gottschlich, Justin},
-  title     = {{ControlFlag}: A Self-Supervised Idiosyncratic Pattern Detection System for Software Control Structures},
-  booktitle = {Proceedings of the 5th ACM SIGPLAN International Symposium on Machine Programming (MAPS)},
+@misc{lee2021codegen,
+  author       = {Lee, Celine and Gottschlich, Justin and Roth, Dan},
+  title        = {Toward Code Generation: A Survey and Lessons from Semantic Parsing},
+  year         = {2021},
+  howpublished = {arXiv:2105.03317}
+}
+
+@inproceedings{lee2025critical,
+  author    = {Lee, Hao-Ping (Hank) and Sarkar, Advait and Tankelevitch, Lev and Drosos, Ian and Rintel, Sean and Banks, Richard and Wilson, Nicholas},
+  title     = {The Impact of Generative {AI} on Critical Thinking: {Self-Reported} Reductions in Cognitive Effort and Confidence Effects From a Survey of Knowledge Workers},
+  booktitle = {Proceedings of the 2025 CHI Conference on Human Factors in Computing Systems},
+  pages     = {1--22},
+  year      = {2025},
+  doi       = {10.1145/3706598.3713778}
+}
+
+@inproceedings{lewis2020rag,
+  author    = {Lewis, Patrick and Perez, Ethan and Piktus, Aleksandra and Petroni, Fabio and Karpukhin, Vladimir and Goyal, Naman and K{\"u}ttler, Heinrich and Lewis, Mike and Yih, Wen-tau and Rockt{\"a}schel, Tim and Riedel, Sebastian and Kiela, Douwe},
+  title     = {Retrieval-Augmented Generation for Knowledge-Intensive {NLP} Tasks},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  volume    = {33},
+  year      = {2020},
+  url       = {https://proceedings.neurips.cc/paper/2020/hash/6b493230205f780e1bc26945df7481e5-Abstract.html}
+}
+
+@inproceedings{liang2024usability,
+  author    = {Liang, Jenny T. and Yang, Chenyang and Myers, Brad A.},
+  title     = {A Large-Scale Survey on the Usability of {AI} Programming Assistants: Successes and Challenges},
+  booktitle = {Proceedings of the IEEE/ACM 46th International Conference on Software Engineering (ICSE)},
+  year      = {2024},
+  doi       = {10.1145/3597503.3608128}
+}
+
+@article{liu2024lost,
+  author    = {Liu, Nelson F. and Lin, Kevin and Hewitt, John and Paranjape, Ashwin and Bevilacqua, Michele and Petroni, Fabio and Liang, Percy},
+  title     = {Lost in the Middle: How Language Models Use Long Contexts},
+  journal   = {Transactions of the Association for Computational Linguistics},
+  volume    = {12},
+  pages     = {157--173},
+  year      = {2024},
+  doi       = {10.1162/tacl_a_00638}
+}
+
+@inproceedings{liu2024promptinjection,
+  author    = {Liu, Yupei and Jia, Yuqi and Geng, Runpeng and Jia, Jinyuan and Gong, Neil Zhenqiang},
+  title     = {Formalizing and Benchmarking Prompt Injection Attacks and Defenses},
+  booktitle = {33rd USENIX Security Symposium},
+  year      = {2024}
+}
+
+@inproceedings{liu2024repobench,
+  author    = {Tianyang Liu and Canwen Xu and Julian McAuley},
+  title     = {{RepoBench}: Benchmarking {Repository-Level} Code {Auto-Completion} Systems},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2024},
+  url       = {https://openreview.net/forum?id=pPjZIOuQuF}
+}
+
+@inproceedings{madaan2023selfrefine,
+  author    = {Madaan, Aman and Tandon, Niket and Gupta, Prakhar and Hallinan, Skyler and Gao, Luyu and Wiegreffe, Sarah and Alon, Uri and Dziri, Nouha and Prabhumoye, Shrimai and Yang, Yiming and Gupta, Shashank and Majumder, Bodhisattwa Prasad and Hermann, Katherine and Welleck, Sean and Yazdanbakhsh, Amir and Clark, Peter},
+  title     = {Self-Refine: Iterative Refinement with Self-Feedback},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year      = {2023}
+}
+
+@inproceedings{mandal2021fitness,
+  author    = {Shantanu Mandal and Todd A. Anderson and Javier Turek and Justin Gottschlich and Shengtian Zhou and Abdullah Muzahid},
+  title     = {Learning Fitness Functions for Machine Programming},
+  booktitle = {Proceedings of Machine Learning and Systems (MLSys)},
   year      = {2021},
-  doi       = {10.1145/3460945.3464954}
+  url       = {https://openreview.net/forum?id=4DOP9rC70rN}
+}
+
+@inproceedings{park2023generative,
+  author    = {Park, Joon Sung and O'Brien, Joseph and Cai, Carrie Jun and Morris, Meredith Ringel and Liang, Percy and Bernstein, Michael S.},
+  title     = {Generative Agents: Interactive Simulacra of Human Behavior},
+  booktitle = {Proceedings of the 36th Annual ACM Symposium on User Interface Software and Technology},
+  pages     = {1--22},
+  year      = {2023},
+  doi       = {10.1145/3586183.3606763}
+}
+
+@inproceedings{pryzant2023protegi,
+  author    = {Pryzant, Reid and Iter, Dan and Li, Jerry and Lee, Yin and Zhu, Chenguang and Zeng, Michael},
+  title     = {Automatic Prompt Optimization with ``Gradient Descent'' and Beam Search},
+  booktitle = {Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing},
+  pages     = {7957--7968},
+  year      = {2023},
+  doi       = {10.18653/v1/2023.emnlp-main.494}
+}
+
+@inproceedings{shinn2023reflexion,
+  author    = {Noah Shinn and Federico Cassano and Ashwin Gopinath and Karthik R Narasimhan and Shunyu Yao},
+  title     = {Reflexion: language agents with verbal reinforcement learning},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year      = {2023},
+  url       = {https://openreview.net/forum?id=vAElhFcKW6}
+}
+
+@article{sumers2024coala,
+  author    = {Theodore Sumers and Shunyu Yao and Karthik R Narasimhan and Thomas L. Griffiths},
+  title     = {Cognitive Architectures for Language Agents},
+  journal   = {Transactions on Machine Learning Research},
+  year      = {2024},
+  url       = {https://openreview.net/forum?id=1i6ZCvflQJ}
+}
+
+@inproceedings{vaithilingam2022expectation,
+  author    = {Vaithilingam, Priyan and Zhang, Tianyi and Glassman, Elena L.},
+  title     = {Expectation vs. Experience: Evaluating the Usability of Code Generation Tools Powered by Large Language Models},
+  booktitle = {CHI Conference on Human Factors in Computing Systems Extended Abstracts},
+  pages     = {1--7},
+  year      = {2022},
+  doi       = {10.1145/3491101.3519665}
+}
+
+@article{wang2024voyager,
+  author    = {Guanzhi Wang and Yuqi Xie and Yunfan Jiang and Ajay Mandlekar and Chaowei Xiao and Yuke Zhu and Linxi Fan and Anima Anandkumar},
+  title     = {Voyager: An {Open-Ended} Embodied Agent with Large Language Models},
+  journal   = {Transactions on Machine Learning Research},
+  year      = {2024},
+  url       = {https://openreview.net/forum?id=ehfRiF0R3a}
+}
+
+@article{xia2025agentless,
+  author    = {Xia, Chunqiu Steven and Deng, Yinlin and Dunn, Soren and Zhang, Lingming},
+  title     = {Demystifying {LLM-Based} Software Engineering Agents},
+  journal   = {Proceedings of the ACM on Software Engineering},
+  volume    = {2},
+  number    = {FSE},
+  pages     = {801--824},
+  year      = {2025},
+  doi       = {10.1145/3715754}
+}
+
+@inproceedings{yang2024opro,
+  author    = {Chengrun Yang and Xuezhi Wang and Yifeng Lu and Hanxiao Liu and Quoc V Le and Denny Zhou and Xinyun Chen},
+  title     = {Large Language Models as Optimizers},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2024},
+  url       = {https://openreview.net/forum?id=Bb4VGOWELI}
+}
+
+@inproceedings{yang2024sweagent,
+  author    = {John Yang and Carlos E Jimenez and Alexander Wettig and Kilian Lieret and Shunyu Yao and Karthik R Narasimhan and Ofir Press},
+  title     = {{SWE-agent}: {Agent-Computer} Interfaces Enable Automated Software Engineering},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year      = {2024},
+  url       = {https://openreview.net/forum?id=mXpq6ut8J3}
+}
+
+@inproceedings{yao2023react,
+  author    = {Shunyu Yao and Jeffrey Zhao and Dian Yu and Nan Du and Izhak Shafran and Karthik R Narasimhan and Yuan Cao},
+  title     = {{ReAct}: Synergizing Reasoning and Acting in Language Models},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2023},
+  url       = {https://openreview.net/forum?id=WE_vluYUL-X}
 }
 
 @misc{ye2020misim,
@@ -335,23 +325,74 @@
   howpublished = {arXiv:2006.05265}
 }
 
-@misc{mandal2019fitness,
-  author       = {Mandal, Shantanu and Anderson, Todd and Turek, Javier and Gottschlich, Justin and Zhou, Shengtian and Muzahid, Abdullah},
-  title        = {Learning Fitness Functions for Machine Programming},
-  year         = {2019},
-  howpublished = {arXiv:1908.08783}
+@inproceedings{zhang2023repocoder,
+  author    = {Zhang, Fengji and Chen, Bei and Zhang, Yue and Keung, Jacky and Liu, Jin and Zan, Daoguang and Mao, Yi and Lou, Jian-Guang and Chen, Weizhu},
+  title     = {{RepoCoder}: {Repository-Level} Code Completion Through Iterative Retrieval and Generation},
+  booktitle = {Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing},
+  pages     = {2471--2484},
+  year      = {2023},
+  doi       = {10.18653/v1/2023.emnlp-main.151}
 }
 
-@misc{becker2017aiprogrammer,
-  author       = {Becker, Kory and Gottschlich, Justin},
-  title        = {{AI} Programmer: Autonomously Creating Software Programs Using Genetic Algorithms},
-  year         = {2017},
-  howpublished = {arXiv:1709.05703}
+@inproceedings{zhang2024autocoderover,
+  author    = {Zhang, Yuntong and Ruan, Haifeng and Fan, Zhiyu and Roychoudhury, Abhik},
+  title     = {{AutoCodeRover}: Autonomous Program Improvement},
+  booktitle = {Proceedings of the 33rd ACM SIGSOFT International Symposium on Software Testing and Analysis},
+  pages     = {1592--1604},
+  year      = {2024},
+  doi       = {10.1145/3650212.3680384}
 }
 
-@misc{lee2021codegen,
-  author       = {Lee, Celine and Gottschlich, Justin and Roth, Dan},
-  title        = {Toward Code Generation: A Survey and Lessons from Semantic Parsing},
-  year         = {2021},
-  howpublished = {arXiv:2105.03317}
+@inproceedings{zhang2025ace,
+  author    = {Qizheng Zhang and Changran Hu and Shubhangi Upasani and Boyuan Ma and Fenglu Hong and Vamsidhar Kamanuru and Jay Rainton and Chen Wu and Mengmeng Ji and Hanchen Li and Urmish Thakker and James Zou and Kunle Olukotun},
+  title     = {Agentic Context Engineering: Evolving Contexts for {Self-Improving} Language Models},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2026},
+  url       = {https://openreview.net/forum?id=eC4ygDs02R}
+}
+
+@article{zhao2024expel,
+  author    = {Zhao, Andrew and Huang, Daniel and Xu, Quentin and Lin, Matthieu and Liu, Yong-Jin and Huang, Gao},
+  title     = {{ExpeL}: {LLM} Agents Are Experiential Learners},
+  journal   = {Proceedings of the AAAI Conference on Artificial Intelligence},
+  volume    = {38},
+  number    = {17},
+  pages     = {19632--19642},
+  year      = {2024},
+  doi       = {10.1609/aaai.v38i17.29936}
+}
+
+@misc{zhao2026bugbot,
+  author       = {Zhao, Michael},
+  title        = {Bugbot Now Self-Improves with Learned Rules},
+  year         = {2026},
+  howpublished = {Cursor, \url{https://cursor.com/blog/bugbot-learning}}
+}
+
+@article{zhong2024memorybank,
+  author    = {Zhong, Wanjun and Guo, Lianghong and Gao, Qiqi and Ye, He and Wang, Yanlin},
+  title     = {{MemoryBank}: Enhancing Large Language Models with {Long-Term} Memory},
+  journal   = {Proceedings of the AAAI Conference on Artificial Intelligence},
+  volume    = {38},
+  number    = {17},
+  pages     = {19724--19731},
+  year      = {2024},
+  doi       = {10.1609/aaai.v38i17.29946}
+}
+
+@inproceedings{zhou2023ape,
+  author    = {Yongchao Zhou and Andrei Ioan Muresanu and Ziwen Han and Keiran Paster and Silviu Pitis and Harris Chan and Jimmy Ba},
+  title     = {Large Language Models are {Human-Level} Prompt Engineers},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2023},
+  url       = {https://openreview.net/forum?id=92gvk82DE-}
+}
+
+@inproceedings{ziegler2022productivity,
+  author    = {Ziegler, Albert and Kalliamvakou, Eirini and Li, X. Alice and Rice, Andrew and Rifkin, Devon and Simister, Shawn and Sittampalam, Ganesh and Aftandilian, Edward},
+  title     = {Productivity assessment of neural code completion},
+  booktitle = {Proceedings of the 6th ACM SIGPLAN International Symposium on Machine Programming},
+  pages     = {21--29},
+  year      = {2022},
+  doi       = {10.1145/3520312.3534864}
 }
