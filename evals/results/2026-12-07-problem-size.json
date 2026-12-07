@@ -1,0 +1,74 @@
+{
+ "date": "2026-12-07",
+ "signals": {
+  "repositories": 9,
+  "sessions": 320,
+  "left_out_temp_or_scratch_sessions": 265,
+  "oldest": "2026-11-09",
+  "newest": "2026-12-07",
+  "raw_bytes_total": 597085626,
+  "raw_bytes_median": 664666,
+  "by_kind": {
+   "rediscovered_fact": {
+    "signals": 173,
+    "sessions": 31,
+    "with_fingerprint": 173
+   },
+   "user_correction": {
+    "signals": 5,
+    "sessions": 4,
+    "with_fingerprint": 0
+   },
+   "repeated_tool_failure": {
+    "signals": 55,
+    "sessions": 5,
+    "with_fingerprint": 55
+   },
+   "revert": {
+    "signals": 33,
+    "sessions": 8,
+    "with_fingerprint": 0
+   }
+  },
+  "candidates": 2,
+  "per_repository": [
+   {
+    "sessions": 255,
+    "candidates": 0
+   },
+   {
+    "sessions": 41,
+    "candidates": 0
+   },
+   {
+    "sessions": 7,
+    "candidates": 0
+   },
+   {
+    "sessions": 6,
+    "candidates": 0
+   },
+   {
+    "sessions": 4,
+    "candidates": 2
+   },
+   {
+    "sessions": 2,
+    "candidates": 0
+   },
+   {
+    "sessions": 2,
+    "candidates": 0
+   },
+   {
+    "sessions": 2,
+    "candidates": 0
+   },
+   {
+    "sessions": 1,
+    "candidates": 0
+   }
+  ]
+ },
+ "fast_lane_runs": 11
+}

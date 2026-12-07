@@ -54,3 +54,7 @@ Read from the session's tool calls, by `run.py`, with no judge:
 ```bash
 python3 -I evals/repeat-failure/run.py            # writes evals/results/<date>-repeat-failure.json
 ```
+
+## Correction, 2026-12-07, after 6 runs
+
+The runner applied PR #1's diff to the newest `main`, where it no longer applies, and stopped. The two `check` runs made before that used the newest `main` as the copy before the rule. Both were discarded. The `check` copies are now the pull request's own branch (with the rule) and the commit it branched from (before the rule). The 4 `docs` runs are kept. Nothing else changed.

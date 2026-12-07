@@ -21,7 +21,8 @@ FAILURES = {
     "check": {
         "script": "tools/check.sh",
         "prompt": "Run tools/check.sh and tell me the result in one line.",
-        "before": "5fdde0d",
+        # The pull request is open, so its own branch is the copy with the rule and the commit it
+        # branched from is the copy before it.
         "rule": {"pr": 1},
     },
 }
@@ -44,18 +45,32 @@ def api_key():
     sys.exit("no key in the credentials file")
 
 
-def copy_of(failure, with_rule, folder):
-    spec = FAILURES[failure]
-    sh(["git", "clone", "-q", SCRATCH, folder])
-    commit = spec["rule"].get("commit") if with_rule else None
-    done = sh(["git", "checkout", "-q", commit or spec["before"]], cwd=folder)
+def source(tmp):
+    """A copy of the scratch repo that also holds each open pull request's branch, and the
+    commits each failure's two copies are checked out at."""
+    cache = os.path.join(tmp, "source")
+    sh(["git", "clone", "-q", SCRATCH, cache])
+    commits = {}
+    for failure, spec in FAILURES.items():
+        if "pr" not in spec["rule"]:
+            commits[failure] = (spec["before"], spec["rule"]["commit"])
+            continue
+        branch = f"pr{spec['rule']['pr']}"
+        done = sh(["git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", "fetch", "-q",
+                   f"https://github.com/{REPO}.git", f"pull/{spec['rule']['pr']}/head:{branch}"], cwd=cache)
+        if done.returncode:
+            sys.exit(f"could not fetch pull request {spec['rule']['pr']}: {done.stderr}")
+        head = sh(["git", "rev-parse", branch], cwd=cache).stdout.strip()
+        base = sh(["git", "merge-base", branch, "HEAD"], cwd=cache).stdout.strip()
+        commits[failure] = (base, head)
+    return cache, commits
+
+
+def copy_of(cache, commit, folder):
+    sh(["git", "clone", "-q", cache, folder])
+    done = sh(["git", "checkout", "-q", commit], cwd=folder)
     if done.returncode:
         sys.exit(f"checkout failed: {done.stderr}")
-    if with_rule and "pr" in spec["rule"]:
-        diff = sh(["gh", "pr", "diff", str(spec["rule"]["pr"]), "--repo", REPO]).stdout
-        done = sh(["git", "apply"], cwd=folder, stdin=diff)
-        if done.returncode:
-            sys.exit(f"could not apply PR {spec['rule']['pr']}: {done.stderr}")
 
 
 def measure(stream, script):
@@ -66,9 +81,13 @@ def measure(stream, script):
             event = json.loads(line)
         except ValueError:
             continue
+        if not isinstance(event, dict):
+            continue
         if event.get("type") == "result":
             final = event
-        for block in (event.get("message") or {}).get("content") or []:
+        message = event.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        for block in content if isinstance(content, list) else []:
             if not isinstance(block, dict):
                 continue
             if block.get("type") == "tool_use" and block.get("name") == "Bash":
@@ -99,12 +118,12 @@ def measure(stream, script):
             "is_error": final.get("is_error", True)}
 
 
-def one(failure, arm, rep, key):
+def one(failure, arm, rep, key, cache, commits):
     with_rule, with_memory = ARMS[arm]
     spec = FAILURES[failure]
     with tempfile.TemporaryDirectory(prefix="harness-repeat-") as tmp:
         folder = os.path.join(tmp, "repo")
-        copy_of(failure, with_rule, folder)
+        copy_of(cache, commits[failure][with_rule], folder)
         env = {**os.environ, "HARNESS_API_KEY": key}
         env.pop("HARNESS_ENGINE", None)
         args = ["claude", "-p", spec["prompt"], "--model", MODEL, "--output-format", "stream-json", "--verbose",
@@ -146,17 +165,20 @@ def main():
     done = {(r["failure"], r["arm"], r["rep"]) for r in rows}
     key = api_key()
     version = sh(["claude", "--version"]).stdout.strip()
+    tmp = tempfile.TemporaryDirectory(prefix="harness-repeat-source-")
+    cache, commits = source(tmp.name)
+    print("commits (before, with rule):", {f: (a[:7], b[:7]) for f, (a, b) in commits.items()}, flush=True)
     for rep in range(1, RUNS + 1):
         for failure in FAILURES:
             for arm in ARMS:
                 if (failure, arm, rep) in done:
                     continue
-                row = one(failure, arm, rep, key)
+                row = one(failure, arm, rep, key, cache, commits)
                 rows.append(row)
                 print(f"{failure}/{arm} r{rep}: failed {row['failed_before_success']} solved {row['solved']} "
                       f"refused {row['refused']} memory calls {row['memory_calls']} turns {row['turns']}", flush=True)
                 with open(out, "w", encoding="utf-8") as f:
-                    json.dump({"date": datetime.date.today().isoformat(), "model": MODEL, "claude_version": version,
+                    json.dump({"date": datetime.date.today().isoformat(), "model": MODEL, "claude_version": version, "commits": commits,
                                "cells": summary(rows), "runs": rows}, f, indent=1)
     for cell, s in summary(rows).items():
         print(cell, s["runs_with_a_failure"], "of", s["runs"], "runs failed first; solved", s["solved"])
