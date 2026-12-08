@@ -71,7 +71,7 @@ The wording of the status lines follows `harness status` (✅ `render` at `crate
 |---|---|
 | Running, paused or not running | ✅ `status.rs:58`–`65` (the paused marker and `launchctl print`); the three-way choice is at ✅ `status.rs:110`–`116` |
 | Queue counts | ✅ `status.rs:66`–`71` |
-| Today's runs and reported cost | ✅ `status.rs:72`–`77`, from `runs.jsonl` (✅ `crates/harness-cli/src/daemon/state.rs:182`, `:205`) |
+| Today's runs and reported cost | ✅ `status.rs:72`–`77`, from `runs.jsonl` (✅ `crates/harness-cli/src/daemon/state.rs:187`, `:210`) |
 | Last run | ✅ `status.rs:78`–`90` |
 | Tripwire warning | ✅ `status.rs:91`–`95`, text at ✅ `status.rs:16`; the unreadable-transcript warning's text is at ✅ `status.rs:17`, and both are chosen in `warnings` (✅ `status.rs:20`–`28`) |
 | Nightly lines | ✅ `status.rs:97`–`105`: the day from `state::nightly_last` (✅ `state.rs:47`) and the last run's actions from `slow::recent_actions` (decision 17; "the last five" until 2026-12-08) (✅ `crates/harness-cli/src/commands/slow.rs:264`), which reads `~/.harness/logs/nightly.jsonl` (✅ `slow.rs:133`) and leaves fingerprints out. Printed at ✅ `status.rs:138`–`146` |

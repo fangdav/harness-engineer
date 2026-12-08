@@ -69,15 +69,20 @@ pub fn mark_format_doubt(home: &Home, now: DateTime<Utc>) -> std::io::Result<()>
 }
 
 /// True for a day after the last such drop. A time ahead of now is a clock that was wrong when
-/// it was written, and counts as no marker.
+/// it was written: that marker is deleted, so it cannot come alive when the clock catches up.
 pub fn format_doubt(home: &Home, now: DateTime<Utc>) -> bool {
-    std::fs::read_to_string(format_doubt_file(home))
+    let file = format_doubt_file(home);
+    let Some(at) = std::fs::read_to_string(&file)
         .ok()
         .and_then(|t| DateTime::parse_from_rfc3339(t.trim()).ok())
-        .is_some_and(|at| {
-            (chrono::Duration::zero()..chrono::Duration::days(1))
-                .contains(&now.signed_duration_since(at))
-        })
+    else {
+        return false;
+    };
+    let age = now.signed_duration_since(at);
+    if age < chrono::Duration::zero() {
+        let _ = std::fs::remove_file(file);
+    }
+    (chrono::Duration::zero()..chrono::Duration::days(1)).contains(&age)
 }
 
 /// Offsets have their own folder, so no session id can collide with `paused` or `daemon.lock`.

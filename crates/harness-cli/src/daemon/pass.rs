@@ -790,6 +790,10 @@ mod tests {
         assert!(state::format_doubt(&w.home, at(NOW)));
         assert!(!state::format_doubt(&w.home, at(NOW) + Duration::hours(25)));
         assert!(!state::format_doubt(&w.home, at(NOW) - Duration::hours(1)));
+        assert!(
+            !state::format_doubt(&w.home, at(NOW)),
+            "a marker found ahead of the clock is deleted, so it cannot come alive later"
+        );
     }
 
     /// With text to keep, the offset stays and a later pass reads the same part again, so the

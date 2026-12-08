@@ -7,10 +7,12 @@ pub struct Finding {
     pub line: usize,
 }
 
+const PEM: &str = "private key block";
+
 // Order matters: the first matching pattern names the finding (Anthropic before generic sk-).
 static PATTERNS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     [
-        ("private key block", r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+        (PEM, r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
         ("Anthropic API key", r"sk-ant-[A-Za-z0-9_-]{20,}"),
         ("API key (sk-)", r"\bsk-[A-Za-z0-9_-]{20,}"),
         ("AWS access key id", r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
@@ -20,8 +22,8 @@ static PATTERNS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
         ("Google API key", r"\bAIza[0-9A-Za-z_-]{35}\b"),
         ("Voyage API key", r"\bpa-[A-Za-z0-9_-]{30,}"),
         ("JSON web token", r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{10,}"),
-        // No word break after it: a key printed with no newline runs into the next word.
-        ("harness API key", r"\bhk_[0-9a-f]{64}"),
+        // No word break on either side: a key printed with no newline runs into its neighbours.
+        ("harness API key", r"hk_[0-9a-f]{64}"),
         ("database URL with password", r"postgres(?:ql)?://[^:\s/]+:[^@\s]+@"),
         // The user name may be empty (`redis://:password@host`); a port is followed by `/`, `?` or `#`.
         ("URL with password", r"(?i)\b[a-z][a-z0-9+.-]*://[^:\s/@?#]*:[^@\s/?#]+@"),
@@ -46,7 +48,7 @@ pub fn scan(text: &str) -> Vec<Finding> {
                 .iter()
                 .find(|(kind, re)| match *kind {
                     // `pa-` also starts ordinary hyphenated names, which hold no capital or digit.
-                    "Voyage API key" => re.find(line).is_some_and(|key| {
+                    "Voyage API key" => re.find_iter(line).any(|key| {
                         key.as_str().contains(|c: char| c.is_ascii_digit())
                             && key.as_str().contains(|c: char| c.is_ascii_uppercase())
                     }),
@@ -62,7 +64,8 @@ pub fn scan(text: &str) -> Vec<Finding> {
         .collect()
 }
 
-/// `text` with each line that looks like a secret replaced by a note of what was there.
+/// `text` with each line that looks like a secret replaced by a note of what was there. A key
+/// block goes whole, down to its END line, or to the end of the text when it has none.
 pub fn redact(text: &str) -> String {
     let found = scan(text);
     if found.is_empty() {
@@ -70,6 +73,11 @@ pub fn redact(text: &str) -> String {
     }
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
     for f in found {
+        if f.kind == PEM {
+            let closing = lines[f.line..].iter().position(|l| l.contains("-----END"));
+            let end = closing.map_or(lines.len(), |i| f.line + i + 1);
+            lines[f.line..end].fill(String::new());
+        }
         lines[f.line - 1] = format!("[line removed: it looked like a {}]", f.kind);
     }
     let mut out = lines.join("\n");
@@ -290,5 +298,22 @@ mod tests {
             "[line removed: it looked like a harness API key]"
         );
         assert_eq!(redact("nothing here\nor here"), "nothing here\nor here");
+        assert_eq!(
+            redact(
+                "before\n-----BEGIN RSA PRIVATE KEY-----\nMIIEabc\ndef==\n-----END RSA PRIVATE KEY-----\nafter"
+            ),
+            "before\n[line removed: it looked like a private key block]\n\n\n\nafter"
+        );
+        assert_eq!(
+            redact("-----BEGIN PRIVATE KEY-----\nMIIEabc\ncut off"),
+            "[line removed: it looked like a private key block]\n\n"
+        );
+        let plain = format!("pa-{}", "a".repeat(40));
+        assert_eq!(
+            kinds(&format!("{plain} then {plain}7Q")),
+            ["Voyage API key"],
+            "a harmless match earlier on the line does not hide a key after it"
+        );
+        assert_eq!(kinds(&format!("x{key}")), ["harness API key"]);
     }
 }

@@ -38,8 +38,7 @@ pub fn prepare(
     let parsed = condenser::parse(&bytes[start..]);
     Ok(Some(Prepared {
         item: item.clone(),
-        // A key that a tool printed in the session must not ride along to the engine.
-        text: secrets::redact(&condenser::render(&parsed, cfg)),
+        text: condenser::render(&parsed, cfg),
         raw_bytes: parsed.consumed as u64,
         new_offset: (start + parsed.consumed) as u64,
         user_prompts: parsed.user_prompts,
@@ -80,7 +79,9 @@ pub fn run_batch(
                 .create_new(true)
                 .mode(0o600)
                 .open(work.join(&name))?;
-            std::io::Write::write_all(&mut file, text.as_bytes())?;
+            // Every engine run of this lane passes here: a key that a tool printed in the
+            // session must not ride along.
+            std::io::Write::write_all(&mut file, secrets::redact(text).as_bytes())?;
             names.push(name);
         }
         let prompt = format!(
@@ -178,23 +179,6 @@ mod tests {
     }
 
     #[test]
-    fn prepare_takes_out_a_line_that_looks_like_a_secret() {
-        let (dir, home) = temp_home();
-        let transcript = dir.path().join("11111111-aaaa.jsonl");
-        let key = format!("hk_{}", "a".repeat(64));
-        let lines = user("the port is 5433") + &user(&format!("my key is {key}"));
-        std::fs::write(&transcript, lines).unwrap();
-        let p = prepare(&home, &item_for(&transcript), &CondenserConfig::default())
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            p.text,
-            "[you] the port is 5433\n[line removed: it looked like a harness API key]\n"
-        );
-        assert_eq!(p.user_prompts, 2, "the prompt still counts");
-    }
-
-    #[test]
     fn prepare_returns_none_for_a_missing_transcript() {
         let (dir, home) = temp_home();
         let item = item_for(&dir.path().join("gone.jsonl"));
@@ -202,6 +186,24 @@ mod tests {
             prepare(&home, &item, &CondenserConfig::default())
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn the_engine_is_never_handed_a_line_that_looks_like_a_secret() {
+        let (_dir, home) = temp_home();
+        let fake_dir = tempfile::tempdir().unwrap();
+        let lane = FastLane {
+            claude_path: fake_claude(fake_dir.path(), FILED, 0),
+            ..FastLane::default()
+        };
+        let key = format!("hk_{}", "a".repeat(64));
+        let session = format!("[you] the port is 5433\n[you] my key is {key}\n");
+        let now = "2026-12-02T10:00:00Z".parse().unwrap();
+        run_batch(&home, &lane, &SERVER, "acme-shop", &[&session], now).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(fake_dir.path().join("session-1.md")).unwrap(),
+            "[you] the port is 5433\n[line removed: it looked like a harness API key]\n"
         );
     }
 

@@ -203,10 +203,13 @@ pub fn detect(entries: &[Entry]) -> Vec<Signal> {
             });
         }
     }
-    found.retain(|s| {
-        secrets::scan(&s.fingerprint).is_empty() && secrets::scan(&s.example).is_empty()
-    });
+    found.retain(holds_no_secret);
     found
+}
+
+/// Asked again when a stored record is read: the scanner learns patterns after records are written.
+pub fn holds_no_secret(s: &Signal) -> bool {
+    secrets::scan(&s.fingerprint).is_empty() && secrets::scan(&s.example).is_empty()
 }
 
 /// One session part's signals: the local record, and the row a server table would hold later.

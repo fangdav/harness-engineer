@@ -3,7 +3,10 @@
 //! skills/slow-lane/flags.json (03 spec §7). Change them there first.
 
 use anyhow::Context;
-use harness_core::change::{self, Reply};
+use harness_core::{
+    change::{self, Reply},
+    secrets,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -87,7 +90,10 @@ pub fn protocol_lines(reply: &str) -> String {
                 || l.starts_with("superseded: ")
                 || l == "nothing to file"
             {
-                Some(l.chars().take(LINE_CHARS).collect())
+                // It lands in the run log and in `harness status`, and may quote a memory.
+                Some(secrets::redact(
+                    &l.chars().take(LINE_CHARS).collect::<String>(),
+                ))
             } else {
                 None
             }
@@ -576,6 +582,15 @@ mod tests {
         assert_eq!(
             args.lines().take(4).collect::<Vec<_>>(),
             ["-p", "--model", "sonnet", "--restricted"]
+        );
+    }
+
+    #[test]
+    fn a_reply_line_that_quotes_a_secret_is_not_kept() {
+        let reply = format!("filed: deploy-key\nfiled: hk_{}", "a".repeat(64));
+        assert_eq!(
+            protocol_lines(&reply),
+            "filed: deploy-key\n[line removed: it looked like a harness API key]"
         );
     }
 

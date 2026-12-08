@@ -46,7 +46,7 @@ A **signal** is evidence of friction found in one session by plain Rust code. No
 
 - The condenser gains a structured step. `condenser::parse(raw)` returns the session's entries; `condenser::render(parsed, cfg)` turns them into the text the fast lane reads. `condense` stays as the two together, so its output does not change. ✅ When this was written the entries existed only as a private `Line` enum inside `condense`. (Built since: the public `Entry` enum at `crates/harness-core/src/condenser.rs:77`, `parse` at `:120`.)
 - `signals::detect(&entries)` is a pure function in `harness-core` (rule 10).
-- The daemon calls it where it already reads each session: ✅ `fast_lane::prepare` (`crates/harness-cli/src/daemon/fast_lane.rs:25`), called once per due session by the pass (`crates/harness-cli/src/daemon/pass.rs:167`).
+- The daemon calls it where it already reads each session: ✅ `fast_lane::prepare` (`crates/harness-cli/src/daemon/fast_lane.rs:26`), called once per due session by the pass (`crates/harness-cli/src/daemon/pass.rs:167`).
 - Detection does not wait for the fast-lane engine. A failed or capped engine run still leaves the signals on disk.
 
 ### The four kinds
@@ -78,7 +78,7 @@ One file per session part, `~/.harness/signals/<session_id>-<from_offset>.json`,
 
 - The name is the key, so writing the same part twice replaces the file. A session with no signals still gets a record: 05 needs the number of sessions.
 - `example` is at most 300 characters, with `/Users/<name>/` and `/home/<name>/` replaced by `~/`.
-- **Secrets.** A signal whose fingerprint or example trips the secret scanner (✅ `crates/harness-core/src/secrets.rs:41`) is dropped whole.
+- **Secrets.** A signal whose fingerprint or example trips the secret scanner (✅ `crates/harness-core/src/secrets.rs:43`) is dropped whole.
 - Records older than 90 days are deleted by the nightly run. 05's longest window is 14 + 45 days.
 - This shape is the summary a server table would hold later, less `people` (decision 3).
 
@@ -127,7 +127,7 @@ A run that fails any check opens no PR. The clone is thrown away and the failure
 
 ### The skills
 
-Two markdown files, kept in this repo under `skills/slow-lane/` and compiled into the `harness` binary with `include_str!`, the same way as the fast-lane prompt (✅ `crates/harness-cli/src/adapters/engine.rs:18`).
+Two markdown files, kept in this repo under `skills/slow-lane/` and compiled into the `harness` binary with `include_str!`, the same way as the fast-lane prompt (✅ `crates/harness-cli/src/adapters/engine.rs:20`).
 
 | Skill | Job | Kinds it can produce |
 |---|---|---|
@@ -214,7 +214,7 @@ summary: <two or three plain sentences>
 
 or the single line `no change: <reason>`. Reasons for `propose`: `no-known-fix`, `already-covered`, `not-repo-specific`, `rejected-before`, `out-of-lane`. For `find-stale`: `still-true`, `needs-edit`, `not-an-instruction`. Anything else is a failed run.
 
-**Reading the output** uses the fast lane's parser unchanged (✅ `crates/harness-cli/src/adapters/engine.rs:255`).
+**Reading the output** uses the fast lane's parser unchanged (✅ `crates/harness-cli/src/adapters/engine.rs:261`).
 
 ## 8. The nightly run
 
@@ -332,7 +332,7 @@ hour = 2                               # local hour after which the daily run ma
 | Needs | State on 2026-12-02 |
 |---|---|
 | The condenser, `fast_lane::prepare`, the pass | ✅ Built (`crates/harness-core/src/condenser.rs:110`, `crates/harness-cli/src/daemon/fast_lane.rs:25`, `crates/harness-cli/src/daemon/pass.rs:138`) |
-| The engine runner and its fake `claude` | ✅ Built (`crates/harness-cli/src/adapters/engine.rs:308`, `:407`) |
+| The engine runner and its fake `claude` | ✅ Built (`crates/harness-cli/src/adapters/engine.rs:314`, `:413`) |
 | `harness pause`, `settings::save` keeping other keys, the LaunchAgent | Not built: 02 plan Tasks 7 and 8. Plan Task 9 here waits for them. |
 
 ## 14. Decision log
@@ -403,7 +403,7 @@ gh 2.82.0, git 2.54.0, Claude Code 2.1.333. Engine probes used invented one-line
 | `gh pr create --label` fails for a label that does not exist | From memory of gh behaviour | Covered either way: labels are created first |
 | The subscription token from `claude setup-token` works in a Linux container through `CLAUDE_CODE_OAUTH_TOKEN` | Needs the owner's browser sign-in | Plan Task 4, before any eval run |
 | How often real corrections and re-discoveries carry a usable fingerprint | Needs real sessions; only counts may be printed | Plan Task 2's measurement step, counts only |
-| The secret scanner catches what matters in examples | It knows sixteen patterns (nine until 2026-12-08) (`crates/harness-core/src/secrets.rs:11`) | Stated limit. Examples are cut to 300 characters and a person reads every non-deletion PR. |
+| The secret scanner catches what matters in examples | It knows sixteen patterns (nine until 2026-12-08) (`crates/harness-core/src/secrets.rs:13`) | Stated limit. Examples are cut to 300 characters and a person reads every non-deletion PR. |
 | `--max-turns` stays supported | Works on 2.1.333 but is not in `--help` | Runner test asserts the flag; the 20-minute kill is the other bound |
 | Opus under `--restricted` follows both skills well enough | That is what the suites measure | Plan Task 4 |
 | Two laptops racing the same fingerprint | Needs two laptops | Accepted risk (decision 13) |

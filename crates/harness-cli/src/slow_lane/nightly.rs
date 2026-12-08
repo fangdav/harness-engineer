@@ -20,7 +20,7 @@ use harness_core::{
         Trailer,
     },
     effect::{self, Verdict},
-    frontmatter,
+    frontmatter, secrets,
     signals::{self, Candidate},
     stale::{self, DeadRef},
 };
@@ -882,8 +882,14 @@ fn attempt(
     }
 
     let title = change::pr_title(&title, passed);
+    let body = job.body(&checked, &summary, passed);
+    // The diff was checked above; the title, summary and evidence are published too.
+    if let Some(finding) = secrets::scan(&format!("{title}\n{body}")).first() {
+        let why = format!("the pull request's text looks like a {}", finding.kind);
+        return Ok(Outcome::new("refused", why));
+    }
     let body_file = work.join("pr-body.md");
-    std::fs::write(&body_file, job.body(&checked, &summary, passed))?;
+    std::fs::write(&body_file, body)?;
     let base = git::default_branch(run, &repo).context("git rev-parse")?;
     let branch = branch_name(&fingerprint);
     let labels = [github::LABEL, &github::kind_label(kind)];

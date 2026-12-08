@@ -1,5 +1,5 @@
 use chrono::{DateTime, Duration, Utc};
-use harness_core::signals::SessionSignals;
+use harness_core::signals::{self, SessionSignals};
 use std::{io::Write, os::unix::fs::OpenOptionsExt, path::Path};
 
 /// Longer than the longest window anything reads: 14 days before a merge plus 45 after.
@@ -30,6 +30,10 @@ pub fn read_all(dir: &Path) -> Vec<SessionSignals> {
     let mut records: Vec<SessionSignals> = entries
         .filter_map(|entry| std::fs::read_to_string(entry.ok()?.path()).ok())
         .filter_map(|text| serde_json::from_str(&text).ok())
+        .map(|mut record: SessionSignals| {
+            record.signals.retain(signals::holds_no_secret);
+            record
+        })
         .collect();
     records.sort_by(|a, b| (&a.session_id, a.from_offset).cmp(&(&b.session_id, b.from_offset)));
     records
@@ -82,6 +86,32 @@ mod tests {
 
     use harness_core::signals::{Signal, SignalKind};
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_stored_signal_that_now_looks_like_a_secret_is_left_out_when_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let signal = |example: String| Signal {
+            kind: SignalKind::Revert,
+            fingerprint: "use the staging key".into(),
+            count: 1,
+            example,
+        };
+        let record = SessionSignals {
+            session_id: "3f9a1c2e-0000-4000-8000-000000000001".into(),
+            project: "acme-shop".into(),
+            from_offset: 0,
+            at: "2026-12-02T10:12:00Z".parse().unwrap(),
+            user_prompts: 3,
+            signals: vec![
+                signal(format!("no, use hk_{}", "a".repeat(64))),
+                signal("no, use the staging one".into()),
+            ],
+        };
+        write(dir.path(), &record).unwrap();
+        let read = read_all(dir.path());
+        assert_eq!(read[0].signals.len(), 1);
+        assert_eq!(read[0].signals[0].example, "no, use the staging one");
+    }
 
     #[test]
     fn writing_the_same_part_twice_keeps_one_file() {
