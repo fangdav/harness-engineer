@@ -57,6 +57,25 @@ pub fn set_nightly_last(home: &Home, day: NaiveDate) -> std::io::Result<()> {
     std::fs::write(nightly_last_file(home), day.to_string())
 }
 
+fn format_doubt_file(home: &Home) -> PathBuf {
+    home.state_dir().join("format-doubt")
+}
+
+/// Notes that a session was dropped whose transcript looked unreadable. Such a session reaches
+/// no run, so no run record can carry the warning that `harness status` shows.
+pub fn mark_format_doubt(home: &Home, now: DateTime<Utc>) -> std::io::Result<()> {
+    std::fs::create_dir_all(home.state_dir())?;
+    std::fs::write(format_doubt_file(home), now.to_rfc3339())
+}
+
+/// True for a day after the last such drop.
+pub fn format_doubt(home: &Home, now: DateTime<Utc>) -> bool {
+    std::fs::read_to_string(format_doubt_file(home))
+        .ok()
+        .and_then(|t| DateTime::parse_from_rfc3339(t.trim()).ok())
+        .is_some_and(|at| now.signed_duration_since(at) < chrono::Duration::days(1))
+}
+
 /// Offsets have their own folder, so no session id can collide with `paused` or `daemon.lock`.
 fn offset_file(home: &Home, session_id: &str) -> PathBuf {
     home.state_dir().join("offsets").join(session_id)

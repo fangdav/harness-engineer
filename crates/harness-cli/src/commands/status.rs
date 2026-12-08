@@ -78,7 +78,8 @@ pub fn gather(home: &Home, now: DateTime<Utc>, run: &mut Runner<'_>) -> anyhow::
             .iter()
             .rev()
             .take(TRIPWIRE_WINDOW)
-            .any(state::RunRecord::tripped),
+            .any(state::RunRecord::tripped)
+            || state::format_doubt(home, now),
         nightly_last: state::nightly_last(home),
         nightly_actions: slow::recent_actions(home, NIGHTLY_ACTIONS)
             .into_iter()
@@ -527,6 +528,20 @@ mod tests {
         let got = gather(&home, "2026-12-07T20:00:00Z".parse().unwrap(), &mut loaded).unwrap();
         assert_eq!(got.last_run.unwrap().3, "nothing to file");
         assert!(!got.tripwire);
+    }
+
+    #[test]
+    fn a_session_dropped_as_unreadable_warns_for_a_day() {
+        let (_dir, home) = temp_home();
+        let now: DateTime<Utc> = "2026-12-02T20:00:00Z".parse().unwrap();
+        let mut loaded = |_: &str, _: &[String]| Ok(String::new());
+        assert!(!gather(&home, now, &mut loaded).unwrap().tripwire);
+        state::mark_format_doubt(&home, now).unwrap();
+        let soon = gather(&home, now + Duration::hours(23), &mut loaded).unwrap();
+        assert!(soon.tripwire);
+        assert!(render(&soon).contains(TRIPWIRE_WARNING));
+        let later = gather(&home, now + Duration::hours(25), &mut loaded).unwrap();
+        assert!(!later.tripwire);
     }
 
     #[test]
