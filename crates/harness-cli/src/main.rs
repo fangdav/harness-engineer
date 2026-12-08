@@ -257,24 +257,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Cmd::Get { name, project } => commands::search::get(&home, &cwd, project, &name).await?,
         Cmd::Setup { server, key } => {
-            let (server, key) = match server {
-                Some(server) => (server, key),
-                None => {
-                    if !home.config_file().exists() {
-                        anyhow::bail!(
-                            "the first setup needs the server: harness setup --server <URL>"
-                        );
-                    }
-                    // A key given now replaces the saved one, which may be missing.
-                    match key {
-                        Some(key) => (settings::server_url(&home)?, Some(key)),
-                        None => {
-                            let (config, saved) = settings::load(&home)?;
-                            (config.server_url, Some(saved))
-                        }
-                    }
-                }
-            };
+            let (server, key) = settings::setup_target(&home, server, key)?;
             let key = match key {
                 Some(key) => key,
                 None => {

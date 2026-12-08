@@ -175,6 +175,24 @@ pub fn load(home: &Home) -> anyhow::Result<(Config, String)> {
     Ok((Config { server_url }, key.trim().to_string()))
 }
 
+/// The server and key `harness setup` works with. Without `--server` it repeats an earlier
+/// setup from what that one saved; a key given now replaces the saved one, which may be missing.
+/// No key in the answer means the person is asked for it.
+pub fn setup_target(
+    home: &Home,
+    server: Option<String>,
+    key: Option<String>,
+) -> anyhow::Result<(String, Option<String>)> {
+    match (server, key) {
+        (Some(server), key) => Ok((server, key)),
+        (None, _) if !home.config_file().exists() => {
+            bail!("the first setup needs the server: harness setup --server <URL>")
+        }
+        (None, Some(key)) => Ok((server_url(home)?, Some(key))),
+        (None, None) => load(home).map(|(config, saved)| (config.server_url, Some(saved))),
+    }
+}
+
 /// The server's address from the config file, checked.
 pub fn server_url(home: &Home) -> anyhow::Result<String> {
     let text = std::fs::read_to_string(home.config_file())
@@ -467,6 +485,46 @@ mod tests {
         std::fs::create_dir_all(home.config_dir()).unwrap();
         std::fs::write(home.config_file(), text).unwrap();
         (dir, home)
+    }
+
+    #[test]
+    fn setup_without_a_server_repeats_the_saved_one() {
+        let (_dir, home) = home_with_config("server_url = \"https://h.example\"\n");
+        let target = |server: Option<&str>, key: Option<&str>| {
+            setup_target(&home, server.map(String::from), key.map(String::from))
+                .map_err(|e| format!("{e:#}"))
+        };
+        let saved = ("https://h.example".to_string(), Some("hk_new".to_string()));
+        // The credentials file is missing: a key given now is enough.
+        assert_eq!(target(None, Some("hk_new")), Ok(saved));
+        assert!(
+            target(None, None)
+                .unwrap_err()
+                .contains("missing credentials")
+        );
+        std::fs::write(home.credentials_file(), "hk_saved\n").unwrap();
+        assert_eq!(
+            target(None, None),
+            Ok((
+                "https://h.example".to_string(),
+                Some("hk_saved".to_string())
+            ))
+        );
+        assert_eq!(
+            target(Some("https://other.example"), None),
+            Ok(("https://other.example".to_string(), None))
+        );
+
+        let empty = tempfile::tempdir().unwrap();
+        let fresh = Home {
+            root: empty.path().to_path_buf(),
+        };
+        assert_eq!(
+            setup_target(&fresh, None, Some("hk_new".into()))
+                .unwrap_err()
+                .to_string(),
+            "the first setup needs the server: harness setup --server <URL>"
+        );
     }
 
     #[test]

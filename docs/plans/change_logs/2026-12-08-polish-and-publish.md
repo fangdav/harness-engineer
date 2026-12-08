@@ -70,6 +70,7 @@ Left from the review, not done:
 | 12-08, round 7 | Which nightly lines matter moved from Swift to the CLI as a `level` field (finding 12) | The app held a rule (the list of trouble words), against "rules stay in Rust" | `Recent::level` in `crates/harness-cli/src/commands/slow.rs`; the shared fixture `status.json` carries it, read by both test suites | Done |
 | 12-08, round 7 | `harness setup --key <new>` no longer needs the old credentials file (finding 5); the app stops reading a held pipe after each run (finding 3) | A lost credentials file could not be replaced without `--server`; the pipe handler stayed installed | `settings::server_url`, `Cmd::Setup` in `main.rs`; `Drain.stop` in `Harness.swift` | Done; the setup path is not covered by a test |
 | 12-08, round 7 | Rule files and the 04 spec corrected (findings 7 to 11, 13, 14) | They named a test, a feature flag, a module, traits and retries that do not exist | `.agent/rules/{testing,api,architecture,conventions}.md`, `AGENTS.md`, `docs/plans/04-menubar-ui/spec.md`, each checked against the code | Done |
+| 12-08, round 8 | Test for setup without `--server` | The round 7 row said the path had no test | `settings::setup_target` and `setup_without_a_server_repeats_the_saved_one`; `cargo test --workspace`: 488 passed, 0 failed | Done |
 
 ## Where it runs
 
