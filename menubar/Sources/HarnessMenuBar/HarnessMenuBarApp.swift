@@ -96,6 +96,12 @@ struct Glance: Equatable {
         at.map { now.timeIntervalSince($0) > staleAfter } ?? true
     }
 
+    /// Something a running daemon reports that a person should look at.
+    static func troubled(_ s: Status) -> Bool {
+        s.lastRun?.ok == false || !s.warnings.isEmpty
+            || s.nightlyActions.contains(where: { Tokens.Icon.nightlyTrouble.contains($0.what) })
+    }
+
     /// A failure shows from status alone, without waiting for GitHub to answer.
     init(
         status: Result<Status, Harness.Failed>?,
@@ -109,8 +115,7 @@ struct Glance: Equatable {
             return
         }
         guard case .success(let s) = status, !Glance.isStale(statusAt, now: now),
-              s.daemon != .notRunning, s.lastRun?.ok != false, s.warnings.isEmpty,
-              !s.nightlyActions.contains(where: { Tokens.Icon.nightlyTrouble.contains($0.what) })
+              s.daemon != .notRunning, !Glance.troubled(s)
         else {
             icon = Tokens.Icon.failure
             return
@@ -256,6 +261,9 @@ struct Panel: View {
 
     private func heading(_ s: Status) -> some View {
         let (icon, colour, title, more): (String, Color, String, String?) = switch s.daemon {
+        // The menu-bar icon warns for these, so the heading does not answer it with a green tick.
+        case .running where Glance.troubled(s): (
+            Tokens.Icon.failure, Tokens.Colour.warning, "Running", "Something below needs a look.")
         case .running: (Tokens.Icon.running, Tokens.Colour.ok, "Running", nil)
         case .paused: (
             Tokens.Icon.pausedFill, Tokens.Colour.quiet, "Paused",
