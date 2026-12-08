@@ -183,4 +183,33 @@ mod tests {
             );
         }
     }
+
+    /// Answers one request with `body` as a 200, and gives the address to ask.
+    async fn serve_once(body: &'static str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 2048];
+            let _ = socket.read(&mut request).await;
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(reply.as_bytes()).await;
+        });
+        base
+    }
+
+    #[tokio::test]
+    async fn a_success_that_is_not_json_is_an_error_naming_the_server() {
+        let base = serve_once("<html>sign in</html>").await;
+        let client = Client::new(&base, "hk_x", Duration::from_secs(5)).unwrap();
+        let err = client.search("acme-shop", "anything").await.unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!("{base} answered with something that is not JSON")
+        );
+    }
 }
