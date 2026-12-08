@@ -40,6 +40,8 @@ enum Tokens {
     enum Limit {
         static let proposals = 8
         static let lines = 3
+        /// How far a figure may shrink to stay on one line of its tile.
+        static let shrink: CGFloat = 0.7
     }
     enum Icon {
         static let ok = "checkmark.circle"
@@ -54,11 +56,15 @@ enum Tokens {
         static let open = "arrow.up.right"
         static let pause = "pause.fill"
         static let resume = "play.fill"
+        /// The nightly lines that say something went wrong or was stopped.
+        static let nightlyTrouble: Set<String> = ["failed", "refused", "merge stopped"]
         /// The nightly lines a person acts on, by the run's own word for them. Any other line
         /// is bookkeeping and sits behind one click.
         static let nightly = [
             "failed": "xmark.octagon.fill",
-            "effect": "chart.line.uptrend.xyaxis",
+            "refused": "hand.raised.fill",
+            "merge stopped": "hand.raised.fill",
+            "effect": "arrow.left.arrow.right",
             "opened": "arrow.triangle.pull",
             "merged": "arrow.triangle.merge",
             "would open": "arrow.triangle.pull",

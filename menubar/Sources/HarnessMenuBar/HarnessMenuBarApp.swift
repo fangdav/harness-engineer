@@ -109,7 +109,8 @@ struct Glance: Equatable {
             return
         }
         guard case .success(let s) = status, !Glance.isStale(statusAt, now: now),
-              s.daemon != .notRunning, s.lastRun?.ok != false, s.warnings.isEmpty
+              s.daemon != .notRunning, s.lastRun?.ok != false, s.warnings.isEmpty,
+              !s.nightlyActions.contains(where: { Tokens.Icon.nightlyTrouble.contains($0.what) })
         else {
             icon = Tokens.Icon.failure
             return
@@ -196,8 +197,10 @@ struct Panel: View {
     /// a few lines.
     private func external(_ text: String) -> some View {
         // Without the fixed height, a line beside a picture is cut to one line where three fit.
+        // The whole of a line that was cut is in its tooltip.
         Text(verbatim: text).lineLimit(Tokens.Limit.lines).multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
+            .help(text)
     }
 
     private func asOf(_ at: Date?, stale: Bool = false) -> some View {
@@ -223,7 +226,7 @@ struct Panel: View {
 
     private func checking(_ text: String) -> some View {
         HStack(spacing: Tokens.Space.row) {
-            ProgressView().controlSize(.small)
+            ProgressView().controlSize(.small).accessibilityHidden(true)
             Text(text).foregroundStyle(Tokens.Colour.quiet)
         }
     }
@@ -233,7 +236,7 @@ struct Panel: View {
     private func tile(_ name: String, _ figure: String, _ unit: String, share: Double? = nil) -> some View {
         VStack(alignment: .leading, spacing: Tokens.Space.tight) {
             Text(name).font(Tokens.TextStyle.label).foregroundStyle(Tokens.Colour.quiet)
-            Text(verbatim: figure).font(Tokens.TextStyle.figure).lineLimit(1).minimumScaleFactor(0.7)
+            Text(verbatim: figure).font(Tokens.TextStyle.figure).lineLimit(1).minimumScaleFactor(Tokens.Limit.shrink)
             // The bar takes the room of the line it replaces, so the three tiles stay one height.
             Text(unit).font(Tokens.TextStyle.detail).foregroundStyle(Tokens.Colour.quiet)
                 .opacity(share == nil ? 1 : 0)
@@ -336,10 +339,10 @@ struct Panel: View {
                 HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.row) {
                     mark(
                         Tokens.Icon.nightly[action.what] ?? Tokens.Icon.unknown,
-                        action.what == "failed" ? Tokens.Colour.failure : Tokens.Colour.accent)
+                        Tokens.Icon.nightlyTrouble.contains(action.what) ? Tokens.Colour.failure : Tokens.Colour.quiet)
                     external("\(action.project) \(action.what): \(action.detail)")
                         .font(Tokens.TextStyle.detail)
-                        .foregroundStyle(action.what == "failed" ? Tokens.Colour.failure : Tokens.Colour.text)
+                        .foregroundStyle(Tokens.Icon.nightlyTrouble.contains(action.what) ? Tokens.Colour.failure : Tokens.Colour.text)
                 }
                 .padding(.leading, Tokens.Space.indent)
             }
@@ -372,7 +375,9 @@ struct Panel: View {
         case .success(let p):
             VStack(alignment: .leading, spacing: Tokens.Space.row) {
                 HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.row) {
-                    Text(p.proposals.isEmpty ? "No proposals waiting" : "Proposals waiting for review (\(p.proposals.count))")
+                    // With a repo unread, an empty list does not mean nothing waits.
+                    Text(!p.proposals.isEmpty ? "Proposals waiting for review (\(p.proposals.count))"
+                        : p.problems.isEmpty ? "No proposals waiting" : "Proposals could not be checked")
                         .font(Tokens.TextStyle.heading)
                     Spacer()
                     asOf(model.proposalsAt)
@@ -437,7 +442,9 @@ private struct ProposalRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
-        .accessibilityLabel("Open pull request \(proposal.number) of \(proposal.repo): \(proposal.title)")
+        .accessibilityLabel(
+            "Open pull request \(proposal.number) of \(proposal.repo): \(proposal.title). \(proposal.kind)"
+                + (proposal.sessions == 0 ? "" : ", seen in \(proposal.sessions) sessions"))
         .help("Open the pull request. Its page shows the evidence and how to undo it.")
     }
 
@@ -458,7 +465,9 @@ struct HarnessMenuBarApp: App {
                 status: model.status, statusAt: model.statusAt, proposals: model.proposals, now: model.now)
             HStack(spacing: Tokens.Space.tight) {
                 Image(systemName: glance.icon).accessibilityLabel(glance.spoken)
-                if glance.waiting > 0 { Text("\(glance.waiting)") }
+                if glance.waiting > 0 {
+                    Text("\(glance.waiting)").accessibilityLabel("\(glance.waiting) proposals waiting")
+                }
             }
             .task { await model.keepFresh() }
         }

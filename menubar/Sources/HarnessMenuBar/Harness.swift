@@ -90,25 +90,40 @@ enum Harness {
         args.first == "proposals" ? 150 : 20
     }
 
-    /// Reads a pipe to its end on another thread, so a child that fills one pipe is never left
-    /// waiting while the app reads the other. `data` is written once, before `done` is signalled.
+    /// Collects what a pipe carries as it arrives, so a child that fills one pipe is never left
+    /// waiting while the app reads the other.
     private final class Drain: @unchecked Sendable {
         private var data = Data()
-        private let done = DispatchSemaphore(value: 0)
+        private let lock = NSLock()
+        private let ended = DispatchSemaphore(value: 0)
 
         init(_ pipe: Pipe) {
-            let end = pipe.fileHandleForReading
-            DispatchQueue.global().async { [self] in
-                data = end.readDataToEndOfFile()
-                done.signal()
+            pipe.fileHandleForReading.readabilityHandler = { [self] handle in
+                let chunk = handle.availableData
+                if chunk.isEmpty {
+                    handle.readabilityHandler = nil
+                    ended.signal()
+                } else {
+                    lock.lock()
+                    data.append(chunk)
+                    lock.unlock()
+                }
             }
         }
 
+        /// Everything read so far. Called once the program has exited: the end of the pipe is
+        /// waited for only briefly, because something the program started may hold it open
+        /// long after.
         func all() -> Data {
-            done.wait()
+            _ = ended.wait(timeout: .now() + Harness.pipeGrace)
+            lock.lock()
+            defer { lock.unlock() }
             return data
         }
     }
+
+    /// How long after a program exits its output is still waited for.
+    static let pipeGrace: TimeInterval = 2
 
     static func run(
         _ args: [String],

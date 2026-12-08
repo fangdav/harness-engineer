@@ -13,7 +13,7 @@ Service-specific code lives in exactly one adapter module per service (rule 11);
 | **Supabase Postgres** (+ pgvector) | All persistent state: memories, revisions, links, access log, users, keys | `sqlx` (+ `pgvector` crate) over a normal Postgres connection string | `harness-server` `adapters/db` |
 | **Voyage AI** | Embeddings for memories and search queries | `reqwest` + `serde` behind the `Embedder` trait | `adapters/embed` |
 | ~~Anthropic Messages API~~ | *Superseded 2026-09-30: the server makes no LLM calls (see `architecture.md`, "Documented decisions"). Model calls moved to the laptop engine below.* | — | — |
-| **Claude Code CLI** (the engine) | Fast-lane extraction and supersede detection; slow-lane proposals (sub-project 03) | `claude -p` spawned with `tokio::process` using the isolation recipe; auth is the user's subscription (OAuth) in v1 | `harness-cli` `adapters/engine` |
+| **Claude Code CLI** (the engine) | Fast-lane extraction and supersede detection; slow-lane proposals (sub-project 03) | `claude -p` spawned with `std::process::Command` using the isolation recipe; auth is the user's subscription (OAuth) in v1 | `harness-cli` `adapters/engine` |
 | **Harness server** (from the laptop) | Wake-up fetches, the engine's MCP calls, CLI commands | `reqwest` (REST) and MCP over streamable HTTP | `harness-cli` `adapters/server_client` |
 | **GitHub** | Slow-lane PRs and reading closed PRs for rejected proposals (sub-project 03) | `gh` CLI on the laptop | `harness-cli` `adapters/github` |
 | **MCP** (protocol) | The agent-facing surface for Claude Code, Codex and the engine | `rmcp` (official Rust SDK), streamable HTTP | `harness-server` `mcp/` |

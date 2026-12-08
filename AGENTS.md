@@ -1,10 +1,10 @@
 # AGENTS.md
 
-harness-engineer: a background app on each teammate's laptop plus a thin shared Rust server. Together they give a repo's coding agents (Claude Code, Codex) shared long-term memory and search, and keep improving their harness from observed sessions. Currently in design, with no product code yet.
+harness-engineer: a background app on each teammate's laptop plus a thin shared Rust server. Together they give a repo's coding agents (Claude Code, Codex) shared long-term memory and search, and keep improving their harness from observed sessions. All five sub-projects are built; `docs/plans/README.md` has the state of each.
 
 ## Codebase Map
 
-**Stack** (planned): Rust Cargo workspace (`tokio`, `axum`, `rmcp`, `sqlx`, `serde`, `reqwest`, `clap`, `notify`); Postgres + pgvector (Supabase Cloud Pro by default); Voyage embeddings; a laptop engine that runs headless Claude Code (`claude -p`) on the user's subscription, launched by a macOS LaunchAgent; a macOS menu-bar app in Swift and SwiftUI (SwiftPM, no dependencies); client agents are Claude Code and Codex.
+**Stack**: Rust Cargo workspace (`tokio`, `axum`, `rmcp`, `sqlx`, `serde`, `reqwest`, `clap`, `notify`); Postgres + pgvector (Supabase Cloud Pro by default); Voyage embeddings; a laptop engine that runs headless Claude Code (`claude -p`) on the user's subscription, launched by a macOS LaunchAgent; a macOS menu-bar app in Swift and SwiftUI (SwiftPM, no dependencies); client agents are Claude Code and Codex.
 
 **Key directories:**
 

@@ -11,7 +11,7 @@ How code and docs are organized, named and formatted in this repo. AGENTS.md is 
 
 ## Repo Structure
 
-Current (design phase):
+At the start (design phase):
 
 ```
 harness-engineer/
@@ -23,7 +23,7 @@ harness-engineer/
     └── error_log/            # debugging investigations (TEMPLATE.md)
 ```
 
-Planned once implementation starts:
+Now that the code exists:
 
 ```
 crates/
@@ -70,5 +70,5 @@ docs/plans/
 - **Errors**: `thiserror` enums in `harness-core` and the server's domain layer; `anyhow` only in binary `main`s and CLI command handlers.
 - **SQL**: `sqlx::query!` / `query_as!` macros for compile-time checking; commit the `.sqlx/` cache.
 - **No `unwrap()`/`expect()`** outside tests, unless an invariant makes failure impossible and a comment names that invariant.
-- **Swift** only under `menubar/`: a SwiftPM package with no dependencies, tools version 5.9 (Swift 5 language mode), macOS 13 or newer. It decodes the CLI's JSON and draws it; rules stay in Rust.
+- **Swift** only under `menubar/` (and one small script, `docs/brand/render.swift`, that draws the logo files): a SwiftPM package with no dependencies, tools version 5.9 (Swift 5 language mode), macOS 13 or newer. It decodes the CLI's JSON and draws it; rules stay in Rust.
 - **Serde** for every wire type; MCP tool arguments are structs deriving `Deserialize` + `JsonSchema`, and their doc comments become the agent-facing parameter descriptions.

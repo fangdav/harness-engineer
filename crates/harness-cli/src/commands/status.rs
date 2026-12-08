@@ -9,7 +9,8 @@ use chrono::{DateTime, NaiveDate, Utc};
 use harness_core::text::cut;
 
 const TRIPWIRE_WINDOW: usize = 10;
-const NIGHTLY_ACTIONS: usize = 6;
+/// How many bookkeeping lines of the last nightly run are shown after the ones that matter.
+const NIGHTLY_ACTIONS: usize = 5;
 /// A model's reply and a nightly log line are as long as their writer made them.
 const LINE_CHARS: usize = 200;
 const TRIPWIRE_WARNING: &str = "condensed output is far smaller than usual; run `harness doctor`";

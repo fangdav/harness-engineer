@@ -46,8 +46,10 @@ enum Cmd {
     },
     /// Connect this machine: store the key, register MCP with Claude Code and Codex, install hooks
     Setup {
+        /// The server's address. Leave it out to set up again with the address and key saved
+        /// by an earlier setup, which is how to restart a daemon that is not running.
         #[arg(long)]
-        server: String,
+        server: Option<String>,
         /// Your API key. Leave it out to be asked for it, so it stays out of shell history and `ps`.
         #[arg(long)]
         key: Option<String>,
@@ -255,6 +257,17 @@ async fn main() -> anyhow::Result<()> {
         }
         Cmd::Get { name, project } => commands::search::get(&home, &cwd, project, &name).await?,
         Cmd::Setup { server, key } => {
+            let (server, key) = match server {
+                Some(server) => (server, key),
+                None => {
+                    let (config, saved) = settings::load(&home).map_err(|_| {
+                        anyhow::anyhow!(
+                            "the first setup needs the server: harness setup --server <URL>"
+                        )
+                    })?;
+                    (config.server_url, key.or(Some(saved)))
+                }
+            };
             let key = match key {
                 Some(key) => key,
                 None => {

@@ -17,7 +17,7 @@ The full design lives in `docs/plans/00-architecture/spec.md`. This file keeps t
 | Lane | When | Works on | Produces |
 |---|---|---|---|
 | **Fast** | About 10 minutes after a session ends (debounced, batched per repo) | One condensed session + the memory store | Memories filed or superseded through the MCP tools |
-| **Slow** (sub-project 03) | Nightly | Many sessions + shared signal summaries + the repo | PRs moving knowledge along the context-cost ladder; the agent merges opted-in low-risk kinds |
+| **Slow** (sub-project 03) | Nightly | Many sessions' signal records (kept on the laptop in v1) + the repo | PRs moving knowledge along the context-cost ladder; the agent merges opted-in low-risk kinds |
 
 **Context-cost ladder.** The slow lane moves knowledge up and down it based on evidence:
 

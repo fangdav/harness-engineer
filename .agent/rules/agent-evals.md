@@ -10,7 +10,7 @@ Deterministic output gets unit tests (see `testing.md`); model output gets evals
 |---|---|---|
 | Extracting durable facts from a session trace | Fast | Misses a real lesson, or files noise and trivia |
 | Deciding that a new fact supersedes an old one | Fast | Stale fact kept alive, or a still-true fact buried |
-| Detecting implicit signals (corrections, reverts, re-discoveries) | Observe | Wrong signal counts leading to wrong optimizations |
+| Detecting implicit signals (corrections, reverts, re-discoveries) | Observe | Wrong signal counts leading to wrong optimizations. *Note (2026-12-08): v1 finds signals with plain Rust rules, so they are unit-tested; this row applies only if detection later becomes model-driven.* |
 | Proposing harness changes along the ladder (v1: skills, rules files, AGENTS.md rules, including removals) | Slow | PRs that are wrong, redundant, or would be rejected; a bad change the agent merged itself |
 | Finding instructions that merged code made stale (05, in v1) | Slow | A still-true instruction deleted, or a dead one kept |
 | Ranking the wake-up block | Fast | Useful memories crowded out by dead weight. *Note (2026-09-30): v1 ranking is deterministic server code (pinned, then recency and in-links), so it is unit-tested; this row applies only if ranking later becomes model-driven.* |

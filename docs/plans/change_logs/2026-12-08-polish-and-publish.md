@@ -6,7 +6,14 @@ Exit check for every round: the gate passes (`cargo fmt --check`, `cargo clippy 
 
 ## Attention
 
-Not reviewed yet: no outside reviewer has read this log. A review is a later round.
+Reviewed by Codex (outside reviewer, a different model family; read the log, the commits `91df59a..1ed5379`, the app and the README): 25 findings. The rows dated "round 4" say what was done about each. No transcript reader has run for this log yet.
+
+Left from the review, not done:
+
+- **Long text has a tooltip, not a way to copy it** (finding 15). A long error is cut at three lines in the panel; its whole text is in the tooltip and in `harness status`.
+- **The round 4 panel changes were not seen in the running app.** The screen was locked when they were installed, so no window opens. They are covered by the off-screen tests, which draw every state.
+- **Observations the commits cannot show** (finding 22): the history scans, the accessibility walk, the visibility change and the billing message were read from command output in the session and are quoted here, not saved as files.
+- **The measuring view uses `Color.clear` and the spinner `.small` directly** (finding 24). They are not design choices, so they were not made tokens; the font scale was.
 
 - **An earlier claim was wrong and is now made true.** The 2026-12-07 log said the verdict on PR #6 "arrives by itself" in `harness status` and the menu-bar app. As built on 12-07 it would not have shown: status printed the last five lines of the nightly log, and the verdict is written first in a run of eight. Fixed in round 1 (decision 1 below).
 - **The report's body was over 10 pages.** The check on 12-07 only looked at which page the references started on. About six body lines sat above them on page 11 after the 12-07 addition, and eleven after this round's. The body now ends on page 10 and the build script fails loudly otherwise.
@@ -41,6 +48,16 @@ Not reviewed yet: no outside reviewer has read this log. A review is a later rou
 | 12-08, round 2 | Say verdicts in plain words (05 spec, "How a verdict reads") | `too-early` is a slug; the line is read by a person | `crates/harness-core/src/effect.rs` (`Verdict::as_str`); `harness nightly --repo ~/harness-scratch --dry-run`: "#6: too early to say (failed in 0 of 5 sessions before the merge, 0 of 10 after)"; `cargo test --workspace`: 0 failed | Done. Nothing reads the words back; the revert acts on the enum |
 | 12-08, round 3 | Add a logo in the look of Ephor (ephor.dev), which the owner asked for | The repo and the app had no mark of their own | The look was read from the public page's own stylesheet: a rounded-square accent badge with a white line drawing, Schibsted Grotesk for the name, one letter drawn as an accent stroke. Files in `docs/brand/`, made by `docs/brand/make_logo.py`; five candidate drawings were rendered side by side before choosing | An H whose bar is an arch, in our own colour `#5046e5`; the n of "Harness" is the same arch. Nothing of Ephor's drawing is copied. On the README's first line, light and dark |
 | 12-08, round 3 | Give `Harness.app` the mark as its icon | It had the blank default icon in Finder and Login Items | `menubar/AppIcon.icns` (made from `docs/brand/app-icon.svg` with `iconutil`); `menubar/bundle.sh` copies it and names it in `Info.plist`; `plutil -lint`: OK; `swift test --package-path menubar`: 16 tests, 0 failures | The menu-bar icon itself stays an SF Symbol, because it shows the state (04 spec §2) |
+| 12-08, round 3 | Draw every panel state in a test, light and dark | The redesign had only been looked at in two states | `test_the_panel_draws_every_state` (paused, not running, status failed, trouble, quiet); pictures looked at side by side | All drew as meant |
+| 12-08, round 4, review | Keep every nightly line that matters; treat `refused` and `merge stopped` as trouble; take only the lines at the end of the log (findings 3, 4, 5) | A limit of six over everything could hide an opened or refused line behind six verdicts; a line without a time picked up old lines | `recent_actions` in `crates/harness-cli/src/commands/slow.rs`; its test now has a refusal, a stopped merge and an older run with the same time | Fixed. Up to 20 lines that matter, then up to five of bookkeeping |
+| 12-08, round 4, review | A troubled nightly run turns the menu-bar icon into the warning (finding 6) | The icon said "running" after a failed nightly | `Glance` in `HarnessMenuBarApp.swift`; `test_the_glance_shows_failure_pause_and_the_count` | Fixed |
+| 12-08, round 4, review | "Proposals could not be checked" when a repo could not be read and none are listed (finding 7) | "No proposals waiting" was a claim the app could not make | `proposalsSection` in `HarnessMenuBarApp.swift` | Fixed |
+| 12-08, round 4, review | `harness setup` with no arguments repeats the saved setup (finding 8) | The panel, `harness status` and the spec all say "run `harness setup`" for a stopped daemon, and the command refused to run without `--server` | `crates/harness-cli/src/main.rs` (`Cmd::Setup`); on an empty home it prints "the first setup needs the server: harness setup --server <URL>" | Fixed. Not run on this laptop's real home, where it would rewrite the agents' settings (it backs them up) |
+| 12-08, round 4, review | Output is returned even when something still holds the pipe (finding 1) | The app waited without limit for a pipe to close after `harness` had exited | `Drain` in `Harness.swift`; `test_output_is_returned_although_something_still_holds_the_pipe` | Fixed: two seconds of grace after exit |
+| 12-08, round 4, review | README corrected (findings 2, 9 to 14) | The build recipe failed on a fresh database; 0 of 30 was credited to memory alone; the held-out result lacked its caveat; "no model calls" overlooked embeddings; the nightly step was never switched on by the recipe | `README.md` | `SQLX_OFFLINE=true` added; 0 of 30 is "with the lesson" (0 of 20 with the memory); the replaced case is named; the `[slow_lane] repos` step and `gh auth login` added |
+| 12-08, round 4, review | Spec, roadmap and rule files brought in step (findings 17, 18, 19) | "last five actions", "not yet seen to pass", "design phase, no product code yet", `tokio::process`, "shared signal summaries" | `docs/plans/04-menubar-ui/spec.md`, `docs/plans/README.md`, `AGENTS.md`, `.agent/rules/{conventions,api,architecture,agent-evals}.md` | Each corrected after checking the code |
+| 12-08, round 4, review | Commit the report's build script with the page-limit check (finding 20) | The log said a script enforced the limit, and the script was only in the session's scratch folder | `bash docs/report/build.sh`: "references start on page 10 … PAGE LIMITS OK" | Done. It exits 1 and leaves the PDF alone when the limit is broken |
+| 12-08, round 4, review | Neutral picture for a verdict; tooltip with the whole of a cut line; fuller spoken names; height bound back to 600 (findings 15, 16, 23, 24, 25) | "Did not help" had an upward chart; a cut line could not be read; the count in the menu bar was a bare number to VoiceOver | `Tokens.swift`, `HarnessMenuBarApp.swift`, `HarnessMenuBarTests.swift`; `swift test --package-path menubar`: 18 tests, 0 failures | Done |
 
 ## Where it runs
 
@@ -49,7 +66,8 @@ This laptop: the `harness` binary in `~/.cargo/bin` (reinstalled), the launchd d
 ## Verification performed
 
 - `cargo fmt --check`: clean. `cargo clippy --all-targets -- -D warnings`: clean. `cargo test --workspace` (after round 2): harness-cli 275 passed, harness-core 117 passed, server suites passed, 0 failed.
-- `swift test --package-path menubar`: 16 tests, 0 failures.
+- `swift test --package-path menubar` (after round 4): 18 tests, 0 failures.
+- After round 4: `cargo test --workspace`: 487 passed, 0 failed. `cargo sqlx prepare --workspace --check`: passed. `python3 -I evals/condenser/test_ablation.py` and `evals/slow-lane/test_run.py`: OK.
 - Running app: panel opened through the accessibility API, 0 unnamed elements, the picture is of the panel window only.
 - Report: 13 pages, body ends on page 10, 47 references, 0 overfull boxes, 0 undefined citations.
 
@@ -58,4 +76,5 @@ Not run: VoiceOver's own voice; light mode in the running app; increased contras
 ## Follow-ups
 
 - The owner fixes the GitHub account's billing so CI runs again.
-- An outside review of this log and of the redesigned panel.
+- Look at the round 4 panel in the running app once the screen is unlocked.
+- Run `harness setup` with no arguments once on a real home.

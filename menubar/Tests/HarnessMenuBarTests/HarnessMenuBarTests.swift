@@ -142,6 +142,12 @@ final class HarnessMenuBarTests: XCTestCase {
         XCTAssertEqual(glance(.success(try status(with: ["last_run": failedRun])), .success(none)).icon, Tokens.Icon.failure)
         XCTAssertEqual(glance(.failure(.init(message: "x")), .success(none)).icon, Tokens.Icon.failure)
         XCTAssertEqual(glance(.success(ok), .failure(.init(message: "x"))).icon, Tokens.Icon.failure)
+        for what in ["failed", "refused", "merge stopped"] {
+            let night: [[String: Any]] = [["project": "acme-shop", "what": what, "detail": "x"]]
+            XCTAssertEqual(
+                glance(.success(try status(with: ["nightly_actions": night])), .success(none)).icon,
+                Tokens.Icon.failure, "a nightly run that \(what)")
+        }
 
         XCTAssertEqual(glance(.failure(.init(message: "x")), nil).icon, Tokens.Icon.failure, "before GitHub has answered")
         XCTAssertEqual(glance(.success(try status(with: ["daemon": "not_running"])), nil).icon, Tokens.Icon.failure)
@@ -278,7 +284,7 @@ final class HarnessMenuBarTests: XCTestCase {
         XCTAssertEqual(try many.proposals?.get().proposals.count, 40)
         let tall = panelHeight(many, picture: "many")
         XCTAssertGreaterThan(tall, Tokens.Space.reportMax)
-        XCTAssertLessThan(tall, Tokens.Space.reportMax + 100, "only the buttons sit below a full report")
+        XCTAssertLessThan(tall, 600, "only the buttons sit below a full report (04 spec, decision 15)")
     }
 
     /// The fixture with some keys changed, as a file the stand-in can print.
@@ -330,6 +336,16 @@ final class HarnessMenuBarTests: XCTestCase {
                 XCTAssertLessThan(height, Tokens.Space.reportMax + 100, name)
             }
         }
+    }
+
+    /// `harness` runs `gh`, and a helper `gh` leaves behind can hold the pipe open for as long
+    /// as it lives.
+    func test_output_is_returned_although_something_still_holds_the_pipe() throws {
+        let fake = try fakeHarness("status) (sleep 20 &) ; echo printed ;;")
+        let started = Date()
+        let got = try Harness.run(["status"], env: fake.env)
+        XCTAssertEqual(String(decoding: got, as: UTF8.self), "printed\n")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 10)
     }
 
     func test_the_bundle_script_refuses_an_argument_and_deletes_nothing() throws {

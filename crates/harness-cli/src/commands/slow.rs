@@ -224,22 +224,27 @@ impl Recent {
         format!("{} {}: {}", self.project, self.what, self.detail)
     }
 
-    /// What a person most needs to see comes first: what went wrong, then whether a merged
-    /// change helped, then what the run changed, then the bookkeeping.
+    /// What a person most needs to see comes first: what went wrong or was stopped, then whether
+    /// a merged change helped, then what the run changed. Everything else is bookkeeping.
     fn rank(&self) -> u8 {
         match self.what.as_str() {
-            "failed" => 0,
+            "failed" | "refused" | "merge stopped" => 0,
             "effect" => 1,
             "opened" | "merged" | "would open" => 2,
-            _ => 3,
+            _ => BOOKKEEPING,
         }
     }
 }
 
-/// Up to `n` things the last nightly run did, the most important first. A run writes all its
-/// lines with one time, so the last run is the lines that share the time of the last line. The
-/// last `n` lines of the file would not do: a run writes its verdicts first and more than `n`
-/// lines after them.
+const BOOKKEEPING: u8 = 3;
+/// More lines than this that matter in one run means something is badly wrong, and the first
+/// of them say so.
+const MOST_NEWS: usize = 20;
+
+/// What the last nightly run did, the most important first: every line that matters (up to
+/// `MOST_NEWS`), then up to `n` lines of bookkeeping. A run writes all its lines with one time,
+/// so the last run is the lines at the end of the file that share the time of the last line.
+/// The last `n` lines of the file would not do: a run writes its verdicts first.
 pub fn recent_actions(home: &Home, n: usize) -> Vec<Recent> {
     let text = std::fs::read_to_string(home.logs_dir().join(NIGHTLY_LOG)).unwrap_or_default();
     let all: Vec<(Value, Recent)> = text
@@ -260,12 +265,17 @@ pub fn recent_actions(home: &Home, n: usize) -> Vec<Recent> {
     };
     let mut run: Vec<Recent> = all
         .iter()
-        .filter(|(at, _)| at == last_at)
+        .rev()
+        .take_while(|(at, _)| at == last_at)
         .map(|(_, recent)| recent.clone())
         .collect();
-    run.sort_by_key(Recent::rank);
-    run.truncate(n);
-    run
+    run.reverse();
+    let (mut news, bookkeeping): (Vec<Recent>, Vec<Recent>) =
+        run.into_iter().partition(|r| r.rank() < BOOKKEEPING);
+    news.sort_by_key(Recent::rank);
+    news.truncate(MOST_NEWS);
+    news.extend(bookkeeping.into_iter().take(n));
+    news
 }
 
 /// What `harness slow-skills` prints: the exact text an eval pass is tied to (03 spec §6).
@@ -498,15 +508,42 @@ echo '{"type":"result","subtype":"success","is_error":false,"num_turns":2,"resul
         ] {
             writeln!(log, "{}", serde_json::to_string(&action).unwrap()).unwrap();
         }
+        // Every line that matters is kept whatever the limit; the limit is on bookkeeping.
         assert_eq!(
-            lines(3),
+            lines(1),
             [
                 "acme-shop failed: gh pr list: timeout",
                 "acme-shop effect: #6: helped (failed in 3 of 5 sessions before the merge, 0 of 10 after)",
-                "acme-shop opened: https://github.com/acme/shop/pull/15"
+                "acme-shop opened: https://github.com/acme/shop/pull/15",
+                "acme-shop counts: agents-rule-add: 1 open, 1 merged, 0 closed unmerged, 0 reverted"
             ]
         );
         assert_eq!(lines(50).len(), 6);
+
+        // A refusal and a stopped merge matter as much as a failure. An earlier run at the
+        // same time of day, with another run between, is not taken for this one.
+        let again = |what: &'static str, detail: &str| Action {
+            at: "2026-12-02T03:00:00Z".parse().unwrap(),
+            project: "acme-docs".into(),
+            what,
+            fingerprint: String::new(),
+            detail: detail.into(),
+        };
+        for action in [
+            again("skipped", "no eligible kind"),
+            again("merge stopped", "#9: checks failed"),
+            again("refused", "the run changed files under .git"),
+        ] {
+            writeln!(log, "{}", serde_json::to_string(&action).unwrap()).unwrap();
+        }
+        assert_eq!(
+            lines(5),
+            [
+                "acme-docs merge stopped: #9: checks failed",
+                "acme-docs refused: the run changed files under .git",
+                "acme-docs skipped: no eligible kind"
+            ]
+        );
     }
 
     const SMOKE: &str = concat!(
