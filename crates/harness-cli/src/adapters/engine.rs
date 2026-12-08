@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     fs::File,
+    io::{Read, Seek, SeekFrom},
     os::unix::process::CommandExt,
     path::Path,
     process::{Child, Command, Stdio},
@@ -24,6 +25,8 @@ const ALLOWED_TOOLS: &str =
     "mcp__harness__memory_search,mcp__harness__memory_get,mcp__harness__memory_write";
 const OUTPUT_FILE: &str = "engine-output.json";
 const STDERR_FILE: &str = "engine-stderr.txt";
+/// More than this from one run is noise, and reading it all could stall the daemon.
+const STDERR_KEPT: u64 = 64 * 1024;
 const UNAVAILABLE: &str = "memory unavailable";
 const LINE_CHARS: usize = 200;
 const NAME_CHARS: usize = 80;
@@ -354,7 +357,15 @@ struct Spawn<'a> {
 
 fn spawn(run: &Spawn) -> anyhow::Result<EngineResult> {
     let out_path = run.work_dir.join(OUTPUT_FILE);
+    // Opened, then unlinked: the engine has file tools in this folder and must not read or
+    // rewrite what it printed. The open handle still works.
     let err_path = run.work_dir.join(STDERR_FILE);
+    let mut said = File::options()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&err_path)?;
+    std::fs::remove_file(&err_path)?;
     // Stdout goes to a file, not a pipe: a pipe fills up while we wait and the child would stall.
     let mut child = Command::new(run.claude_path)
         .args(&run.args)
@@ -368,7 +379,7 @@ fn spawn(run: &Spawn) -> anyhow::Result<EngineResult> {
         )
         .stdin(Stdio::null())
         .stdout(File::create(&out_path)?)
-        .stderr(File::create(&err_path)?)
+        .stderr(said.try_clone()?)
         .process_group(0)
         .spawn()
         .with_context(|| format!("could not start {}", run.claude_path.display()))?;
@@ -390,8 +401,10 @@ fn spawn(run: &Spawn) -> anyhow::Result<EngineResult> {
         }
     };
     // What the engine wrote to stderr may quote what it read, so it reaches the log through the scanner.
-    let said = std::fs::read(&err_path).unwrap_or_default();
-    let said = secrets::redact(&String::from_utf8_lossy(&said));
+    let mut kept = Vec::new();
+    let _ = said.seek(SeekFrom::Start(0));
+    let _ = said.take(STDERR_KEPT).read_to_end(&mut kept);
+    let said = secrets::redact(&String::from_utf8_lossy(&kept));
     let _ = std::io::Write::write_all(&mut &*run.stderr, said.as_bytes());
     let status = match ended {
         Ok(status) => status,
@@ -888,7 +901,9 @@ mod tests {
         let key = format!("hk_{}", "a".repeat(64));
         let noisy = script(
             dir.path(),
-            &format!("echo 'warning: slow start' >&2\necho 'could not parse {key}' >&2"),
+            &format!(
+                "echo 'warning: slow start' >&2\necho 'could not parse {key}' >&2\nls > listing"
+            ),
         );
         let out = run_with(&noisy, work.path(), Duration::from_secs(10));
         assert_eq!(
@@ -898,6 +913,11 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(work.path().join("stderr.log")).unwrap(),
             "warning: slow start\n[line removed: it looked like a harness API key]\n"
+        );
+        let listing = std::fs::read_to_string(work.path().join("listing")).unwrap();
+        assert!(
+            !listing.contains("stderr.txt"),
+            "the engine cannot see the file its stderr goes to: {listing}"
         );
     }
 

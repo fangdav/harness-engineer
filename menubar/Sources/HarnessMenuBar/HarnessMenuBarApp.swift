@@ -199,10 +199,14 @@ struct Panel: View {
     }
 
     /// `text` with each span between two backticks drawn as code, without the backticks. Nothing
-    /// else in it is read as markdown, and a line with an odd backtick is left as it is.
+    /// else in it is read as markdown. Text whose backticks do not pair up around something on
+    /// one line is left as it is, so no backtick that carries meaning is hidden.
     static func codeSpans(_ text: String) -> AttributedString {
         let parts = text.split(separator: "`", omittingEmptySubsequences: false)
-        guard parts.count % 2 == 1 else { return AttributedString(text) }
+        let code = parts.enumerated().filter { $0.offset % 2 == 1 }.map(\.element)
+        guard parts.count % 2 == 1, code.allSatisfy({ !$0.isEmpty && !$0.contains("\n") }) else {
+            return AttributedString(text)
+        }
         return parts.enumerated().reduce(into: AttributedString()) { line, part in
             var piece = AttributedString(String(part.element))
             if part.offset % 2 == 1 { piece.inlinePresentationIntent = .code }

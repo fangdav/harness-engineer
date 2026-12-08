@@ -218,7 +218,7 @@ final class HarnessMenuBarTests: XCTestCase {
         let loop = Task { await model.keepFresh(every: 0.2) }
         try await Task.sleep(nanoseconds: 1_500_000_000)
         loop.cancel()
-        XCTAssertGreaterThanOrEqual(calls().filter { $0 == "status" }.count, 3, "\(calls())")
+        XCTAssertGreaterThanOrEqual(calls().filter { $0 == "status" }.count, 4, "\(calls())")
         XCTAssertEqual(calls().filter { $0 == "proposals" }.count, 1)
         XCTAssertNil(model.proposals)
         XCTAssertEqual(try model.status?.get(), try status())
@@ -366,7 +366,9 @@ final class HarnessMenuBarTests: XCTestCase {
         XCTAssertEqual(String(line.characters), "too few prompts; run harness doctor **now**")
         let code = line.runs.filter { $0.inlinePresentationIntent == .code }
         XCTAssertEqual(code.map { String(line[$0.range].characters) }, ["harness doctor"])
-        XCTAssertEqual(String(Panel.codeSpans("an odd ` mark").characters), "an odd ` mark")
+        for kept in ["an odd ` mark", "unexpected token: ``", "one ` here\nand one ` there"] {
+            XCTAssertEqual(String(Panel.codeSpans(kept).characters), kept)
+        }
     }
 
     func test_a_day_from_the_cli_reads_like_the_panels_other_dates() throws {
