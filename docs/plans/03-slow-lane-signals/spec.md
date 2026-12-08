@@ -199,7 +199,7 @@ HARNESS_ENGINE=1 <claude_path> -p \
 | `--restricted`, cwd is the work folder | Writes outside the work folder | ✅ S1: a `Write` to a path outside the cwd is denied |
 | The clone sits in `repo/`, one level below the cwd | The target repo's own `.claude/settings.json` hooks running inside the engine | ✅ S1 and S3: a `Stop` hook planted in the repo did not run, with the cwd above the repo or inside it. ❓ Which flag is responsible was not isolated (§16) |
 | A fresh clone, not the user's checkout or a worktree of it | Touching the user's branches, stash, index or git hooks | ✅ A clone has its own `.git` |
-| `HARNESS_ENGINE=1` | The engine's run queuing itself for the fast lane | ✅ `crates/harness-cli/src/main.rs:231` |
+| `HARNESS_ENGINE=1` | The engine's run queuing itself for the fast lane | ✅ `crates/harness-cli/src/main.rs:240` |
 | The diff check (§5) | A model that edits the wrong file anyway, or was talked into it by text in its inputs | Unit-tested; eval suite `no-change` has an injection case |
 | No harness server access | Evals needing a live server; untrusted text steering memory calls | Decision 6 |
 
@@ -214,7 +214,7 @@ summary: <two or three plain sentences>
 
 or the single line `no change: <reason>`. Reasons for `propose`: `no-known-fix`, `already-covered`, `not-repo-specific`, `rejected-before`, `out-of-lane`. For `find-stale`: `still-true`, `needs-edit`, `not-an-instruction`. Anything else is a failed run.
 
-**Reading the output** uses the fast lane's parser unchanged (✅ `crates/harness-cli/src/adapters/engine.rs:261`).
+**Reading the output** uses the fast lane's parser unchanged (✅ `crates/harness-cli/src/adapters/engine.rs:255`).
 
 ## 8. The nightly run
 
@@ -332,7 +332,7 @@ hour = 2                               # local hour after which the daily run ma
 | Needs | State on 2026-12-02 |
 |---|---|
 | The condenser, `fast_lane::prepare`, the pass | ✅ Built (`crates/harness-core/src/condenser.rs:110`, `crates/harness-cli/src/daemon/fast_lane.rs:25`, `crates/harness-cli/src/daemon/pass.rs:138`) |
-| The engine runner and its fake `claude` | ✅ Built (`crates/harness-cli/src/adapters/engine.rs:314`, `:413`) |
+| The engine runner and its fake `claude` | ✅ Built (`crates/harness-cli/src/adapters/engine.rs:308`, `:407`) |
 | `harness pause`, `settings::save` keeping other keys, the LaunchAgent | Not built: 02 plan Tasks 7 and 8. Plan Task 9 here waits for them. |
 
 ## 14. Decision log

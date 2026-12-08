@@ -42,7 +42,7 @@ One icon, and a number beside it when proposals wait.
 | Problems | "acme/docs: gh pr list: …" (red) | `problems` |
 | Buttons | **Pause** or **Resume**, and **Quit** | `harness pause`, `harness resume` |
 
-The wording of the status lines follows `harness status` (✅ `render` at `crates/harness-cli/src/commands/status.rs:94`), so the terminal and the app say the same thing (`design.md` principle 5, ✅ `.agent/rules/design.md:15`).
+The wording of the status lines follows `harness status` (✅ `render` at `crates/harness-cli/src/commands/status.rs:109`), so the terminal and the app say the same thing (`design.md` principle 5, ✅ `.agent/rules/design.md:15`).
 
 ## 3. How it is built
 
@@ -69,20 +69,20 @@ The wording of the status lines follows `harness status` (✅ `render` at `crate
 
 | Shown | Already computed at |
 |---|---|
-| Running, paused or not running | ✅ `status.rs:44`–`51` (the paused marker and `launchctl print`); the three-way choice is at ✅ `status.rs:95`–`101` |
-| Queue counts | ✅ `status.rs:52`–`57` |
-| Today's runs and reported cost | ✅ `status.rs:58`–`63`, from `runs.jsonl` (✅ `crates/harness-cli/src/daemon/state.rs:159`, `:182`) |
-| Last run | ✅ `status.rs:64`–`76` |
-| Tripwire warning | ✅ `status.rs:77`–`81`, text at ✅ `status.rs:16` |
-| Nightly lines | ✅ `status.rs:82`–`90`: the day from `state::nightly_last` (✅ `state.rs:47`) and the last run's actions from `slow::recent_actions` (decision 17; "the last five" until 2026-12-08) (✅ `crates/harness-cli/src/commands/slow.rs:257`), which reads `~/.harness/logs/nightly.jsonl` (✅ `slow.rs:133`) and leaves fingerprints out. Printed at ✅ `status.rs:123`–`131` |
-| Pause, resume | ✅ `status.rs:171`, `:176`; commands at ✅ `crates/harness-cli/src/main.rs:332`, `:338`. Pause also stops the nightly run (✅ `slow.rs:147`, and the daemon's own check at ✅ `crates/harness-cli/src/commands/daemon.rs:159`) |
+| Running, paused or not running | ✅ `status.rs:58`–`65` (the paused marker and `launchctl print`); the three-way choice is at ✅ `status.rs:110`–`116` |
+| Queue counts | ✅ `status.rs:66`–`71` |
+| Today's runs and reported cost | ✅ `status.rs:72`–`77`, from `runs.jsonl` (✅ `crates/harness-cli/src/daemon/state.rs:178`, `:201`) |
+| Last run | ✅ `status.rs:78`–`90` |
+| Tripwire warning | ✅ `status.rs:91`–`95`, text at ✅ `status.rs:16`; the unreadable-transcript warning's text is at ✅ `status.rs:17`, and both are chosen in `warnings` (✅ `status.rs:20`–`28`) |
+| Nightly lines | ✅ `status.rs:97`–`105`: the day from `state::nightly_last` (✅ `state.rs:47`) and the last run's actions from `slow::recent_actions` (decision 17; "the last five" until 2026-12-08) (✅ `crates/harness-cli/src/commands/slow.rs:257`), which reads `~/.harness/logs/nightly.jsonl` (✅ `slow.rs:133`) and leaves fingerprints out. Printed at ✅ `status.rs:138`–`146` |
+| Pause, resume | ✅ `status.rs:186`, `:191`; commands at ✅ `crates/harness-cli/src/main.rs:341`, `:347`. Pause also stops the nightly run (✅ `slow.rs:147`, and the daemon's own check at ✅ `crates/harness-cli/src/commands/daemon.rs:159`) |
 | Opted-in repos | ✅ `crates/harness-cli/src/settings.rs:338`, read by `load_slow_lane` at `:344` (`[slow_lane] repos`) |
 | A checkout's GitHub name | ✅ `crates/harness-cli/src/adapters/git.rs:69` (`origin_url`), ✅ `crates/harness-cli/src/slow_lane/mod.rs:133` (`repo_slug`) |
 | Harness PRs | ✅ `github.rs:70` lists them by the `harness` label (✅ `github.rs:13`). The fields asked for already include `url` (✅ `github.rs:14`–`15`), and `ListedPr` keeps it since the build (✅ `crates/harness-cli/src/adapters/github.rs:151`; it did not when this was written) |
 | Kind | The `harness:<kind>` label (✅ `kind_label` at `github.rs:179`; 03 spec ✅ `../03-slow-lane-signals/spec.md:266`) |
 | Evidence count | The trailer's `sessions` list (✅ `crates/harness-core/src/change.rs:306`–`310`, parsed at `:330`) |
 
-**Known limit.** "Running" means launchd has the job loaded (✅ `status.rs:45`–`51`), which is what `harness status` already reports. It does not prove the process is alive this second. launchd restarts it (`KeepAlive`, ✅ `crates/harness-cli/src/launchd.rs:19`).
+**Known limit.** "Running" means launchd has the job loaded (✅ `status.rs:59`–`65`), which is what `harness status` already reports. It does not prove the process is alive this second. launchd restarts it (`KeepAlive`, ✅ `crates/harness-cli/src/launchd.rs:19`).
 
 ## 4. The JSON contracts
 
@@ -115,12 +115,12 @@ One fixture file per contract, kept in `menubar/Tests/HarnessMenuBarTests/Fixtur
 }
 ```
 
-- `daemon` is `running`, `paused` or `not_running`, chosen exactly as `render` chooses its text (✅ `status.rs:95`–`101`): not loaded wins over paused.
+- `daemon` is `running`, `paused` or `not_running`, chosen exactly as `render` chooses its text (✅ `status.rs:110`–`116`): not loaded wins over paused.
 - `paused` is the marker alone, so the button says the right thing even when the daemon is not running.
 - `last_run` is `null` when there has been no run. `at` is RFC 3339 **with whole seconds**. ✅ The real run log writes fractions of a second (probe N1), and ✅ Swift's `.iso8601` date decoding read the whole-second form in the prototype's test (probe S2). Whether it reads fractions was ❓ when this was written, so the CLI does not send them (it does on macOS 26.7.3, §12).
-- `warnings` is a list of ready-to-show sentences. Today it holds at most the tripwire sentence (✅ `status.rs:101`).
+- `warnings` is a list of ready-to-show sentences. It holds at most two: the tripwire sentence and, since 2026-12-08, the unreadable-transcript sentence (✅ `status.rs:20`–`28`; the JSON carries them at `status.rs:177`).
 - `nightly_last` is the local date of the last nightly run the daemon started, as `YYYY-MM-DD`, or `null`. `nightly_actions` is what the **last** nightly run did, the most important first: `failed`, `refused` and `merge stopped`, then `effect` (whether a merged change helped), then `opened`, `merged` and `would open` (all of these, up to 20), then up to five lines of bookkeeping (`counts`, `scanned`, `skipped` and the rest). Each entry carries `level`: `trouble`, `news` or `other`. A log line with no time belongs to no run and is left out. Each has `project`, `what` and `detail`; `harness status` prints the same ones as `project what: detail` (changed 2026-12-08, decision 17).
-- It carries counts, costs, a project slug and memory names only, the same as `harness status` (rule 2; ✅ `status.rs:13`).
+- It carries counts, costs, a project slug and memory names only, the same as `harness status` (rule 2; ✅ `status.rs:30`).
 
 ### `harness proposals --json`
 
@@ -145,7 +145,7 @@ One fixture file per contract, kept in `menubar/Tests/HarnessMenuBarTests/Fixtur
 
 - It reads the checkouts under `[slow_lane] repos`, the same list the nightly run uses (✅ `slow.rs:152`).
 - For each one it runs `gh pr list --repo <owner/name> --label harness --state open --limit 1000 --json <the existing fields>`.
-- **It never fails because of one repo.** A repo that cannot be read becomes a `problems` entry and the rest still list, the way a nightly run treats a repo (✅ `crates/harness-cli/src/slow_lane/nightly.rs:230`). The command exits 0.
+- **It never fails because of one repo.** A repo that cannot be read becomes a `problems` entry and the rest still list, the way a nightly run treats a repo (✅ `crates/harness-cli/src/slow_lane/nightly.rs:243`). The command exits 0.
 - `kind` is the change kind named by the PR's `harness:<kind>` label, `policy` for a policy PR, or `unlabelled`.
 - `sessions` is how many session ids the trailer holds, or 0 when there is no trailer. A `stale-removal` has none by design.
 - `title` is text anyone with push access can write. It is cut to 200 characters as `list_prs` already does (✅ `github.rs:13`, `:58`, `:89`), and the app shows it as plain text, never as markdown.
@@ -275,7 +275,7 @@ All dated 2026-12-02. The owner's instruction of 2026-12-01 was to resolve each 
 | 10 | Reuse `list_prs` or add a function? | **Add `github::open_prs`, sharing the `gh` call with `list_prs` through one private helper. `PastPr` is not changed.** | `PastPr` is built in many places (probe N3), and every one would need the new field for something only this command reads. Asking only for open PRs is also less to fetch. |
 | 11 | Which repos does `harness proposals` cover? | **`[slow_lane] repos`, nothing else, and no `--repo` flag.** | It is the list of repos this laptop opens PRs on (✅ `settings.rs:338`). The app passes no arguments, so a flag would have no caller (rule 13). |
 | 12 | How is the kind shown? | **As the slug on the PR's label, for example `agents-rule-add`.** | It is the same word the person sees on GitHub. A second, friendlier name would be one more table to keep in step. The title already says what the change is in plain words. |
-| 14 | Does the panel show the nightly run? (Which lines: superseded by decision 17.) | **Yes: the day it last started and the last five actions, exactly as `harness status` prints them.** | 03 added these lines to `harness status` on 2026-12-02 (✅ `status.rs:104`–`112`). They are already made, so showing them is two JSON fields and a few view lines, and the terminal and the app keep saying the same thing (✅ `design.md:15`). They are small and grey, so the panel stays quiet. |
+| 14 | Does the panel show the nightly run? (Which lines: superseded by decision 17.) | **Yes: the day it last started and the last five actions, exactly as `harness status` prints them.** | 03 added these lines to `harness status` on 2026-12-02 (✅ `status.rs:138`–`146`). They are already made, so showing them is two JSON fields and a few view lines, and the terminal and the app keep saying the same thing (✅ `design.md:15`). They are small and grey, so the panel stays quiet. |
 | 13 | Where does the app's code go? | **`menubar/` at the repo root.** | It is not a crate, so `crates/` would be wrong. Plan Task 5 adds the row to `architecture.md` and the folder to `conventions.md`. |
 | 15 | What changes after the code review of 2026-12-02? (2 bugs, 10 risks; line numbers as of the review-fix commits) | **Time limits, independent refresh, a sign of stale data, links and long text checked in Rust, and a panel of bounded height.** (a) The app stops a `harness` command after 20 s (status, Pause, Resume) or 150 s (proposals), and reads its stdout and stderr at the same time (✅ `menubar/Sources/HarnessMenuBar/Harness.swift:82`, `:88`, `:135`). (b) The refresh loop starts status and proposals without waiting for either, and each has at most one call in flight (✅ `menubar/Sources/HarnessMenuBar/HarnessMenuBarApp.swift:29`, `:59`). (c) Each section says "as of HH:mm" (✅ `:184`). A status older than 2 minutes, or a failed status before GitHub has answered, shows the warning icon (✅ `:90`, `:111`). (d) `harness proposals` asks about each repo once (✅ `crates/harness-cli/src/commands/proposals.rs:80`), keeps a pull request only when its link is exactly `https://github.com/<owner>/<name>/pull/<number>`, compared without case, and reports the rest as one problem (✅ `:92`). It says why git could not read a checkout, and names a macOS permission refusal plainly (✅ `:46`). The app opens only `https` links on `github.com` (✅ `menubar/Sources/HarnessMenuBar/Harness.swift:41`). (e) `said`, each nightly line and each problem `detail` are cut in Rust, and `cut` replaces control characters with spaces (✅ `crates/harness-cli/src/commands/status.rs:14`, `crates/harness-cli/src/commands/proposals.rs:16`, `crates/harness-core/src/text.rs:6`). (f) The panel shows at most 8 proposals and then "and N more", at most 3 lines of any text someone else wrote, and is at most 600 pt tall: the report scrolls and the buttons stay (✅ `menubar/Sources/HarnessMenuBar/HarnessMenuBarApp.swift:142`, `:249`; `menubar/Sources/HarnessMenuBar/Tokens.swift:22`). A failed Pause or Resume keeps the last status and shows its error beside the button (✅ `menubar/Sources/HarnessMenuBar/HarnessMenuBarApp.swift:79`, `:148`). (g) `bundle.sh` takes no argument and stops while the app is running (✅ `menubar/bundle.sh:5`, `:9`). | A hung `harness` froze the panel with no sign of it, and a slow GitHub delayed status. A repo listed twice gave two rows with one id. An empty link made the whole list unreadable, and any link at all would have been opened on a click. Text of any length could push the buttons off the screen. The rules stay in Rust (decision 6). Two checks are in Swift because only the app can make them: how old its own data is, and a last look at a link at the moment of the click. The link rule is stricter than "starts with the repo's pull path" so that nothing can follow the number. |
 | 16 | Should the app check the `harness` it runs? (review finding 10) | **No. It runs the first `harness` in `~/.cargo/bin`, `/opt/homebrew/bin` or `/usr/local/bin`, or `HARNESS_BIN`, and trusts those folders.** | Anyone who can write to those folders, or set the app's environment, can already run code as this person. A check here would add code and protect nothing. |
