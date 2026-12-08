@@ -1,0 +1,37 @@
+{
+ "date": "2026-12-08",
+ "note": "Token counts for runs whose original records kept a cost only. Measured afterwards by handing the runners a stand-in for claude that keeps what each run prints (HARNESS_EVAL_CLAUDE, --claude-path). Tokens are input, output, cache-read and cache-creation together.",
+ "claude_version": "2.1.339",
+ "optimizing_step": {
+  "runs": 24,
+  "what": "one run of each held-out case, evals/slow-lane/run.py run holdout --max-runs 24, kept apart from the runs of record",
+  "total_tokens": {
+   "median": 37161.5,
+   "min": 14873,
+   "max": 53936
+  },
+  "output_tokens_median": 1193.5,
+  "turns": {
+   "median": 7.5,
+   "min": 3,
+   "max": 12
+  },
+  "errors": 0
+ },
+ "adapting_step": {
+  "runs": 5,
+  "what": "harness engine-run on one synthetic session of three short messages (499 bytes raw, 249 condensed)",
+  "total_tokens": {
+   "median": 11877,
+   "min": 11834,
+   "max": 11882
+  },
+  "output_tokens_median": 191,
+  "turns": {
+   "median": 2,
+   "min": 2,
+   "max": 2
+  },
+  "errors": 0
+ }
+}
