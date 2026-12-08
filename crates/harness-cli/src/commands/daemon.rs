@@ -402,7 +402,10 @@ mod tests {
         assert_eq!(last(&home).as_deref(), Some("2026-12-03"));
         // `harness status` reads this file, so a run that never reached a repo still shows there.
         assert_eq!(
-            slow::recent_actions(&home, 5),
+            slow::recent_actions(&home, 5)
+                .iter()
+                .map(slow::Recent::line)
+                .collect::<Vec<_>>(),
             [
                 "nightly failed: gh could not confirm its login (logged out, or GitHub could not be reached): run `gh auth status`: gh auth status failed: not logged in"
             ]

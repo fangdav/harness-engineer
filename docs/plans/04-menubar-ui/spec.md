@@ -34,11 +34,10 @@ One icon, and a number beside it when proposals wait.
 | Line | Example | Comes from |
 |---|---|---|
 | Daemon | "Running" · "Paused. No runs start until you resume. Sessions keep queuing." · "Not running. Run `harness setup` in a terminal to start it." (red) | `daemon`, §4 |
-| Queue | "Queue: 2 waiting (1 due now, 1 retrying after a failure)" | `waiting`, `due`, `retrying` |
-| Today | "Today: 3 of 20 runs, reported cost $0.42" | `runs_today`, `daily_cap`, `cost_today_usd` |
+| Tiles | Three in a row: "Queue 2 waiting", "Runs today 3 of 20" with a bar against the daily cap, "Cost today $0.42 reported". Under them, when anything waits, "1 due now, 1 retrying after a failure". | `waiting`, `due`, `retrying`, `runs_today`, `daily_cap`, `cost_today_usd` |
 | Last run | "Last run: 2 Dec 2026 at 10:14, acme-shop, ok" then "filed: orders-tests-need-db-feature". Red when it failed. | `last_run` |
 | Warnings | "condensed output is far smaller than usual; run `harness doctor`" (orange) | `warnings` |
-| Nightly | "Nightly: last started by the daemon on 2026-12-02", then up to five small grey lines such as "acme-shop skipped: in PR #12 (closed)". Left out when there has been no nightly run. | `nightly_last`, `nightly_actions` |
+| Nightly | "Nightly: last started by the daemon on 2026-12-02", then the lines a person acts on (`failed`, `effect`, `opened`, `merged`, `would open`), each with a small picture, and the bookkeeping lines behind "N more lines". Left out when there has been no nightly run. | `nightly_last`, `nightly_actions` |
 | Proposals | Heading "Proposals waiting for review (1)" or "No proposals waiting". One row each: "Seen in 2 sessions · acme/shop #14", then the title, then the kind. | `harness proposals --json`, §4 |
 | Problems | "acme/docs: gh pr list: …" (red) | `problems` |
 | Buttons | **Pause** or **Resume**, and **Quit** | `harness pause`, `harness resume` |
@@ -108,8 +107,11 @@ One fixture file per contract, kept in `menubar/Tests/HarnessMenuBarTests/Fixtur
     "said": "filed: orders-tests-need-db-feature"
   },
   "warnings": [],
-  "nightly_last": null,
-  "nightly_actions": []
+  "nightly_last": "2026-12-02",
+  "nightly_actions": [
+    {"project": "acme-shop", "what": "effect", "detail": "#14: helped (before 3 of 5 sessions, after 0 of 10)"},
+    {"project": "acme-shop", "what": "skipped", "detail": "in PR #12 (closed)"}
+  ]
 }
 ```
 
@@ -117,7 +119,7 @@ One fixture file per contract, kept in `menubar/Tests/HarnessMenuBarTests/Fixtur
 - `paused` is the marker alone, so the button says the right thing even when the daemon is not running.
 - `last_run` is `null` when there has been no run. `at` is RFC 3339 **with whole seconds**. ✅ The real run log writes fractions of a second (probe N1), and ✅ Swift's `.iso8601` date decoding read the whole-second form in the prototype's test (probe S2). Whether it reads fractions is ❓, so the CLI does not send them.
 - `warnings` is a list of ready-to-show sentences. Today it holds at most the tripwire sentence (✅ `status.rs:101`).
-- `nightly_last` is the local date of the last nightly run the daemon started, as `YYYY-MM-DD`, or `null`. `nightly_actions` is the same ready-made lines `harness status` prints, oldest first.
+- `nightly_last` is the local date of the last nightly run the daemon started, as `YYYY-MM-DD`, or `null`. `nightly_actions` is up to six things the **last** nightly run did, the most important first: `failed`, then `effect` (whether a merged change helped), then `opened`, `merged` and `would open`, then the bookkeeping (`counts`, `scanned`, `skipped`). Each has `project`, `what` and `detail`; `harness status` prints the same ones as `project what: detail` (changed 2026-12-08, decision 17).
 - It carries counts, costs, a project slug and memory names only, the same as `harness status` (rule 2; ✅ `status.rs:13`).
 
 ### `harness proposals --json`
@@ -215,7 +217,7 @@ How v1 meets `.agent/rules/design.md`:
 
 **All colours, text styles, distances and icon names are in one file: `menubar/Sources/HarnessMenuBar/Tokens.swift`.** No view names a colour, font or number directly.
 
-- Colours are system colours only (`primary`, `secondary`, `green`, `orange`, `red`). The system swaps them for dark mode and for increased contrast, so there is one table, not two.
+- Colours are system colours only (`primary`, `secondary`, the accent colour, `green`, `orange`, `red`), and two fills made from `primary` at low opacity. The system swaps them for dark mode and for increased contrast, so there is one table, not two.
 - Text styles are system styles (`headline`, `body`, `caption`). ~~So they follow the person's text size.~~ Corrected 2026-12-07: ✅ they do not. The panel with 40 proposals drew the same pixels, 593 points tall, at `.dynamicTypeSize(.large)` and at `.accessibility5` in a throwaway test on macOS 26.7. ❓ Whether the Accessibility text-size setting reaches the app some other way was not tried, because it changes the owner's system setting. Larger text is therefore not a feature of the panel; display scaling and zoom still apply.
 - Icons are SF Symbols, which draw as template images in the menu bar.
 
@@ -277,6 +279,9 @@ All dated 2026-12-02. The owner's instruction of 2026-12-01 was to resolve each 
 | 13 | Where does the app's code go? | **`menubar/` at the repo root.** | It is not a crate, so `crates/` would be wrong. Plan Task 5 adds the row to `architecture.md` and the folder to `conventions.md`. |
 | 15 | What changes after the code review of 2026-12-02? (2 bugs, 10 risks; line numbers as of the review-fix commits) | **Time limits, independent refresh, a sign of stale data, links and long text checked in Rust, and a panel of bounded height.** (a) The app stops a `harness` command after 20 s (status, Pause, Resume) or 150 s (proposals), and reads its stdout and stderr at the same time (✅ `menubar/Sources/HarnessMenuBar/Harness.swift:82`, `:88`, `:135`). (b) The refresh loop starts status and proposals without waiting for either, and each has at most one call in flight (✅ `menubar/Sources/HarnessMenuBar/HarnessMenuBarApp.swift:29`, `:59`). (c) Each section says "as of HH:mm" (✅ `:184`). A status older than 2 minutes, or a failed status before GitHub has answered, shows the warning icon (✅ `:90`, `:111`). (d) `harness proposals` asks about each repo once (✅ `crates/harness-cli/src/commands/proposals.rs:80`), keeps a pull request only when its link is exactly `https://github.com/<owner>/<name>/pull/<number>`, compared without case, and reports the rest as one problem (✅ `:92`). It says why git could not read a checkout, and names a macOS permission refusal plainly (✅ `:46`). The app opens only `https` links on `github.com` (✅ `menubar/Sources/HarnessMenuBar/Harness.swift:41`). (e) `said`, each nightly line and each problem `detail` are cut in Rust, and `cut` replaces control characters with spaces (✅ `crates/harness-cli/src/commands/status.rs:14`, `crates/harness-cli/src/commands/proposals.rs:16`, `crates/harness-core/src/text.rs:6`). (f) The panel shows at most 8 proposals and then "and N more", at most 3 lines of any text someone else wrote, and is at most 600 pt tall: the report scrolls and the buttons stay (✅ `menubar/Sources/HarnessMenuBar/HarnessMenuBarApp.swift:142`, `:249`; `menubar/Sources/HarnessMenuBar/Tokens.swift:22`). A failed Pause or Resume keeps the last status and shows its error beside the button (✅ `menubar/Sources/HarnessMenuBar/HarnessMenuBarApp.swift:79`, `:148`). (g) `bundle.sh` takes no argument and stops while the app is running (✅ `menubar/bundle.sh:5`, `:9`). | A hung `harness` froze the panel with no sign of it, and a slow GitHub delayed status. A repo listed twice gave two rows with one id. An empty link made the whole list unreadable, and any link at all would have been opened on a click. Text of any length could push the buttons off the screen. The rules stay in Rust (decision 6). Two checks are in Swift because only the app can make them: how old its own data is, and a last look at a link at the moment of the click. The link rule is stricter than "starts with the repo's pull path" so that nothing can follow the number. |
 | 16 | Should the app check the `harness` it runs? (review finding 10) | **No. It runs the first `harness` in `~/.cargo/bin`, `/opt/homebrew/bin` or `/usr/local/bin`, or `HARNESS_BIN`, and trusts those folders.** | Anyone who can write to those folders, or set the app's environment, can already run code as this person. A check here would add code and protect nothing. |
+
+| 17 | Which nightly lines does status show? Reopens decision 14 (rule 8), 2026-12-08. | **The last run's lines, the most important first, up to six, as objects with `project`, `what` and `detail`.** | Decision 14 showed the last five lines of the log. ✅ A run writes its `effect` verdicts first and eight lines in all on the scratch repo (`~/.harness/logs/nightly.jsonl`, run of 2026-12-07), so the verdict on a merged change, the one line that answers "did it help", was never shown. The app needs `what` apart from the text to give the verdict its own place, and reading it out of a sentence in Swift would be a rule in Swift (decision 6). ✅ `crates/harness-cli/src/commands/slow.rs` (`recent_actions`), with a test that a verdict is not pushed out by the lines after it. |
+| 18 | How is the panel laid out? Reopens the line-by-line panel of §2 (rule 8), 2026-12-08. | **A heading with the state and a coloured mark; three tiles (queue, runs today with a bar against the daily cap, reported cost); the last run and warnings each with a mark; the nightly lines as in decision 17; each proposal as a card with the evidence line, the title, the kind as a tag and an arrow.** The words are the same as `harness status` (design principle 5); only the arrangement changed. | The owner asked on 2026-12-08 for a better-looking interface. The first panel was eleven lines of text of one weight, and the bookkeeping lines of the nightly run took as much room as the proposals. The new tokens are still system colours, text styles and SF Symbols, all in `Tokens.swift`; the fills are the text colour at low opacity, so light and dark still share one table. ✅ Checked in the running app in dark mode and by an off-screen render in light mode (`panel-live.png`, `panel.png`); every element has a spoken name (accessibility API walk, 0 unnamed). |
 
 ## 11. Probes run for this spec
 

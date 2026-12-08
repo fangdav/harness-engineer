@@ -1,0 +1,78 @@
+# Harness Engineer
+
+A background app for each teammate's laptop, plus one thin shared server.
+Together they give a repository's coding agents (Claude Code and Codex) a shared long-term memory, and they keep improving what those agents read about the repository from what happened in real sessions.
+
+It was built as the final project for Stanford CS 329M (Autumn 2026), Team 6.
+The report is [`docs/report/6.harness-engineer.pdf`](docs/report/6.harness-engineer.pdf).
+
+<img src="docs/plans/04-menubar-ui/panel.png" alt="The menu-bar panel: the daemon is running, three tiles for the queue, today's runs and their cost, the last run, the nightly run's verdict on a merged change, and one proposal waiting for review" width="360">
+
+## What it does
+
+| Step | When | What happens |
+|---|---|---|
+| **Capture** | During a session | Small hooks note that a Claude Code session happened. The transcript never leaves the laptop. |
+| **Adapt** (fast lane) | About 10 minutes after a session ends | The laptop condenses the transcript and runs a headless `claude -p` on it, which files the session's lessons as shared memories or replaces ones that are no longer true. |
+| **Recall** | At the start of every session | The agent gets a short, ranked block of team memories, and five MCP tools to search, read, write, update and archive them. |
+| **Optimize** (slow lane) | Nightly | Friction that came back in several sessions becomes a pull request on the repository's instruction files. Instructions that merged code made stale get a pull request that removes them. |
+| **Check** | 14 days after a merge | The nightly run compares how often the failure came back before and after, and opens a revert when the change did not help. |
+
+The menu-bar app shows all of it at a glance: whether the daemon is running, the queue, today's runs and cost, what the last nightly run decided, and the pull requests waiting for a person.
+
+## What we found
+
+- A later session repeated a planted failure in **0 of 30** runs when the lesson was in memory, against **6 of 10** without it.
+- The nightly step passed **72 of 72** held-out runs on its second attempt (68 of 72 on its first).
+- In 320 of our own sessions the same failure almost never came back, so the benefit on a real repository is not yet shown.
+
+The report gives the method, the limits of each number and what we would do next.
+The runners and result files are in [`evals/`](evals/).
+
+## Layout
+
+| Path | What is there |
+|---|---|
+| `crates/harness-core` | Shared types and pure logic: the transcript condenser, the secret scanner, ranking, the before-and-after verdict |
+| `crates/harness-server` | The shared server (axum, MCP, Postgres with pgvector). It makes no model calls and holds no transcripts |
+| `crates/harness-cli` | The `harness` command: setup, hooks, the daemon, the nightly run, `status` and `proposals` |
+| `menubar/` | The menu-bar app (Swift and SwiftUI, no dependencies). It only draws what `harness status --json` and `harness proposals --json` print |
+| `skills/slow-lane/` | The two skills the nightly run gives its engine |
+| `evals/` | Synthetic eval cases, runners, and dated results |
+| `docs/plans/` | One spec per sub-project with its decision log, the plans, and the change logs |
+| `docs/report/` | The final report (LaTeX and PDF) |
+
+## Build and test
+
+You need Rust (the version in `rust-toolchain.toml`), Docker for the test database, and Xcode's Swift for the menu-bar app.
+
+```sh
+docker compose up -d db            # Postgres with pgvector on port 5433
+cp .env.example .env               # DATABASE_URL for sqlx and the tests
+
+cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --workspace
+swift test --package-path menubar
+```
+
+All fixtures and eval cases are synthetic. No real session transcript or memory is in this repository.
+
+## Run it
+
+```sh
+cargo install --path crates/harness-cli      # installs `harness`
+harness setup --server https://your-server   # stores your key, registers MCP, installs hooks and the daemon
+harness init --project your-project          # in each repository; commit .harness/config.toml
+harness doctor                               # checks the whole setup
+
+sh menubar/bundle.sh                         # builds ~/Applications/Harness.app
+open ~/Applications/Harness.app
+```
+
+The server runs from `deploy/` (Docker Compose and Caddy) against any Postgres with pgvector.
+Its design is in [`docs/plans/01-thin-server-and-install/spec.md`](docs/plans/01-thin-server-and-install/spec.md).
+
+## Where to read more
+
+- The whole design and its decisions: [`docs/plans/00-architecture/spec.md`](docs/plans/00-architecture/spec.md)
+- The roadmap and the state of each sub-project: [`docs/plans/README.md`](docs/plans/README.md)
+- How agents work in this repository: [`AGENTS.md`](AGENTS.md)

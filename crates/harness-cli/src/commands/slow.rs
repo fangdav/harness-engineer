@@ -210,24 +210,62 @@ pub fn scheduled_nightly(
     done
 }
 
-/// The last `n` lines of nightly.jsonl as `project what: detail`, oldest first. Fingerprints
-/// are left out: they hold command text.
-pub fn recent_actions(home: &Home, n: usize) -> Vec<String> {
+/// One thing a nightly run did, as `harness status` shows it. The fingerprint is left out: it
+/// holds command text.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Recent {
+    pub project: String,
+    pub what: String,
+    pub detail: String,
+}
+
+impl Recent {
+    pub fn line(&self) -> String {
+        format!("{} {}: {}", self.project, self.what, self.detail)
+    }
+
+    /// What a person most needs to see comes first: what went wrong, then whether a merged
+    /// change helped, then what the run changed, then the bookkeeping.
+    fn rank(&self) -> u8 {
+        match self.what.as_str() {
+            "failed" => 0,
+            "effect" => 1,
+            "opened" | "merged" | "would open" => 2,
+            _ => 3,
+        }
+    }
+}
+
+/// Up to `n` things the last nightly run did, the most important first. A run writes all its
+/// lines with one time, so the last run is the lines that share the time of the last line. The
+/// last `n` lines of the file would not do: a run writes its verdicts first and more than `n`
+/// lines after them.
+pub fn recent_actions(home: &Home, n: usize) -> Vec<Recent> {
     let text = std::fs::read_to_string(home.logs_dir().join(NIGHTLY_LOG)).unwrap_or_default();
-    let lines: Vec<String> = text
+    let all: Vec<(Value, Recent)> = text
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .filter_map(|action| {
             let field = |name: &str| action[name].as_str().map(str::to_string);
-            Some(format!(
-                "{} {}: {}",
-                field("project")?,
-                field("what")?,
-                field("detail")?
-            ))
+            let recent = Recent {
+                project: field("project")?,
+                what: field("what")?,
+                detail: field("detail")?,
+            };
+            Some((action["at"].clone(), recent))
         })
         .collect();
-    lines[lines.len().saturating_sub(n)..].to_vec()
+    let Some((last_at, _)) = all.last() else {
+        return Vec::new();
+    };
+    let mut run: Vec<Recent> = all
+        .iter()
+        .filter(|(at, _)| at == last_at)
+        .map(|(_, recent)| recent.clone())
+        .collect();
+    run.sort_by_key(Recent::rank);
+    run.truncate(n);
+    run
 }
 
 /// What `harness slow-skills` prints: the exact text an eval pass is tied to (03 spec §6).
@@ -404,12 +442,12 @@ echo '{"type":"result","subtype":"success","is_error":false,"num_turns":2,"resul
     }
 
     #[test]
-    fn recent_actions_are_the_last_lines_without_fingerprints() {
+    fn recent_actions_are_the_last_run_with_its_verdict_first_and_no_fingerprints() {
         let dir = tempfile::tempdir().unwrap();
         let home = Home {
             root: dir.path().join("home"),
         };
-        assert_eq!(recent_actions(&home, 5), Vec::<String>::new());
+        assert_eq!(recent_actions(&home, 5), Vec::new());
         let mut log = state::log_file(&home, "nightly.jsonl").unwrap();
         for n in 1..=7 {
             let action = Action {
@@ -422,14 +460,53 @@ echo '{"type":"result","subtype":"success","is_error":false,"num_turns":2,"resul
             writeln!(log, "{}", serde_json::to_string(&action).unwrap()).unwrap();
         }
         writeln!(log, "not json").unwrap();
+        let lines =
+            |n| -> Vec<String> { recent_actions(&home, n).iter().map(Recent::line).collect() };
         assert_eq!(
-            recent_actions(&home, 2),
+            lines(2),
             [
-                "acme-shop skipped: in PR #6 (closed)",
-                "acme-shop skipped: in PR #7 (closed)"
+                "acme-shop skipped: in PR #1 (closed)",
+                "acme-shop skipped: in PR #2 (closed)"
             ]
         );
-        assert_eq!(recent_actions(&home, 50).len(), 7);
+        assert_eq!(lines(50).len(), 7);
+
+        // A later run: only its lines show, and the verdict is not pushed out by what follows it.
+        let later = |what: &'static str, detail: &str| Action {
+            at: "2026-12-03T03:00:00Z".parse().unwrap(),
+            project: "acme-shop".into(),
+            what,
+            fingerprint: String::new(),
+            detail: detail.into(),
+        };
+        for action in [
+            later(
+                "effect",
+                "#6: helped (before 3 of 5 sessions, after 0 of 10)",
+            ),
+            later(
+                "counts",
+                "agents-rule-add: 1 open, 1 merged, 0 closed unmerged, 0 reverted",
+            ),
+            later(
+                "scanned",
+                "path references: 2, missing: 2, removed by git: 1",
+            ),
+            later("skipped", "in PR #4 (merged)"),
+            later("opened", "https://github.com/acme/shop/pull/15"),
+            later("failed", "gh pr list: timeout"),
+        ] {
+            writeln!(log, "{}", serde_json::to_string(&action).unwrap()).unwrap();
+        }
+        assert_eq!(
+            lines(3),
+            [
+                "acme-shop failed: gh pr list: timeout",
+                "acme-shop effect: #6: helped (before 3 of 5 sessions, after 0 of 10)",
+                "acme-shop opened: https://github.com/acme/shop/pull/15"
+            ]
+        );
+        assert_eq!(lines(50).len(), 6);
     }
 
     const SMOKE: &str = concat!(

@@ -12,6 +12,13 @@ struct Status: Decodable, Equatable {
         let ok: Bool
         let said: String
     }
+    /// One thing the last nightly run did. `what` is the run's own word for it, such as
+    /// "effect" (whether a merged change helped), "opened", "merged", "failed" or "skipped".
+    struct Action: Decodable, Equatable {
+        let project: String
+        let what: String
+        let detail: String
+    }
     let daemon: Daemon
     let paused: Bool
     let waiting: Int
@@ -23,7 +30,7 @@ struct Status: Decodable, Equatable {
     let lastRun: LastRun?
     let warnings: [String]
     let nightlyLast: String?
-    let nightlyActions: [String]
+    let nightlyActions: [Action]
 }
 
 /// What `harness proposals --json` prints.

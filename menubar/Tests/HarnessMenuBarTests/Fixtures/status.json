@@ -14,6 +14,17 @@
     "said": "filed: orders-tests-need-db-feature"
   },
   "warnings": [],
-  "nightly_last": null,
-  "nightly_actions": []
+  "nightly_last": "2026-12-02",
+  "nightly_actions": [
+    {
+      "project": "acme-shop",
+      "what": "effect",
+      "detail": "#14: helped (before 3 of 5 sessions, after 0 of 10)"
+    },
+    {
+      "project": "acme-shop",
+      "what": "skipped",
+      "detail": "in PR #12 (closed)"
+    }
+  ]
 }

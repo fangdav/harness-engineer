@@ -142,6 +142,7 @@ struct Panel: View {
     @ObservedObject var model: Model
     @Environment(\.openURL) private var openURL
     @State private var reportHeight: CGFloat = 0
+    @State private var showsBookkeeping = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.section) {
@@ -156,11 +157,16 @@ struct Panel: View {
             .frame(height: min(reportHeight, Tokens.Space.reportMax))
             .onPreferenceChange(ReportHeight.self) { reportHeight = $0 }
             Divider()
-            HStack {
+            HStack(spacing: Tokens.Space.row) {
                 if let s = model.lastGood {
-                    Button(s.paused ? "Resume" : "Pause") {
+                    Button {
                         Task { await model.setPaused(!s.paused) }
+                    } label: {
+                        Label(s.paused ? "Resume" : "Pause", systemImage: s.paused ? Tokens.Icon.resume : Tokens.Icon.pause)
                     }
+                    .help(s.paused
+                        ? "Start filing lessons from queued sessions again."
+                        : "Stop starting runs. Sessions keep queuing, so nothing is lost.")
                 }
                 if let failed = model.actionFailed {
                     external(failed).font(Tokens.TextStyle.detail).foregroundStyle(Tokens.Colour.failure)
@@ -189,7 +195,9 @@ struct Panel: View {
     /// A line someone else wrote: shown as it is, never read as markdown, and never taller than
     /// a few lines.
     private func external(_ text: String) -> some View {
+        // Without the fixed height, a line beside a picture is cut to one line where three fit.
         Text(verbatim: text).lineLimit(Tokens.Limit.lines).multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func asOf(_ at: Date?, stale: Bool = false) -> some View {
@@ -199,48 +207,157 @@ struct Panel: View {
             .foregroundStyle(stale ? Tokens.Colour.failure : Tokens.Colour.quiet)
     }
 
+    /// A picture beside words that already say the same thing, so VoiceOver skips it.
+    private func mark(_ name: String, _ colour: Color) -> some View {
+        Image(systemName: name).foregroundStyle(colour)
+            .frame(width: Tokens.Space.mark).accessibilityHidden(true)
+    }
+
+    /// Something that went wrong, with the words someone else wrote for it.
+    private func trouble(_ text: String, _ colour: Color = Tokens.Colour.failure) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.row) {
+            mark(Tokens.Icon.failure, colour)
+            external(text).foregroundStyle(colour)
+        }
+    }
+
+    private func checking(_ text: String) -> some View {
+        HStack(spacing: Tokens.Space.row) {
+            ProgressView().controlSize(.small)
+            Text(text).foregroundStyle(Tokens.Colour.quiet)
+        }
+    }
+
+    /// One number with the word for it above, and below it either what it counts or, for a
+    /// number with a limit, how much of the limit is used.
+    private func tile(_ name: String, _ figure: String, _ unit: String, share: Double? = nil) -> some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.tight) {
+            Text(name).font(Tokens.TextStyle.label).foregroundStyle(Tokens.Colour.quiet)
+            Text(verbatim: figure).font(Tokens.TextStyle.figure).lineLimit(1).minimumScaleFactor(0.7)
+            // The bar takes the room of the line it replaces, so the three tiles stay one height.
+            Text(unit).font(Tokens.TextStyle.detail).foregroundStyle(Tokens.Colour.quiet)
+                .opacity(share == nil ? 1 : 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay {
+                    if let share {
+                        ProgressView(value: min(max(share, 0), 1))
+                            .tint(share >= 1 ? Tokens.Colour.warning : Tokens.Colour.accent)
+                    }
+                }
+        }
+        .padding(Tokens.Space.card)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(Tokens.Colour.fill, in: RoundedRectangle(cornerRadius: Tokens.Space.radius))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func heading(_ s: Status) -> some View {
+        let (icon, colour, title, more): (String, Color, String, String?) = switch s.daemon {
+        case .running: (Tokens.Icon.running, Tokens.Colour.ok, "Running", nil)
+        case .paused: (
+            Tokens.Icon.pausedFill, Tokens.Colour.quiet, "Paused",
+            "No runs start until you resume. Sessions keep queuing.")
+        case .notRunning: (
+            Tokens.Icon.failure, Tokens.Colour.failure, "Not running",
+            "Run `harness setup` in a terminal to start it.")
+        }
+        return VStack(alignment: .leading, spacing: Tokens.Space.tight) {
+            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.row) {
+                mark(icon, colour).font(Tokens.TextStyle.title)
+                Text(title).font(Tokens.TextStyle.title)
+                    .foregroundStyle(s.daemon == .notRunning ? Tokens.Colour.failure : Tokens.Colour.text)
+                Spacer()
+                asOf(model.statusAt, stale: Glance.isStale(model.statusAt, now: model.now))
+            }
+            if let more {
+                Text(more).font(Tokens.TextStyle.detail)
+                    .foregroundStyle(s.daemon == .notRunning ? Tokens.Colour.failure : Tokens.Colour.quiet)
+            }
+        }
+    }
+
     @ViewBuilder private var statusSection: some View {
         switch model.status {
         case nil:
-            Text("Checking…").foregroundStyle(Tokens.Colour.quiet)
+            checking("Checking…")
         case .failure(let failed):
-            external(failed.message).foregroundStyle(Tokens.Colour.failure)
+            trouble(failed.message)
             asOf(model.statusAt)
         case .success(let s):
-            VStack(alignment: .leading, spacing: Tokens.Space.tight) {
-                switch s.daemon {
-                case .running:
-                    Text("Running").font(Tokens.TextStyle.heading)
-                case .paused:
-                    Text("Paused").font(Tokens.TextStyle.heading)
-                    Text("No runs start until you resume. Sessions keep queuing.")
+            VStack(alignment: .leading, spacing: Tokens.Space.row) {
+                heading(s)
+                HStack(spacing: Tokens.Space.row) {
+                    tile("Queue", "\(s.waiting)", "waiting")
+                    tile(
+                        "Runs today", "\(s.runsToday) of \(s.dailyCap)", "runs",
+                        share: s.dailyCap > 0 ? Double(s.runsToday) / Double(s.dailyCap) : nil)
+                    tile("Cost today", "$\(String(format: "%.2f", s.costTodayUsd))", "reported")
+                }
+                if s.waiting > 0 {
+                    Text("\(s.due) due now, \(s.retrying) retrying after a failure")
                         .font(Tokens.TextStyle.detail).foregroundStyle(Tokens.Colour.quiet)
-                case .notRunning:
-                    Text("Not running").font(Tokens.TextStyle.heading).foregroundStyle(Tokens.Colour.failure)
-                    Text("Run `harness setup` in a terminal to start it.")
-                        .font(Tokens.TextStyle.detail).foregroundStyle(Tokens.Colour.failure)
                 }
-                asOf(model.statusAt, stale: Glance.isStale(model.statusAt, now: model.now))
-                Text(s.waiting == 0
-                    ? "Queue: 0 waiting"
-                    : "Queue: \(s.waiting) waiting (\(s.due) due now, \(s.retrying) retrying after a failure)")
-                Text("Today: \(s.runsToday) of \(s.dailyCap) runs, reported cost $\(String(format: "%.2f", s.costTodayUsd))")
                 if let last = s.lastRun {
-                    external("Last run: \(last.at.formatted(date: .abbreviated, time: .shortened)), \(last.project), \(last.ok ? "ok" : "failed")")
-                        .foregroundStyle(last.ok ? Tokens.Colour.text : Tokens.Colour.failure)
-                    external(last.said).font(Tokens.TextStyle.detail)
-                        .foregroundStyle(last.ok ? Tokens.Colour.quiet : Tokens.Colour.failure)
-                }
-                ForEach(Array(s.warnings.enumerated()), id: \.offset) { warning in
-                    external(warning.element).foregroundStyle(Tokens.Colour.warning)
-                }
-                if s.nightlyLast != nil || !s.nightlyActions.isEmpty {
-                    external(s.nightlyLast.map { "Nightly: last started by the daemon on \($0)" }
-                        ?? "Nightly: not started by the daemon yet")
-                    ForEach(Array(s.nightlyActions.enumerated()), id: \.offset) { action in
-                        external(action.element).font(Tokens.TextStyle.detail).foregroundStyle(Tokens.Colour.quiet)
+                    HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.row) {
+                        mark(
+                            last.ok ? Tokens.Icon.runOk : Tokens.Icon.runFailed,
+                            last.ok ? Tokens.Colour.ok : Tokens.Colour.failure)
+                        VStack(alignment: .leading, spacing: Tokens.Space.tight) {
+                            external("Last run: \(last.at.formatted(date: .abbreviated, time: .shortened)), \(last.project), \(last.ok ? "ok" : "failed")")
+                                .foregroundStyle(last.ok ? Tokens.Colour.text : Tokens.Colour.failure)
+                            external(last.said).font(Tokens.TextStyle.detail)
+                                .foregroundStyle(last.ok ? Tokens.Colour.quiet : Tokens.Colour.failure)
+                        }
                     }
                 }
+                ForEach(Array(s.warnings.enumerated()), id: \.offset) { warning in
+                    trouble(warning.element, Tokens.Colour.warning)
+                }
+                if s.nightlyLast != nil || !s.nightlyActions.isEmpty {
+                    nightly(s)
+                }
+            }
+        }
+    }
+
+    /// What the last nightly run did. What a person acts on is always shown; the bookkeeping
+    /// lines sit behind one click.
+    private func nightly(_ s: Status) -> some View {
+        let news = s.nightlyActions.filter { Tokens.Icon.nightly[$0.what] != nil }
+        let bookkeeping = s.nightlyActions.filter { Tokens.Icon.nightly[$0.what] == nil }
+        return VStack(alignment: .leading, spacing: Tokens.Space.tight) {
+            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.row) {
+                mark(Tokens.Icon.night, Tokens.Colour.quiet)
+                external(s.nightlyLast.map { "Nightly: last started by the daemon on \($0)" }
+                    ?? "Nightly: not started by the daemon yet")
+            }
+            ForEach(Array(news.enumerated()), id: \.offset) { row in
+                let action = row.element
+                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.row) {
+                    mark(
+                        Tokens.Icon.nightly[action.what] ?? Tokens.Icon.unknown,
+                        action.what == "failed" ? Tokens.Colour.failure : Tokens.Colour.accent)
+                    external("\(action.project) \(action.what): \(action.detail)")
+                        .font(Tokens.TextStyle.detail)
+                        .foregroundStyle(action.what == "failed" ? Tokens.Colour.failure : Tokens.Colour.text)
+                }
+                .padding(.leading, Tokens.Space.indent)
+            }
+            if !bookkeeping.isEmpty {
+                DisclosureGroup(isExpanded: $showsBookkeeping) {
+                    VStack(alignment: .leading, spacing: Tokens.Space.tight) {
+                        ForEach(Array(bookkeeping.enumerated()), id: \.offset) { row in
+                            external("\(row.element.project) \(row.element.what): \(row.element.detail)")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, Tokens.Space.tight)
+                } label: {
+                    Text(bookkeeping.count == 1 ? "1 more line" : "\(bookkeeping.count) more lines")
+                }
+                .font(Tokens.TextStyle.detail)
+                .foregroundStyle(Tokens.Colour.quiet)
+                .padding(.leading, Tokens.Space.indent)
             }
         }
     }
@@ -248,34 +365,24 @@ struct Panel: View {
     @ViewBuilder private var proposalsSection: some View {
         switch model.proposals {
         case nil:
-            Text("Checking GitHub…").foregroundStyle(Tokens.Colour.quiet)
+            checking("Checking GitHub…")
         case .failure(let failed):
-            external(failed.message).foregroundStyle(Tokens.Colour.failure)
+            trouble(failed.message)
             asOf(model.proposalsAt)
         case .success(let p):
             VStack(alignment: .leading, spacing: Tokens.Space.row) {
-                Text(p.proposals.isEmpty ? "No proposals waiting" : "Proposals waiting for review (\(p.proposals.count))")
-                    .font(Tokens.TextStyle.heading)
-                asOf(model.proposalsAt)
+                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.row) {
+                    Text(p.proposals.isEmpty ? "No proposals waiting" : "Proposals waiting for review (\(p.proposals.count))")
+                        .font(Tokens.TextStyle.heading)
+                    Spacer()
+                    asOf(model.proposalsAt)
+                }
+                if p.proposals.isEmpty && p.problems.isEmpty {
+                    Text("Harness opens a pull request when the same friction comes back in several sessions.")
+                        .font(Tokens.TextStyle.detail).foregroundStyle(Tokens.Colour.quiet)
+                }
                 ForEach(Array(p.proposals.prefix(Tokens.Limit.proposals).enumerated()), id: \.offset) { row in
-                    let proposal = row.element
-                    Button {
-                        if let link = proposal.link { openURL(link) }
-                    } label: {
-                        VStack(alignment: .leading, spacing: Tokens.Space.tight) {
-                            external(proposal.sessions == 0
-                                ? "\(proposal.repo) #\(proposal.number)"
-                                : "Seen in \(proposal.sessions) sessions · \(proposal.repo) #\(proposal.number)")
-                                .font(Tokens.TextStyle.detail).foregroundStyle(Tokens.Colour.quiet)
-                            external(proposal.title)
-                            external(proposal.kind).font(Tokens.TextStyle.detail).foregroundStyle(Tokens.Colour.quiet)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Open pull request \(proposal.number) of \(proposal.repo): \(proposal.title)")
-                    .help("Open the pull request. Its page shows the evidence and how to undo it.")
+                    ProposalRow(proposal: row.element) { openURL($0) }
                 }
                 if p.proposals.count > Tokens.Limit.proposals {
                     Text("and \(p.proposals.count - Tokens.Limit.proposals) more")
@@ -286,11 +393,56 @@ struct Panel: View {
                 }
                 ForEach(Array(p.problems.enumerated()), id: \.offset) { row in
                     let problem = row.element
-                    external(problem.repo.isEmpty ? problem.detail : "\(problem.repo): \(problem.detail)")
-                        .foregroundStyle(Tokens.Colour.failure)
+                    trouble(problem.repo.isEmpty ? problem.detail : "\(problem.repo): \(problem.detail)")
                 }
             }
         }
+    }
+}
+
+/// One pull request: why it was made, then what it does, in the order its own page uses.
+private struct ProposalRow: View {
+    let proposal: Proposals.Proposal
+    let open: (URL) -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button {
+            if let link = proposal.link { open(link) }
+        } label: {
+            HStack(alignment: .center, spacing: Tokens.Space.row) {
+                VStack(alignment: .leading, spacing: Tokens.Space.tight) {
+                    line(proposal.sessions == 0
+                        ? "\(proposal.repo) #\(proposal.number)"
+                        : "Seen in \(proposal.sessions) sessions · \(proposal.repo) #\(proposal.number)")
+                        .font(Tokens.TextStyle.detail).foregroundStyle(Tokens.Colour.quiet)
+                    line(proposal.title)
+                    line(proposal.kind)
+                        .font(Tokens.TextStyle.label)
+                        .padding(.horizontal, Tokens.Space.row)
+                        .padding(.vertical, Tokens.Space.hair)
+                        .background(Tokens.Colour.fill, in: Capsule())
+                        .foregroundStyle(Tokens.Colour.quiet)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: Tokens.Icon.open)
+                    .foregroundStyle(hovered ? Tokens.Colour.accent : Tokens.Colour.quiet)
+                    .accessibilityHidden(true)
+            }
+            .padding(Tokens.Space.card)
+            .background(
+                hovered ? Tokens.Colour.hover : Tokens.Colour.fill,
+                in: RoundedRectangle(cornerRadius: Tokens.Space.radius))
+            .contentShape(RoundedRectangle(cornerRadius: Tokens.Space.radius))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .accessibilityLabel("Open pull request \(proposal.number) of \(proposal.repo): \(proposal.title)")
+        .help("Open the pull request. Its page shows the evidence and how to undo it.")
+    }
+
+    private func line(_ text: String) -> some View {
+        Text(verbatim: text).lineLimit(Tokens.Limit.lines).multilineTextAlignment(.leading)
     }
 }
 

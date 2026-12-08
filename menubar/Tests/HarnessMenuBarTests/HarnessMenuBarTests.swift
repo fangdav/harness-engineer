@@ -74,8 +74,9 @@ final class HarnessMenuBarTests: XCTestCase {
         XCTAssertEqual(s.lastRun?.said, "filed: orders-tests-need-db-feature")
         XCTAssertEqual(s.lastRun?.at, Date(timeIntervalSince1970: 1_796_206_440))
         XCTAssertEqual(s.warnings, [])
-        XCTAssertNil(s.nightlyLast)
-        XCTAssertEqual(s.nightlyActions, [])
+        XCTAssertEqual(s.nightlyLast, "2026-12-02")
+        XCTAssertEqual(s.nightlyActions.map(\.what), ["effect", "skipped"])
+        XCTAssertEqual(s.nightlyActions.first?.detail, "#14: helped (before 3 of 5 sessions, after 0 of 10)")
     }
 
     func test_proposals_decode_what_the_cli_prints() throws {
@@ -266,7 +267,7 @@ final class HarnessMenuBarTests: XCTestCase {
         await few.refreshProposals()
         let short = panelHeight(few, picture: "few")
         XCTAssertGreaterThan(short, 150)
-        XCTAssertLessThan(short, 400, "a short report is not padded out to the full height")
+        XCTAssertLessThan(short, Tokens.Space.reportMax, "a short report is not padded out to the full height")
 
         let long = String(repeating: "A very long title that somebody pushed. ", count: 5)
         let many = Model(env: try fakeHarness("proposals) cat '\(try manyProposals(40, title: long))' ;;").env)

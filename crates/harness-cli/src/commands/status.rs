@@ -9,7 +9,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use harness_core::text::cut;
 
 const TRIPWIRE_WINDOW: usize = 10;
-const NIGHTLY_ACTIONS: usize = 5;
+const NIGHTLY_ACTIONS: usize = 6;
 /// A model's reply and a nightly log line are as long as their writer made them.
 const LINE_CHARS: usize = 200;
 const TRIPWIRE_WARNING: &str = "condensed output is far smaller than usual; run `harness doctor`";
@@ -30,8 +30,8 @@ pub struct Status {
     pub tripwire: bool,
     /// The local date of the last nightly run the daemon started.
     pub nightly_last: Option<NaiveDate>,
-    /// The last few things any nightly run did, oldest first.
-    pub nightly_actions: Vec<String>,
+    /// What the last nightly run did, the most important first.
+    pub nightly_actions: Vec<slow::Recent>,
 }
 
 pub fn gather(home: &Home, now: DateTime<Utc>, run: &mut Runner<'_>) -> anyhow::Result<Status> {
@@ -76,8 +76,12 @@ pub fn gather(home: &Home, now: DateTime<Utc>, run: &mut Runner<'_>) -> anyhow::
         tripwire: runs.iter().rev().take(TRIPWIRE_WINDOW).any(|r| r.tripwire),
         nightly_last: state::nightly_last(home),
         nightly_actions: slow::recent_actions(home, NIGHTLY_ACTIONS)
-            .iter()
-            .map(|line| cut(line, LINE_CHARS))
+            .into_iter()
+            .map(|action| slow::Recent {
+                project: cut(&action.project, LINE_CHARS),
+                what: cut(&action.what, LINE_CHARS),
+                detail: cut(&action.detail, LINE_CHARS),
+            })
             .collect(),
     })
 }
@@ -117,7 +121,7 @@ pub fn render(s: &Status) -> String {
             None => "nightly    not started by the daemon yet\n".to_string(),
         });
         for action in &s.nightly_actions {
-            out.push_str(&format!("           {action}\n"));
+            out.push_str(&format!("           {}\n", action.line()));
         }
     }
     out
@@ -192,8 +196,22 @@ mod tests {
                 "filed: orders-tests-need-db-feature".into(),
             )),
             tripwire: false,
-            nightly_last: None,
-            nightly_actions: vec![],
+            nightly_last: Some("2026-12-02".parse().unwrap()),
+            nightly_actions: vec![
+                action(
+                    "effect",
+                    "#14: helped (before 3 of 5 sessions, after 0 of 10)",
+                ),
+                action("skipped", "in PR #12 (closed)"),
+            ],
+        }
+    }
+
+    fn action(what: &str, detail: &str) -> slow::Recent {
+        slow::Recent {
+            project: "acme-shop".into(),
+            what: what.into(),
+            detail: detail.into(),
         }
     }
 
@@ -224,8 +242,8 @@ mod tests {
                 false,
                 "HTTP 403".into(),
             )),
-            nightly_last: Some("2026-12-02".parse().unwrap()),
-            nightly_actions: vec!["acme-shop skipped: in PR #12 (closed)".into()],
+            nightly_last: None,
+            nightly_actions: vec![],
             ..status()
         });
         assert_eq!(
@@ -241,8 +259,8 @@ mod tests {
                 "cost_today_usd": 0.42,
                 "last_run": {"at": "2026-12-02T10:14:00Z", "project": "acme-shop", "ok": false, "said": "HTTP 403"},
                 "warnings": ["condensed output is far smaller than usual; run `harness doctor`"],
-                "nightly_last": "2026-12-02",
-                "nightly_actions": ["acme-shop skipped: in PR #12 (closed)"],
+                "nightly_last": null,
+                "nightly_actions": [],
             })
         );
         let never = json(&Status {
@@ -257,8 +275,8 @@ mod tests {
         let with = render(&Status {
             nightly_last: Some("2026-12-02".parse().unwrap()),
             nightly_actions: vec![
-                "acme-shop skipped: in PR #12 (closed)".into(),
-                "acme-shop opened: https://github.com/acme/shop/pull/15".into(),
+                action("skipped", "in PR #12 (closed)"),
+                action("opened", "https://github.com/acme/shop/pull/15"),
             ],
             ..status()
         });
@@ -271,7 +289,8 @@ mod tests {
             "{with}"
         );
         let by_hand = render(&Status {
-            nightly_actions: vec!["acme-shop skipped: no eligible kind".into()],
+            nightly_last: None,
+            nightly_actions: vec![action("skipped", "no eligible kind")],
             ..status()
         });
         assert!(
@@ -289,7 +308,10 @@ mod tests {
             "daemon     running\n\
              queue      2 waiting (1 due now, 1 retrying after a failure)\n\
              today      3 of 20 runs, reported cost $0.42\n\
-             last run   2026-12-02 10:14 UTC  acme-shop  ok  filed: orders-tests-need-db-feature\n"
+             last run   2026-12-02 10:14 UTC  acme-shop  ok  filed: orders-tests-need-db-feature\n\
+             nightly    last started by the daemon on 2026-12-02\n           \
+             acme-shop effect: #14: helped (before 3 of 5 sessions, after 0 of 10)\n           \
+             acme-shop skipped: in PR #12 (closed)\n"
         );
     }
 
@@ -312,6 +334,8 @@ mod tests {
             runs_today: 0,
             cost_today_usd: 0.0,
             last_run: None,
+            nightly_last: None,
+            nightly_actions: vec![],
             ..status()
         });
         assert_eq!(
@@ -322,6 +346,8 @@ mod tests {
         );
         let tripped = render(&Status {
             tripwire: true,
+            nightly_last: None,
+            nightly_actions: vec![],
             last_run: Some((
                 "2026-12-02T10:14:00Z".parse().unwrap(),
                 "acme-shop".into(),
@@ -463,7 +489,7 @@ mod tests {
                 )),
                 tripwire: true,
                 nightly_last: Some("2026-12-01".parse().unwrap()),
-                nightly_actions: vec!["acme-shop skipped: no eligible kind".into()],
+                nightly_actions: vec![action("skipped", "no eligible kind")],
             }
         );
     }
@@ -499,7 +525,7 @@ mod tests {
         assert_eq!(said, format!("filed:  [31ma{}", "x".repeat(187)));
         assert_eq!(
             got.nightly_actions,
-            [format!("acme-shop skipped:  ]0;title {}", "y".repeat(171))]
+            [action("skipped", &format!(" ]0;title {}", "y".repeat(190)))]
         );
     }
 }
