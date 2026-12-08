@@ -75,11 +75,11 @@ These came out of design discussion. The user explicitly deferred them, so they 
 
 ```
 harness-cli (laptop)                         harness-server (AWS)
- ├─ commands/  setup, init, doctor, search,   ├─ http/v1/ + mcp/   (thin, async)
+ ├─ commands/  setup, init, doctor, search,   ├─ http/v1.rs + mcp.rs (thin, async)
  │             import, status, pause,         ├─ domain/           (use cases; take Scope)
- │             proposals                      │
- ├─ hooks/     session-start, end (shim)      └─ adapters/         (db, embed)
- ├─ daemon/    queue, debounce, scheduler
+ │             proposals, hook (shim)         ├─ adapters/         (db, embed)
+ ├─ daemon/    queue, debounce, fast lane     └─ admin.rs          (`harness-server admin …`)
+ ├─ slow_lane/ the nightly run
  └─ adapters/  engine, git, github  (+ client.rs: HTTP to the server)
             └──────────────┬──────────────────────┘
                      harness-core   types, condenser, secret scanner, link parser,
@@ -97,12 +97,12 @@ Decision/IO split: every parser, ranker, scanner, merger and the **transcript co
 |---|---|
 | A shared type or enum used by server and CLI | `crates/harness-core/src/` |
 | Pure logic (parsing, scoring, scanning, merging, condensing) | `crates/harness-core/src/` |
-| A new MCP tool | `crates/harness-server/src/mcp/` (args struct) + `domain/` (logic) |
-| A REST route for hooks or the CLI | `crates/harness-server/src/http/v1/` |
+| A new MCP tool | `crates/harness-server/src/mcp.rs` (args struct) + `domain/` (logic) |
+| A REST route for hooks or the CLI | `crates/harness-server/src/http/v1.rs` |
 | A query | the server's `db` adapter, using `sqlx::query!` |
 | A schema change | a new file in `migrations/`; never edit an applied migration |
 | A teammate-facing command | `crates/harness-cli/src/commands/` |
-| Daemon behavior (queue, scheduling, engine runs) | `crates/harness-cli/src/daemon/` |
+| Daemon behavior (queue, scheduling, engine runs) | `crates/harness-cli/src/daemon/`; the nightly run → `crates/harness-cli/src/slow_lane/` |
 | A menu-bar view | `menubar/Sources/HarnessMenuBar/`; anything it needs to know → a `--json` output of the CLI, never logic in Swift |
 | A design for a sub-project | `docs/plans/NN-feature/spec.md` |
 | An experiment plan (e.g. an ablation) | `docs/plans/NN-feature/<name>.md` |

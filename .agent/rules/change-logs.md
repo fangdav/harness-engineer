@@ -22,7 +22,7 @@ Autonomous runs and multi-session changes leave scattered trails across commits,
 # <Title> — YYYY-MM-DD
 
 ## What changed
-- <bullet per change, linking the file: [crates/harness-server/src/scope.rs](../../../crates/harness-server/src/scope.rs)>
+- <bullet per change, linking the file: [crates/harness-server/src/domain/mod.rs](../../../crates/harness-server/src/domain/mod.rs)>
 
 ## Where it runs
 <local only | AWS server | teammate machines via installer | CI>

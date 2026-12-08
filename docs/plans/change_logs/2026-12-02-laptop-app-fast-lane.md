@@ -15,7 +15,7 @@ Builds sub-project 02 from `docs/plans/02-laptop-app-fast-lane/plan.md` (Tasks 1
 
 ## What changed
 
-- Hook: `harness hook end` queues a finished session, only in opted-in repos ([hook.rs](../../../crates/harness-cli/src/hook.rs)).
+- Hook: `harness hook end` queues a finished session, only in opted-in repos ([hook.rs](../../../crates/harness-cli/src/commands/hook.rs), moved there since).
 - Daemon: queue, debounce, per-repo batching, retries with a maximum, pause, single-instance lock ([daemon/](../../../crates/harness-cli/src/daemon/)).
 - Condenser: pure function in `harness-core` ([condenser.rs](../../../crates/harness-core/src/condenser.rs)).
 - Engine runner: the isolation recipe around `claude -p`, own process group, protocol-only run log ([engine.rs](../../../crates/harness-cli/src/adapters/engine.rs)).
