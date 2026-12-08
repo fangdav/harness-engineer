@@ -61,6 +61,23 @@ pub fn scan(text: &str) -> Vec<Finding> {
         .collect()
 }
 
+/// `text` with each line that looks like a secret replaced by a note of what was there.
+pub fn redact(text: &str) -> String {
+    let found = scan(text);
+    if found.is_empty() {
+        return text.to_string();
+    }
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    for f in found {
+        lines[f.line - 1] = format!("[line removed: it looked like a {}]", f.kind);
+    }
+    let mut out = lines.join("\n");
+    if text.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
 pub fn describe(findings: &[Finding], field: &str) -> String {
     findings
         .iter()
@@ -256,5 +273,17 @@ mod tests {
                 .is_empty()
         );
         assert!(scan("Set the token budget to 5000 tokens per session.").is_empty());
+    }
+
+    #[test]
+    fn redact_replaces_only_the_lines_that_look_like_a_secret() {
+        let key = format!("hk_{}", "a".repeat(64));
+        let text = format!("ran cat credentials\n{key}\nthen the tests passed\n");
+        assert_eq!(
+            redact(&text),
+            "ran cat credentials\n[line removed: it looked like a harness API key]\nthen the tests passed\n"
+        );
+        assert!(scan(&redact(&text)).is_empty());
+        assert_eq!(redact("nothing here\nor here"), "nothing here\nor here");
     }
 }

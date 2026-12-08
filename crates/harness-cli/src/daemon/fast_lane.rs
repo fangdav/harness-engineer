@@ -6,6 +6,7 @@ use crate::{
 use chrono::{DateTime, Utc};
 use harness_core::{
     condenser::{self, CondenserConfig},
+    secrets,
     signals::{self, Signal},
 };
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -37,7 +38,8 @@ pub fn prepare(
     let parsed = condenser::parse(&bytes[start..]);
     Ok(Some(Prepared {
         item: item.clone(),
-        text: condenser::render(&parsed, cfg),
+        // A key that a tool printed in the session must not ride along to the engine.
+        text: secrets::redact(&condenser::render(&parsed, cfg)),
         raw_bytes: parsed.consumed as u64,
         new_offset: (start + parsed.consumed) as u64,
         user_prompts: parsed.user_prompts,
@@ -173,6 +175,23 @@ mod tests {
         state::set_offset(&home, &item.session_id, len + 500).unwrap();
         let restarted = prepare(&home, &item, &cfg).unwrap().unwrap();
         assert_eq!((restarted.new_offset, restarted.user_prompts), (len, 2));
+    }
+
+    #[test]
+    fn prepare_takes_out_a_line_that_looks_like_a_secret() {
+        let (dir, home) = temp_home();
+        let transcript = dir.path().join("11111111-aaaa.jsonl");
+        let key = format!("hk_{}", "a".repeat(64));
+        let lines = user("the port is 5433") + &user(&format!("my key is {key}"));
+        std::fs::write(&transcript, lines).unwrap();
+        let p = prepare(&home, &item_for(&transcript), &CondenserConfig::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            p.text,
+            "[you] the port is 5433\n[line removed: it looked like a harness API key]\n"
+        );
+        assert_eq!(p.user_prompts, 2, "the prompt still counts");
     }
 
     #[test]
