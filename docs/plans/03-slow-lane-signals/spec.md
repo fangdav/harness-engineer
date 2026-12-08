@@ -127,7 +127,7 @@ A run that fails any check opens no PR. The clone is thrown away and the failure
 
 ### The skills
 
-Two markdown files, kept in this repo under `skills/slow-lane/` and compiled into the `harness` binary with `include_str!`, the same way as the fast-lane prompt (✅ `crates/harness-cli/src/adapters/engine.rs:20`).
+Two markdown files, kept in this repo under `skills/slow-lane/` and compiled into the `harness` binary with `include_str!`, the same way as the fast-lane prompt (✅ `crates/harness-cli/src/adapters/engine.rs:21`).
 
 | Skill | Job | Kinds it can produce |
 |---|---|---|
@@ -214,7 +214,7 @@ summary: <two or three plain sentences>
 
 or the single line `no change: <reason>`. Reasons for `propose`: `no-known-fix`, `already-covered`, `not-repo-specific`, `rejected-before`, `out-of-lane`. For `find-stale`: `still-true`, `needs-edit`, `not-an-instruction`. Anything else is a failed run.
 
-**Reading the output** uses the fast lane's parser unchanged (✅ `crates/harness-cli/src/adapters/engine.rs:261`).
+**Reading the output** uses the fast lane's parser unchanged (✅ `crates/harness-cli/src/adapters/engine.rs:262`).
 
 ## 8. The nightly run
 
@@ -332,7 +332,7 @@ hour = 2                               # local hour after which the daily run ma
 | Needs | State on 2026-12-02 |
 |---|---|
 | The condenser, `fast_lane::prepare`, the pass | ✅ Built (`crates/harness-core/src/condenser.rs:110`, `crates/harness-cli/src/daemon/fast_lane.rs:29`, `crates/harness-cli/src/daemon/pass.rs:138`) |
-| The engine runner and its fake `claude` | ✅ Built (`crates/harness-cli/src/adapters/engine.rs:314`, `:413`) |
+| The engine runner and its fake `claude` | ✅ Built (`crates/harness-cli/src/adapters/engine.rs:315`, `:423`) |
 | `harness pause`, `settings::save` keeping other keys, the LaunchAgent | Not built: 02 plan Tasks 7 and 8. Plan Task 9 here waits for them. |
 
 ## 14. Decision log

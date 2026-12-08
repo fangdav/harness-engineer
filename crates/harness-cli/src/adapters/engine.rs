@@ -23,6 +23,7 @@ pub const TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const ALLOWED_TOOLS: &str =
     "mcp__harness__memory_search,mcp__harness__memory_get,mcp__harness__memory_write";
 const OUTPUT_FILE: &str = "engine-output.json";
+const STDERR_FILE: &str = "engine-stderr.txt";
 const UNAVAILABLE: &str = "memory unavailable";
 const LINE_CHARS: usize = 200;
 const NAME_CHARS: usize = 80;
@@ -353,6 +354,7 @@ struct Spawn<'a> {
 
 fn spawn(run: &Spawn) -> anyhow::Result<EngineResult> {
     let out_path = run.work_dir.join(OUTPUT_FILE);
+    let err_path = run.work_dir.join(STDERR_FILE);
     // Stdout goes to a file, not a pipe: a pipe fills up while we wait and the child would stall.
     let mut child = Command::new(run.claude_path)
         .args(&run.args)
@@ -366,26 +368,34 @@ fn spawn(run: &Spawn) -> anyhow::Result<EngineResult> {
         )
         .stdin(Stdio::null())
         .stdout(File::create(&out_path)?)
-        .stderr(run.stderr.try_clone()?)
+        .stderr(File::create(&err_path)?)
         .process_group(0)
         .spawn()
         .with_context(|| format!("could not start {}", run.claude_path.display()))?;
     let deadline = Instant::now() + run.timeout;
-    let status = loop {
+    let ended = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status,
+            Ok(Some(status)) => break Ok(status),
             Ok(None) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(100));
             }
             Ok(None) => {
                 kill_group(&mut child);
-                return Ok(EngineResult::failed("timeout"));
+                break Err("timeout");
             }
             Err(_) => {
                 kill_group(&mut child);
-                return Ok(EngineResult::failed("wait_failed"));
+                break Err("wait_failed");
             }
         }
+    };
+    // What the engine wrote to stderr may quote what it read, so it reaches the log through the scanner.
+    let said = std::fs::read(&err_path).unwrap_or_default();
+    let said = secrets::redact(&String::from_utf8_lossy(&said));
+    let _ = std::io::Write::write_all(&mut &*run.stderr, said.as_bytes());
+    let status = match ended {
+        Ok(status) => status,
+        Err(why) => return Ok(EngineResult::failed(why)),
     };
     let stdout = std::fs::read_to_string(&out_path).unwrap_or_default();
     let Some(mut result) = parse_output_keeping(&stdout, run.keep) else {
@@ -869,6 +879,26 @@ mod tests {
         let out = run_with(&slow, work.path(), Duration::from_millis(300));
         assert_eq!((out.ok(), out.subtype.as_str()), (false, "timeout"));
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn what_the_engine_writes_to_stderr_reaches_the_log_without_a_secret() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let key = format!("hk_{}", "a".repeat(64));
+        let noisy = script(
+            dir.path(),
+            &format!("echo 'warning: slow start' >&2\necho 'could not parse {key}' >&2"),
+        );
+        let out = run_with(&noisy, work.path(), Duration::from_secs(10));
+        assert_eq!(
+            out.subtype, "no_result",
+            "the log is written on a bad end too"
+        );
+        assert_eq!(
+            std::fs::read_to_string(work.path().join("stderr.log")).unwrap(),
+            "warning: slow start\n[line removed: it looked like a harness API key]\n"
+        );
     }
 
     #[test]
