@@ -20,7 +20,8 @@ static PATTERNS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
         ("Google API key", r"\bAIza[0-9A-Za-z_-]{35}\b"),
         ("Voyage API key", r"\bpa-[A-Za-z0-9_-]{30,}"),
         ("JSON web token", r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{10,}"),
-        ("harness API key", r"\bhk_[0-9a-f]{64}\b"),
+        // No word break after it: a key printed with no newline runs into the next word.
+        ("harness API key", r"\bhk_[0-9a-f]{64}"),
         ("database URL with password", r"postgres(?:ql)?://[^:\s/]+:[^@\s]+@"),
         // The user name may be empty (`redis://:password@host`); a port is followed by `/`, `?` or `#`.
         ("URL with password", r"(?i)\b[a-z][a-z0-9+.-]*://[^:\s/@?#]*:[^@\s/?#]+@"),
@@ -284,6 +285,10 @@ mod tests {
             "ran cat credentials\n[line removed: it looked like a harness API key]\nthen the tests passed\n"
         );
         assert!(scan(&redact(&text)).is_empty());
+        assert_eq!(
+            redact(&format!("{key}total 16")),
+            "[line removed: it looked like a harness API key]"
+        );
         assert_eq!(redact("nothing here\nor here"), "nothing here\nor here");
     }
 }
