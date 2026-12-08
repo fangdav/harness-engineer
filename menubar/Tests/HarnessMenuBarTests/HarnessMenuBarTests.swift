@@ -211,6 +211,9 @@ final class HarnessMenuBarTests: XCTestCase {
     @MainActor
     func test_a_slow_github_does_not_hold_back_status() async throws {
         let (env, calls) = try fakeHarness("proposals) sleep 3 ;;")
+        // macOS can take over half a second to start a script it has not seen; that first start
+        // must not come out of the time measured below.
+        _ = try Harness.run(["status"], env: env)
         let model = Model(env: env)
         let loop = Task { await model.keepFresh(every: 0.2) }
         try await Task.sleep(nanoseconds: 1_500_000_000)
