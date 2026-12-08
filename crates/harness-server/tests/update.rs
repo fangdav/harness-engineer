@@ -558,3 +558,49 @@ async fn a_team_memory_is_updated_through_team_and_the_error_says_so(db: PgPool)
     .unwrap();
     assert_eq!(revision, 2);
 }
+
+/// Refusing the second write would tell its author that someone holds a private memory of that
+/// name. So it is taken, and the name then means the project's memory for everyone.
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_project_memory_may_take_a_name_someone_holds_privately(db: PgPool) {
+    let s = common::seed(db).await;
+    let a = s.scope(&s.alice, "acme-shop").await;
+    let b = s.scope(&s.bob, "acme-shop").await;
+    let mut private = input("deploy-notes", "alice's own");
+    private.visibility = Visibility::Private;
+    memories::write(&s.state, &a, &s.alice, private)
+        .await
+        .unwrap();
+    memories::write(&s.state, &b, &s.bob, input("deploy-notes", "the team's"))
+        .await
+        .unwrap();
+    let seen = memories::get(&s.state, &a, &s.alice, "deploy-notes")
+        .await
+        .unwrap();
+    assert_eq!(seen.body, "the team's");
+    memories::update(
+        &s.state,
+        &a,
+        &s.alice,
+        upd("deploy-notes", 1, "alice edits"),
+    )
+    .await
+    .unwrap();
+    let after = memories::get(&s.state, &b, &s.bob, "deploy-notes")
+        .await
+        .unwrap();
+    assert_eq!(
+        after.body, "alice edits",
+        "the edit went to the project's memory"
+    );
+    let kept: i64 = sqlx::query_scalar(
+        "select count(*) from harness.memories where name = 'deploy-notes' and visibility = 'private' and body = 'alice''s own' and archived_at is null",
+    )
+    .fetch_one(&s.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        kept, 1,
+        "the private memory is untouched, though no longer reachable by name"
+    );
+}
