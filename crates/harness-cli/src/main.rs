@@ -331,7 +331,9 @@ async fn main() -> anyhow::Result<()> {
         }
         Cmd::Pause => {
             commands::status::pause(&home)?;
-            println!("paused: no engine runs until `harness resume`. Hooks keep queuing sessions.");
+            println!(
+                "paused: no lessons are filed and no nightly run starts until `harness resume`. Sessions keep queuing."
+            );
         }
         Cmd::Resume => {
             commands::status::resume(&home)?;

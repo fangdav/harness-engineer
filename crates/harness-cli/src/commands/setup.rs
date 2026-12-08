@@ -260,25 +260,25 @@ pub async fn setup(
     match settings::find_on_path("claude", &opts.path_var) {
         Some(path) => {
             settings::set_claude_path(home, &path)?;
-            done.push(format!("fast lane will use {}", path.display()));
+            done.push(format!("the daemon will use {}", path.display()));
         }
         None => done.push(
-            "claude not found on PATH: install Claude Code and re-run setup (the fast lane stays off)"
+            "claude not found on PATH: install Claude Code and re-run setup (no lessons are filed until then)"
                 .into(),
         ),
     }
     if let Some(proxy) = &opts.proxy {
         settings::set_proxy(home, proxy)?;
         done.push(format!(
-            "fast lane will reach Claude through the proxy at {}",
+            "the daemon will reach Claude through the proxy at {}",
             settings::proxy_host(proxy)
         ));
     }
     if opts.install_agent {
         // A LaunchAgent that will not load must not stop the rest of setup; doctor reports it below.
         done.push(match launchd::install(home, &opts.harness_bin, run) {
-            Ok(()) => "installed the fast-lane LaunchAgent".into(),
-            Err(e) => format!("could not load the fast-lane LaunchAgent: {e}"),
+            Ok(()) => "installed the daemon's LaunchAgent".into(),
+            Err(e) => format!("could not load the daemon's LaunchAgent: {e}"),
         });
     } else {
         done.push("no LaunchAgent on this system: run `harness daemon` yourself".into());
@@ -374,8 +374,8 @@ mod tests {
         let claude_bin = dir.path().join("bin/claude");
         for line in [
             "installed Claude Code hooks: SessionStart, Stop, SessionEnd".to_string(),
-            format!("fast lane will use {}", claude_bin.display()),
-            "installed the fast-lane LaunchAgent".to_string(),
+            format!("the daemon will use {}", claude_bin.display()),
+            "installed the daemon's LaunchAgent".to_string(),
         ] {
             assert!(done.contains(&line), "{line}: {done:?}");
         }
@@ -456,7 +456,7 @@ mod tests {
         setup(&home, &o, &mut ok_runner, &mut done).await.unwrap();
         assert!(
             done.contains(
-                &"fast lane will reach Claude through the proxy at proxy.example:8080".to_string()
+                &"the daemon will reach Claude through the proxy at proxy.example:8080".to_string()
             ),
             "{done:?}"
         );
@@ -486,7 +486,7 @@ mod tests {
         let mut done = Vec::new();
         let checks = setup(&home, &o, &mut ok_runner, &mut done).await.unwrap();
         for line in [
-            "claude not found on PATH: install Claude Code and re-run setup (the fast lane stays off)",
+            "claude not found on PATH: install Claude Code and re-run setup (no lessons are filed until then)",
             "no LaunchAgent on this system: run `harness daemon` yourself",
         ] {
             assert!(done.iter().any(|d| d == line), "{line}: {done:?}");
@@ -516,7 +516,7 @@ mod tests {
         let checks = setup(&home, &o, &mut run, &mut done).await.unwrap();
         assert!(
             done.contains(
-                &"could not load the fast-lane LaunchAgent: launchctl bootstrap failed: no"
+                &"could not load the daemon's LaunchAgent: launchctl bootstrap failed: no"
                     .to_string()
             ),
             "{done:?}"

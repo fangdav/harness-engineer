@@ -218,7 +218,7 @@ pub async fn doctor(home: &Home, cwd: &Path, env: &Env<'_>, run: &mut Runner<'_>
         .take(TRIPWIRE_WINDOW)
         .any(state::RunRecord::tripped);
     out.push(check(
-        "fast lane",
+        "runs",
         !tripped,
         if tripped {
             "condensed output is far smaller than usual: the transcript format probably changed"
@@ -430,7 +430,7 @@ mod tests {
         let (dir, home) = temp_home();
         let mut run = |_: &str, _: &[String]| Ok(String::new());
         let c = doctor(&home, dir.path(), &env(true), &mut run).await;
-        let c = find(&c, "fast lane");
+        let c = find(&c, "runs");
         assert_eq!((c.ok, c.detail.as_str()), (true, "0 runs on record"));
         let record = |tripwire: bool| state::RunRecord {
             at: "2026-12-02T10:00:00Z".parse().unwrap(),
@@ -445,7 +445,7 @@ mod tests {
             state::append_run(&home, &record(false)).unwrap();
         }
         let c = doctor(&home, dir.path(), &env(true), &mut run).await;
-        let c = find(&c, "fast lane");
+        let c = find(&c, "runs");
         assert_eq!(
             (c.ok, c.detail.as_str()),
             (
@@ -455,7 +455,7 @@ mod tests {
         );
         state::append_run(&home, &record(false)).unwrap();
         let c = doctor(&home, dir.path(), &env(true), &mut run).await;
-        let c = find(&c, "fast lane");
+        let c = find(&c, "runs");
         assert_eq!((c.ok, c.detail.as_str()), (true, "11 runs on record"));
     }
 
