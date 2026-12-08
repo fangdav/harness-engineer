@@ -127,7 +127,7 @@ Every tool **requires `project`**. When it is missing, the error reads: *"pass `
 | `memory_get` | `project`, `name` | full memory + `revision`, `author`, `source`; `links[]` as `{name, description \| null}` (null = unresolved); `backlinks[]`; `superseded_by?` shown as a name with a "superseded by X" note | "no memory named X in <project>"; "archived: restore via admin" |
 | `memory_write` | `project`, `name`, `description`, `type`, `body`, `visibility?` (default `project`), `supersedes?` | `{name, revision: 1}` | "name exists: use memory_update"; "looks like a <kind> on line N: redact and retry"; "invalid name: use kebab-case"; "supersedes target X not found" |
 | `memory_update` | `project`, `name`, `base_revision`, `description?`, `body?`, `type?`, `pinned?` | `{revision}` | "stale: current revision is N; call memory_get, merge, retry"; secret error as above |
-| `memory_archive` | `project`, `name`, `reason` | `{archived: true}` | "no memory named X" |
+| `memory_archive` | `project`, `name`, `reason` | `{archived: true}` | "no memory named X in P (a team-wide memory is edited with project \"_team\")" (the hint since 2026-12-08: a write that collides with a team-wide name says "use memory_update", and the update then failed in the caller's own project with no way forward) |
 
 Behaviour:
 

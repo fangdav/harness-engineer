@@ -223,11 +223,17 @@ async fn another_users_private_memory_cannot_be_updated_or_archived(db: PgPool) 
     let err = memories::update(&s.state, &b, &s.bob, upd("mine", 1, "bob edit"))
         .await
         .unwrap_err();
-    assert_eq!(err.to_string(), "no memory named mine in acme-shop");
+    assert_eq!(
+        err.to_string(),
+        "no memory named mine in acme-shop (a team-wide memory is edited with project \"_team\")"
+    );
     let err = memories::archive(&s.state, &b, &s.bob, "mine", "nope")
         .await
         .unwrap_err();
-    assert_eq!(err.to_string(), "no memory named mine in acme-shop");
+    assert_eq!(
+        err.to_string(),
+        "no memory named mine in acme-shop (a team-wide memory is edited with project \"_team\")"
+    );
     let v = memories::get(&s.state, &a, &s.alice, "mine").await.unwrap();
     assert_eq!((v.revision, v.body.as_str()), (1, "alice only"));
 }
@@ -524,4 +530,31 @@ async fn archive_reason_is_scanned_and_capped(db: PgPool) {
     memories::archive(&s.state, &a, &s.alice, "m", &"x".repeat(500))
         .await
         .unwrap();
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_team_memory_is_updated_through_team_and_the_error_says_so(db: PgPool) {
+    let s = common::seed(db).await;
+    let team = s.scope(&s.alice, "_team").await;
+    memories::write(&s.state, &team, &s.alice, input("team-rule", "always pnpm"))
+        .await
+        .unwrap();
+    let b = s.scope(&s.bob, "acme-shop").await;
+    let err = memories::update(&s.state, &b, &s.bob, upd("team-rule", 1, "always bun"))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "no memory named team-rule in acme-shop (a team-wide memory is edited with project \"_team\")"
+    );
+    let bobs_team = s.scope(&s.bob, "_team").await;
+    let revision = memories::update(
+        &s.state,
+        &bobs_team,
+        &s.bob,
+        upd("team-rule", 1, "always bun"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(revision, 2);
 }
