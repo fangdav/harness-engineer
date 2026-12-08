@@ -6,6 +6,8 @@ transcripts, one call per repository (worktrees of a repo are grouped with it; t
 scratch repos are left out). Part 2 reads the fast lane's run log.
 
 Usage: python3 -I evals/problem-size/run.py   # writes evals/results/<date>-problem-size.json
+       python3 -I evals/problem-size/run.py --runs 2026-12-01 2026-12-02
+                                              # writes evals/results/<date>-fast-lane-runs.json
 """
 import collections
 import datetime
@@ -15,6 +17,7 @@ import os
 import re
 import statistics
 import subprocess
+import sys
 
 ROOT = os.path.expanduser("~/.claude/projects")
 RUNS = os.path.expanduser("~/.harness/logs/runs.jsonl")
@@ -66,14 +69,45 @@ def fast_lane():
     return {"runs": len(rows), "fields": keys, "rows": rows}
 
 
+def runs_summary(rows, days):
+    """What the report says about the fast lane's runs on `days`. Numbers and project slugs only."""
+    rows = [r for r in rows if r["at"][:10] in days]
+    share = [100 * r["condensed_bytes"] / r["raw_bytes"] for r in rows]
+    cost = [r.get("total_cost_usd") or 0 for r in rows]
+    dearest = max(rows, key=lambda r: r.get("total_cost_usd") or 0)
+    return {
+        "days": days,
+        "runs": len(rows),
+        "runs_by_project": dict(collections.Counter(r["project"] for r in rows)),
+        "condensed_percent_of_raw": {"median": round(statistics.median(share), 2),
+                                     "min": round(min(share), 2), "max": round(max(share), 2)},
+        "duration_seconds_median": round(statistics.median(r["duration_ms"] for r in rows) / 1000, 1),
+        "turns_median": statistics.median(r["num_turns"] for r in rows),
+        "cost_usd": {"median": round(statistics.median(cost), 3), "total": round(sum(cost), 2),
+                     "dearest_run": round(max(cost), 2), "dearest_run_raw_bytes": dearest["raw_bytes"]},
+        "memories_filed": sum(line.startswith("filed:") for r in rows
+                              for line in (r.get("result") or "").split("\n")),
+    }
+
+
+def write(name, out):
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "results",
+                        f"{out['date']}-{name}.json")
+    json.dump(out, open(path, "w", encoding="utf-8"), indent=1)
+
+
 def main():
-    out = {"date": datetime.date.today().isoformat(), "signals": signals()}
+    today = datetime.date.today().isoformat()
+    if sys.argv[1:2] == ["--runs"]:
+        out = {"date": today, **runs_summary(fast_lane()["rows"], sys.argv[2:])}
+        write("fast-lane-runs", out)
+        print(json.dumps(out, indent=1))
+        return
+    out = {"date": today, "signals": signals()}
     lane = fast_lane()
     print("run log fields:", lane["fields"])
     out["fast_lane_runs"] = lane["runs"]
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "results",
-                        f"{out['date']}-problem-size.json")
-    json.dump(out, open(path, "w", encoding="utf-8"), indent=1)
+    write("problem-size", out)
     print(json.dumps(out["signals"], indent=1))
 
 

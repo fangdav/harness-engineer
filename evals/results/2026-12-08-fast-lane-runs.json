@@ -1,0 +1,26 @@
+{
+ "date": "2026-12-08",
+ "days": [
+  "2026-12-01",
+  "2026-12-02"
+ ],
+ "runs": 11,
+ "runs_by_project": {
+  "acme-shop": 8,
+  "harness-engineer": 3
+ },
+ "condensed_percent_of_raw": {
+  "median": 0.39,
+  "min": 0.18,
+  "max": 3.3
+ },
+ "duration_seconds_median": 12.7,
+ "turns_median": 4,
+ "cost_usd": {
+  "median": 0.026,
+  "total": 1.85,
+  "dearest_run": 1.53,
+  "dearest_run_raw_bytes": 30641973
+ },
+ "memories_filed": 12
+}
