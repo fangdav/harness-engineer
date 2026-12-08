@@ -194,3 +194,14 @@ enum Harness {
         }.value
     }
 }
+
+/// A day the CLI prints as `2026-12-07`, written the way the panel writes its other dates.
+/// Anything else is shown as it came.
+func spokenDay(_ day: String) -> String {
+    let parts = day.split(separator: "-").compactMap { Int($0) }
+    guard parts.count == 3,
+        let date = Calendar.current.date(
+            from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+    else { return day }
+    return date.formatted(date: .abbreviated, time: .omitted)
+}

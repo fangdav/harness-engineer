@@ -350,6 +350,15 @@ final class HarnessMenuBarTests: XCTestCase {
 
     /// `harness` runs `gh`, and a helper `gh` leaves behind can hold the pipe open for as long
     /// as it lives.
+    func test_a_day_from_the_cli_reads_like_the_panels_other_dates() throws {
+        let day = try XCTUnwrap(
+            Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 7)))
+        XCTAssertEqual(spokenDay("2026-12-07"), day.formatted(date: .abbreviated, time: .omitted))
+        XCTAssertFalse(spokenDay("2026-12-07").contains("-"))
+        XCTAssertEqual(spokenDay("yesterday"), "yesterday")
+        XCTAssertEqual(spokenDay("2026-12"), "2026-12")
+    }
+
     func test_output_is_returned_although_something_still_holds_the_pipe() throws {
         let fake = try fakeHarness("status) (sleep 20 &) ; echo printed ;;")
         let started = Date()

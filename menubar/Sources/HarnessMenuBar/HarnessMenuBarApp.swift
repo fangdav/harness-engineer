@@ -345,7 +345,7 @@ struct Panel: View {
         return VStack(alignment: .leading, spacing: Tokens.Space.tight) {
             HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.row) {
                 mark(Tokens.Icon.night, Tokens.Colour.quiet)
-                external(s.nightlyLast.map { "Nightly: last started by the daemon on \($0)" }
+                external(s.nightlyLast.map { "Nightly: last started by the daemon on \(spokenDay($0))" }
                     ?? "Nightly: not started by the daemon yet")
             }
             ForEach(Array(news.enumerated()), id: \.offset) { row in
