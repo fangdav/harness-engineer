@@ -34,7 +34,7 @@ pub async fn seed(db: PgPool) -> Seed {
     let a = admin::add_user(&db, "alice").await.unwrap();
     let b = admin::add_user(&db, "bob").await.unwrap();
     let c = admin::add_user(&db, "carol").await.unwrap();
-    admin::add_project(&db, "acme-shop", "Fight stack")
+    admin::add_project(&db, "acme-shop", "Acme shop")
         .await
         .unwrap();
     admin::add_project(&db, "other", "Other").await.unwrap();

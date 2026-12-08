@@ -478,15 +478,18 @@ mod tests {
 
     #[test]
     fn every_option_and_argument_of_a_listed_command_has_help() {
-        let cli = super::Cli::command();
-        let mut bare = Vec::new();
-        for command in cli.get_subcommands().filter(|c| !c.is_hide_set()) {
+        fn bare(command: &clap::Command, found: &mut Vec<String>) {
             for arg in command.get_arguments().filter(|a| !a.is_hide_set()) {
                 if arg.get_help().is_none() {
-                    bare.push(format!("{} {}", command.get_name(), arg.get_id()));
+                    found.push(format!("{} {}", command.get_name(), arg.get_id()));
                 }
             }
+            for sub in command.get_subcommands().filter(|c| !c.is_hide_set()) {
+                bare(sub, found);
+            }
         }
-        assert_eq!(bare, Vec::<String>::new());
+        let mut found = Vec::new();
+        bare(&super::Cli::command(), &mut found);
+        assert_eq!(found, Vec::<String>::new());
     }
 }

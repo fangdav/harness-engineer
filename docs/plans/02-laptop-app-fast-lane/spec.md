@@ -156,7 +156,7 @@ Defaults live in code. Each can be overridden under `[fast_lane]` in `~/.config/
 | State write failed | — | No pass for 15 minutes, held in memory |
 | Off switch | — | `harness pause` creates `~/.harness/state/paused`; `harness resume` removes it. Hooks keep queuing while paused. |
 
-**Run log.** Every run appends one JSON line to `~/.harness/logs/runs.jsonl`: time, project, session ids, raw and condensed bytes, the tripwire flag, and the result fields of §5. `~/.harness/logs/` is mode 0700 and its files 0600. The daily cap, `harness status` and the tripwire all read this one file.
+**Run log.** Every run appends one JSON line to `~/.harness/logs/runs.jsonl`: time, project, session ids, raw and condensed bytes, and the result fields of §5 (the tripwire is worked out from the two byte counts when read, never stored: `crates/harness-cli/src/daemon/state.rs:154`). `~/.harness/logs/` is mode 0700 and its files 0600. The daily cap, `harness status` and the tripwire all read this one file.
 
 ✅ Expected load (measured 2026-09-30): 19 `prediction-market` sessions in 7 days, so roughly 3–6 Sonnet runs a day at a condensed median of about 27k tokens.
 

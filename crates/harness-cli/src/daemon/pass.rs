@@ -186,7 +186,8 @@ pub fn run_pass(
             // Such a session never reaches a run, so no run record would carry the warning.
             if let Ok(Some(p)) = &prepared
                 && p.user_prompts < lane.min_prompts
-                && tripwire(p.raw_bytes, p.text.len() as u64)
+                && (tripwire(p.raw_bytes, p.text.len() as u64)
+                    || (p.user_prompts == 0 && p.raw_bytes >= TRIPWIRE_MIN_RAW))
             {
                 report.notes.push(format!(
                     "{}: {} bytes of transcript held {} prompts: has the transcript format changed?",

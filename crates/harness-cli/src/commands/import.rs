@@ -146,17 +146,25 @@ pub fn collect(dir: &Path) -> (Vec<Value>, Summary) {
             Err(why) => summary.rejected.push((file, why)),
         }
     }
-    // The server resolves a link by memory name only. A name wins over a file of the same stem.
+    // The server resolves a link by memory name only. A name in this folder wins over a file of
+    // the same stem; a memory already on the server under that stem is not known here.
     let names: std::collections::HashSet<&String> = by_stem.values().collect();
     for item in &mut items {
-        let mut body = item["body"].as_str().unwrap_or_default().to_string();
-        for link in extract_links(&body) {
-            if let Some(name) = by_stem.get(&link).filter(|_| !names.contains(&link)) {
+        let old = item["body"].as_str().unwrap_or_default().to_string();
+        let mut body = old.clone();
+        let mut rewritten = 0;
+        for link in extract_links(&old) {
+            let stem = link.strip_suffix(".md").unwrap_or(&link);
+            if let Some(name) = by_stem.get(stem).filter(|_| !names.contains(&link)) {
                 body = body.replace(&format!("[[{link}]]"), &format!("[[{name}]]"));
-                summary.relinked += 1;
+                rewritten += 1;
             }
         }
-        item["body"] = json!(body);
+        // A longer name repeated often can push the body past the server's limit.
+        if rewritten > 0 && validate_body(&body).is_ok() {
+            summary.relinked += rewritten;
+            item["body"] = json!(body);
+        }
     }
     (items, summary)
 }
@@ -292,7 +300,7 @@ mod tests {
             "support.md",
             &file(
                 "support-script",
-                "see [[project_refunds]] and [[project_refunds]], [[checkout]], [[nowhere]]",
+                "see [[project_refunds]] and [[project_refunds]], [[checkout]], [[nowhere]], [[project_refunds.md]]",
             ),
         );
         let (items, summary) = collect(d);
@@ -302,10 +310,10 @@ mod tests {
         };
         assert_eq!(
             body("support-script"),
-            "see [[refund-window]] and [[refund-window]], [[checkout]], [[nowhere]]"
+            "see [[refund-window]] and [[refund-window]], [[checkout]], [[nowhere]], [[refund-window]]"
         );
-        assert_eq!(summary.relinked, 1);
-        assert!(summary.report(true).contains("1 [[links]] named a file"));
+        assert_eq!(summary.relinked, 2);
+        assert!(summary.report(true).contains("2 [[links]] named a file"));
     }
 
     #[test]
