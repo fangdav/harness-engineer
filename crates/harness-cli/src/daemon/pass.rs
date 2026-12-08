@@ -198,7 +198,12 @@ pub fn run_pass(
                 // Nothing new to read, as after a crash between the offset write and the delete.
                 Ok(Some(p)) if p.text.is_empty() => {
                     match state::set_offset(home, &item.session_id, p.new_offset) {
-                        Ok(()) => queue::remove_if_unchanged(&queue_dir, item).unwrap_or(false),
+                        // Its bytes are behind the offset now, so it is gone whether or not the
+                        // queue file could be removed: the next pass finds nothing new in it.
+                        Ok(()) => {
+                            let _ = queue::remove_if_unchanged(&queue_dir, item);
+                            true
+                        }
                         Err(e) => {
                             report.failed_write(format!(
                                 "could not store the offset of {}: {e}",
@@ -784,11 +789,42 @@ mod tests {
         assert!(w.queued().is_empty());
         assert!(state::format_doubt(&w.home, at(NOW)));
         assert!(!state::format_doubt(&w.home, at(NOW) + Duration::hours(25)));
-        assert!(!state::format_doubt(&w.home, at(NOW) - Duration::hours(25)));
+        assert!(!state::format_doubt(&w.home, at(NOW) - Duration::hours(1)));
     }
 
+    /// With text to keep, the offset stays and a later pass reads the same part again, so the
+    /// warning waits until the session has really left the queue.
     #[test]
     fn a_session_that_could_not_leave_the_queue_raises_no_warning() {
+        use std::os::unix::fs::PermissionsExt;
+        let w = world();
+        let item = w.session("22222222-bbbb", "acme-shop", 1, 60);
+        for _ in 0..120 {
+            w.append(
+                "22222222-bbbb",
+                serde_json::json!({"kind": "turn", "payload": "x".repeat(1000)}),
+            );
+        }
+        let queue = w.home.queue_dir();
+        std::fs::set_permissions(&queue, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let mut engine = |_: &str, _: &[Prepared]| panic!("nothing to run");
+        let report = w.pass(MEMBER, &mut engine);
+        std::fs::set_permissions(&queue, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(w.queued().len(), 1, "still queued");
+        assert!(report.notes.iter().all(|n| !n.contains("format changed")));
+        assert!(!state::format_doubt(&w.home, at(NOW)));
+
+        let report = w.pass(MEMBER, &mut engine);
+        assert!(w.queued().is_empty());
+        assert!(report.notes.iter().any(|n| n.contains("held 1 prompts")));
+        assert!(state::format_doubt(&w.home, at(NOW)));
+        let _ = item;
+    }
+
+    /// With nothing to keep, the offset moves past the part at once, so the warning cannot wait
+    /// for the queue file: the next pass would find nothing new and say nothing.
+    #[test]
+    fn an_unreadable_part_warns_even_when_its_queue_file_stays() {
         use std::os::unix::fs::PermissionsExt;
         let w = world();
         let item = w.session("22222222-bbbb", "acme-shop", 0, 60);
@@ -799,9 +835,8 @@ mod tests {
         let mut engine = |_: &str, _: &[Prepared]| panic!("nothing to run");
         let report = w.pass(MEMBER, &mut engine);
         std::fs::set_permissions(&queue, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(w.queued().len(), 1, "still queued");
-        assert!(report.notes.iter().all(|n| !n.contains("format changed")));
-        assert!(!state::format_doubt(&w.home, at(NOW)));
+        assert!(report.notes.iter().any(|n| n.contains("held 0 prompts")));
+        assert!(state::format_doubt(&w.home, at(NOW)));
     }
 
     fn run_at(when: DateTime<Utc>) -> RunRecord {

@@ -109,19 +109,27 @@ repos = ["/path/to/a/checkout"]
 
 The server runs from `deploy/` (Docker Compose and Caddy) against any Postgres with pgvector.
 `deploy/ship.sh` builds the image, sends it to one AWS machine, applies the migrations and restarts the server; its first lines name the four variables it needs (the machine, the domain, a bucket, and a file holding `DATABASE_URL` and `VOYAGE_API_KEY`).
-It assumes an arm64 machine with Docker that AWS Systems Manager can reach, an S3 bucket, and a domain pointing at the machine with ports 80 and 443 open.
+It assumes AWS CLI profiles named `operator` (for S3) and `fleet` (for Systems Manager), or others named in `HARNESS_S3_PROFILE` and `HARNESS_SSM_PROFILE`, an arm64 machine with Docker that AWS Systems Manager can reach, an S3 bucket, and a domain pointing at the machine with ports 80 and 443 open.
 `VOYAGE_API_KEY` is a [Voyage AI](https://www.voyageai.com) key for the embeddings; without one the server still runs and search is keyword-only.
 Its design is in [`docs/plans/01-thin-server-and-install/spec.md`](docs/plans/01-thin-server-and-install/spec.md).
 
 To try it on one laptop with no AWS, run the server from the checkout against the test database (plain `http` is accepted for `localhost` only):
 
 ```sh
+docker compose up -d db
+cargo install --path crates/harness-cli              # installs `harness`
 export SQLX_OFFLINE=true DATABASE_URL=postgres://harness:harness@localhost:5433/harness
 cargo build -p harness-server
-target/debug/harness-server admin migrate
-target/debug/harness-server admin add-user you       # then add-project, add-member and add-key, as below
-PORT=8080 target/debug/harness-server serve          # then: harness setup --server http://localhost:8080
+server=target/debug/harness-server
+$server admin migrate
+$server admin add-user you
+$server admin add-project demo
+$server admin add-member demo you
+$server admin add-key you                            # prints the key once
+PORT=8080 $server serve                              # leave it running
 ```
+
+Then, in a second terminal, `harness setup --server http://localhost:8080` asks for that key, and `harness init --project demo` goes in a repository.
 
 To add a teammate, run the server's admin commands on the server machine, in the folder that holds its `compose.yaml` (`deploy/ship.sh` puts it in `/opt/harness`).
 They talk to the database directly and are not reachable over the network:
