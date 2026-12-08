@@ -183,6 +183,16 @@ pub fn run_pass(
                     ));
                 }
             }
+            // Such a session never reaches a run, so no run record would carry the warning.
+            if let Ok(Some(p)) = &prepared
+                && p.user_prompts < lane.min_prompts
+                && tripwire(p.raw_bytes, p.text.len() as u64)
+            {
+                report.notes.push(format!(
+                    "{}: {} bytes of transcript held {} prompts: has the transcript format changed?",
+                    item.session_id, p.raw_bytes, p.user_prompts
+                ));
+            }
             match prepared {
                 // Nothing new to read, as after a crash between the offset write and the delete.
                 Ok(Some(p)) if p.text.is_empty() => {
@@ -732,6 +742,25 @@ mod tests {
             state::offset(&w.home, "11111111-aaaa"),
             w.transcript_len("11111111-aaaa")
         );
+    }
+
+    #[test]
+    fn a_large_transcript_with_no_prompt_in_it_is_dropped_with_a_note() {
+        let w = world();
+        let item = w.session("22222222-bbbb", "acme-shop", 0, 60);
+        let line = serde_json::json!({"kind": "turn", "payload": "x".repeat(1000)}).to_string();
+        std::fs::write(&item.transcript_path, format!("{line}\n").repeat(120)).unwrap();
+        let mut engine = |_: &str, _: &[Prepared]| panic!("nothing to run");
+        let report = w.pass(MEMBER, &mut engine);
+        assert_eq!(report.runs, 0);
+        assert_eq!(
+            report.notes,
+            [format!(
+                "22222222-bbbb: {} bytes of transcript held 0 prompts: has the transcript format changed?",
+                w.transcript_len("22222222-bbbb")
+            )]
+        );
+        assert!(w.queued().is_empty());
     }
 
     fn run_at(when: DateTime<Utc>) -> RunRecord {

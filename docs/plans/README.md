@@ -25,7 +25,7 @@ One list, gathered from every change log and every spec's "Not verified" section
 
 1. The engine's tighter limits rest on a header the client sends; the source should come from the key (`crates/harness-server/src/auth.rs`; 01 log, finding 5).
 2. Real memory names from the first imported pool are still in code and tests (`crates/harness-server/src/mcp.rs`, `crates/harness-core/src/types.rs`).
-3. If the transcript format changes, sessions are dropped as "under three prompts" with no warning (`crates/harness-cli/src/daemon/pass.rs`).
+3. ~~If the transcript format changes, sessions are dropped as "under three prompts" with no warning.~~ Done 2026-12-08 (02 spec, decision 26): the daemon's log names each one. Left: `harness status` does not show it.
 4. `sslmode` is not enforced on `DATABASE_URL`.
 5. `harness import`: always project-visible, `[[links]]` written as file stems are not resolved, CRLF and zero-width handling undecided.
 6. CI runs neither the sqlx check, `swift test` nor `cargo audit`.
