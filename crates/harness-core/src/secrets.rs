@@ -13,11 +13,17 @@ static PATTERNS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
         ("private key block", r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
         ("Anthropic API key", r"sk-ant-[A-Za-z0-9_-]{20,}"),
         ("API key (sk-)", r"\bsk-[A-Za-z0-9_-]{20,}"),
-        ("AWS access key id", r"\bAKIA[0-9A-Z]{16}\b"),
+        ("AWS access key id", r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
         ("GitHub token", r"\b(?:ghp_|gho_|ghu_|ghs_|github_pat_)[A-Za-z0-9_]{20,}"),
         ("Slack token", r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
+        ("Stripe key", r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{20,}"),
+        ("Google API key", r"\bAIza[0-9A-Za-z_-]{35}\b"),
+        ("Voyage API key", r"\bpa-[A-Za-z0-9_-]{30,}"),
+        ("JSON web token", r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
         ("harness API key", r"\bhk_[0-9a-f]{64}\b"),
         ("database URL with password", r"postgres(?:ql)?://[^:\s/]+:[^@\s]+@"),
+        ("URL with password", r"\b[a-z][a-z0-9+.-]*://[^:\s/@]+:[^@\s/]+@"),
+        ("bearer token", r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]{24,}"),
         ("credential assignment", r#"(?i)(?:api[_-]?key|secret|token|passw(?:or)?d)[A-Za-z0-9_-]*['"]?\s*[:=]\s*['"]?[A-Za-z0-9/+_\-]{24,}"#),
     ]
     .into_iter()
@@ -100,6 +106,41 @@ mod tests {
             kinds("API_KEY = 'abcdefghijklmnopqrstuvwxyz012345'"),
             ["credential assignment"]
         );
+    }
+
+    // Built at run time, so that no line of this file looks like a key to a scanner of the repo.
+    #[test]
+    fn detects_the_patterns_added_after_the_first_nine() {
+        let a = |n: usize| "a".repeat(n);
+        for (text, kind) in [
+            (format!("ASIA{}", "A".repeat(16)), "AWS access key id"),
+            (format!("sk_live_{}", a(24)), "Stripe key"),
+            (format!("rk_test_{}", a(24)), "Stripe key"),
+            (format!("AIza{}", a(35)), "Google API key"),
+            (format!("pa-{}", a(40)), "Voyage API key"),
+            (format!("eyJ{0}.eyJ{0}.{0}", a(20)), "JSON web token"),
+            (
+                format!("redis://cache:{}@10.0.0.5:6379", a(8)),
+                "URL with password",
+            ),
+            (
+                format!("https://deploy:{}@git.example.com/x.git", a(8)),
+                "URL with password",
+            ),
+            (format!("Authorization: Bearer {}", a(32)), "bearer token"),
+        ] {
+            assert_eq!(kinds(&text), [kind], "{kind}");
+        }
+        for fine in [
+            "http://localhost:8080/v1/me",
+            "git@github.com:acme/shop.git",
+            "see https://example.com/a:b@c for the format",
+            "the bearer token is read from HARNESS_API_KEY",
+            "pa-rt of a longer word",
+            "the eyJ prefix marks a JSON web token",
+        ] {
+            assert!(scan(fine).is_empty(), "{fine}");
+        }
     }
 
     #[test]
