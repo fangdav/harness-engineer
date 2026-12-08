@@ -1,4 +1,9 @@
-# Harness Engineer
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-dark.svg">
+    <img src="docs/brand/logo.svg" alt="Harness Engineer" width="420">
+  </picture>
+</p>
 
 A background app for each teammate's laptop, plus one thin shared server.
 Together they give a repository's coding agents (Claude Code and Codex) a shared long-term memory, and they keep improving what those agents read about the repository from what happened in real sessions.

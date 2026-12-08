@@ -16,6 +16,8 @@ bin=$(swift build --package-path "$here" -c release --show-bin-path)
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp "$bin/HarnessMenuBar" "$app/Contents/MacOS/HarnessMenuBar"
+mkdir -p "$app/Contents/Resources"
+cp "$here/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -24,6 +26,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
   <key>CFBundleIdentifier</key><string>com.harness-engineer.menubar</string>
   <key>CFBundleName</key><string>Harness</string>
   <key>CFBundleExecutable</key><string>HarnessMenuBar</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
