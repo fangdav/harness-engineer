@@ -201,6 +201,28 @@ async fn add_key_prints_only_the_key_on_stdout(db: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
+async fn admin_commands_say_what_they_did(db: PgPool) {
+    let s = common::seed(db).await;
+    let member = |slug: &str, handle: &str| (slug.to_string(), handle.to_string());
+    let (slug, handle) = member("fight-stack", "alice");
+    let removed = admin::run(&s.state.db, admin::AdminCmd::RemoveMember { slug, handle }).await;
+    assert_eq!(removed.unwrap(), "alice removed from fight-stack\n");
+    let (slug, handle) = member("fight-stack", "alice");
+    let added = admin::run(
+        &s.state.db,
+        admin::AdminCmd::AddMember {
+            slug,
+            handle,
+            admin: false,
+        },
+    )
+    .await;
+    assert_eq!(added.unwrap(), "alice added to fight-stack\n");
+    let migrated = admin::run(&s.state.db, admin::AdminCmd::Migrate).await;
+    assert_eq!(migrated.unwrap(), "migrations applied\n");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
 async fn only_the_hash_is_stored_and_last_used_is_recorded(db: PgPool) {
     let s = common::seed(db).await;
     let (_, key) = admin::add_key(&s.state.db, "bob", None).await.unwrap();
