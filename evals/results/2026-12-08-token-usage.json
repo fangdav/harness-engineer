@@ -34,5 +34,21 @@
    "max": 2
   },
   "errors": 0
+ },
+ "adapting_step_same_sessions": {
+  "runs": 8,
+  "what": "harness engine-run again on the 7 scratch-repository sessions of 8 of the 11 original runs (one session twice, as then); raw and condensed sizes equal the original runs'. The other 3 original runs were on parts of a transcript that has since grown and were not repeated",
+  "total_tokens": {
+   "median": 21345,
+   "min": 20536,
+   "max": 22125
+  },
+  "output_tokens_median": 359,
+  "turns": {
+   "median": 3,
+   "min": 3,
+   "max": 3
+  },
+  "errors": 0
  }
 }
