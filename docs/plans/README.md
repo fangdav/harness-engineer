@@ -17,6 +17,38 @@ Rule 5: no product code before its spec is approved.
 | 04 | [Menu-bar UI](04-menubar-ui/spec.md) | **Approved 2026-12-02; built from the [plan](04-menubar-ui/plan.md); Pause, Resume and click-through checked in the running app on the first panel; panel redesigned on 2026-12-08 (tiles, cards, the nightly verdict first; decisions 17 and 18) and checked in the running app in dark and light mode, running, troubled and paused, with Copy, Pause, Resume and a proposal click tried there (change log of 2026-12-08); the remaining states are drawn off-screen by the tests; the panel does not grow with a text-size setting, and VoiceOver's own voice is not tested ([log](change_logs/2026-12-02-menubar-ui.md), [2026-12-08](change_logs/2026-12-08-polish-and-publish.md))** | A small native menu-bar app (Swift `MenuBarExtra`, no dependencies) that is a thin view over the CLI: the daemon's state, the queue, today's runs and reported cost, the last run, warnings and the nightly lines from a new `harness status --json`; the open harness pull requests from a new `harness proposals --json`, each opening on GitHub with a click; Pause and Resume. No approve or merge buttons, no notifications and no signing in v1. |
 | 05 | [Close the loop](05-close-the-loop/spec.md) | **Approved 2026-12-02; built with 03; staleness check, agent merge and policy PR run live; the after-merge check ran live on PR #6 ("too early to say", 0 of 10 later sessions failed); a "did not help" verdict needs 14 days and 10 sessions, earliest 2026-12-16, and is covered by tests until then ([log](change_logs/2026-12-02-slow-lane-and-close-the-loop.md))** | PRs that delete instructions pointing at paths the repo removed; a before-and-after check on each merged change, with a revert PR when it did not help; a policy PR that takes a kind off agent merges when one of its merges is reverted |
 
+## What is still open (2026-12-08)
+
+One list, gathered from every change log and every spec's "Not verified" section by a read-through on 2026-12-08 (change log of that day, round 59). Where an older log still shows an item as open that is not in this list, this list is the newer word; the stale lines are named in that round's rows.
+
+**An engineer with this repository and a Mac can close these** (most valuable first):
+
+1. The engine's tighter limits rest on a header the client sends; the source should come from the key (`crates/harness-server/src/auth.rs`; 01 log, finding 5).
+2. Real memory names from the first imported pool are still in code and tests (`crates/harness-server/src/mcp.rs`, `crates/harness-core/src/types.rs`).
+3. If the transcript format changes, sessions are dropped as "under three prompts" with no warning (`crates/harness-cli/src/daemon/pass.rs`).
+4. `sslmode` is not enforced on `DATABASE_URL`.
+5. `harness import`: always project-visible, `[[links]]` written as file stems are not resolved, CRLF and zero-width handling undecided.
+6. CI runs neither the sqlx check, `swift test` nor `cargo audit`.
+7. Deploy hardening: the image runs as root, `caddy:2` is not pinned, the local test database listens on all interfaces, the secrets bundle rests in S3 for a day.
+8. `NO_PROXY` is not copied for the daemon, and `debugging.md` has no proxy entry.
+9. The slow lane names its model `opus` instead of a pinned id (03 spec, decision 28).
+10. A pull request left unlabelled by a failed create is not adopted later; "merges once GitHub's own requirements are met" misleads on a repo with no checks.
+11. The project slug is parsed back out of the engine's prompt (`crates/harness-cli/src/adapters/engine.rs`).
+12. Slow-lane review items R7, R10, R11, R13 (slow-lane log, Follow-ups).
+13. Smaller server items: `doctor` passes a revoked key, `memory_update` cannot reach a `_team` memory, private and project names can shadow each other, the installer (01 plan, Task 21) is not built.
+14. Live checks never run: `gh pr merge --disable-auto`, a push from a nightly run the daemon started, SSH remotes, two real batches with a pause between them, increased contrast.
+
+**Only the owner or the calendar can close these:**
+
+- GitHub billing, so that CI runs.
+- The verdict on pull request #6 (2026-12-16 at the earliest), and with it whether 10 sessions is enough.
+- The `claude setup-token` login for the eval container on AWS.
+- Approving the hook in Codex's `/hooks`, then repeating acceptance A3 without the bypass flag.
+- A licence; whether to keep the AWS machine and the Supabase project; whether to rewrite history.
+- Approving the 00 spec, which is still "Draft" while everything is built on it, and adopting or dropping the proposed principles.
+- What needs a second laptop, VoiceOver's own voice, or a Mac set to another calendar.
+- The two open pull requests on the scratch repo (#1 and #5).
+
 ## Related
 
 - Research: [`docs/research/2026-09-30-harness-engineer-forms.md`](../research/2026-09-30-harness-engineer-forms.md) covers form factors, prior art, integration surfaces and the decision update.
