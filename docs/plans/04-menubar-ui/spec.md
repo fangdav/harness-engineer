@@ -42,7 +42,7 @@ One icon, and a number beside it when proposals wait.
 | Problems | "acme/docs: gh pr list: …" (red) | `problems` |
 | Buttons | **Pause** or **Resume**, and **Quit** | `harness pause`, `harness resume` |
 
-The wording of the status lines follows `harness status` (✅ `crates/harness-cli/src/commands/status.rs:73`), so the terminal and the app say the same thing (`design.md` principle 5, ✅ `.agent/rules/design.md:15`).
+The wording of the status lines follows `harness status` (✅ `render` at `crates/harness-cli/src/commands/status.rs:94`), so the terminal and the app say the same thing (`design.md` principle 5, ✅ `.agent/rules/design.md:15`).
 
 ## 3. How it is built
 
@@ -69,20 +69,20 @@ The wording of the status lines follows `harness status` (✅ `crates/harness-cl
 
 | Shown | Already computed at |
 |---|---|
-| Running, paused or not running | ✅ `status.rs:39`–`46` (the paused marker and `launchctl print`); the three-way choice is at ✅ `status.rs:74`–`80` |
-| Queue counts | ✅ `status.rs:47`–`52` |
-| Today's runs and reported cost | ✅ `status.rs:53`–`58`, from `runs.jsonl` (✅ `crates/harness-cli/src/daemon/state.rs:152`, `:175`) |
-| Last run | ✅ `status.rs:59`–`66` |
-| Tripwire warning | ✅ `status.rs:67`, text at ✅ `status.rs:101` |
-| Nightly lines | ✅ `status.rs:68`–`69`: the day from `state::nightly_last` (✅ `state.rs:47`) and the last run's actions from `slow::recent_actions` (decision 17; "the last five" until 2026-12-08) (✅ `crates/harness-cli/src/commands/slow.rs:206`), which reads `~/.harness/logs/nightly.jsonl` (✅ `slow.rs:133`) and leaves fingerprints out. Printed at ✅ `status.rs:104`–`112` |
-| Pause, resume | ✅ `status.rs:117`, `:122`; commands at ✅ `crates/harness-cli/src/main.rs:308`, `:312`. Pause also stops the nightly run (✅ `slow.rs:147`) |
-| Opted-in repos | ✅ `crates/harness-cli/src/settings.rs:304`, read by `load_slow_lane` at `:310` (`[slow_lane] repos`) |
-| A checkout's GitHub name | ✅ `crates/harness-cli/src/adapters/git.rs:40` (`origin_url`), ✅ `crates/harness-cli/src/slow_lane/mod.rs:141` (`repo_slug`) |
-| Harness PRs | ✅ `github.rs:64` lists them by the `harness` label (✅ `github.rs:10`). The fields asked for already include `url` (✅ `github.rs:11`–`12`), and `ListedPr` keeps it since the build (✅ `crates/harness-cli/src/adapters/github.rs:151`; it did not when this was written) |
-| Kind | The `harness:<kind>` label (✅ `github.rs:104`; 03 spec ✅ `../03-slow-lane-signals/spec.md:258`) |
-| Evidence count | The trailer's `sessions` list (✅ `crates/harness-core/src/change.rs:263`–`267`, parsed at `:287`) |
+| Running, paused or not running | ✅ `status.rs:44`–`51` (the paused marker and `launchctl print`); the three-way choice is at ✅ `status.rs:95`–`101` |
+| Queue counts | ✅ `status.rs:52`–`57` |
+| Today's runs and reported cost | ✅ `status.rs:58`–`63`, from `runs.jsonl` (✅ `crates/harness-cli/src/daemon/state.rs:159`, `:182`) |
+| Last run | ✅ `status.rs:64`–`76` |
+| Tripwire warning | ✅ `status.rs:77`–`81`, text at ✅ `status.rs:16` |
+| Nightly lines | ✅ `status.rs:82`–`90`: the day from `state::nightly_last` (✅ `state.rs:47`) and the last run's actions from `slow::recent_actions` (decision 17; "the last five" until 2026-12-08) (✅ `crates/harness-cli/src/commands/slow.rs:257`), which reads `~/.harness/logs/nightly.jsonl` (✅ `slow.rs:133`) and leaves fingerprints out. Printed at ✅ `status.rs:123`–`131` |
+| Pause, resume | ✅ `status.rs:171`, `:176`; commands at ✅ `crates/harness-cli/src/main.rs:332`, `:338`. Pause also stops the nightly run (✅ `slow.rs:147`, and the daemon's own check at ✅ `crates/harness-cli/src/commands/daemon.rs:159`) |
+| Opted-in repos | ✅ `crates/harness-cli/src/settings.rs:338`, read by `load_slow_lane` at `:344` (`[slow_lane] repos`) |
+| A checkout's GitHub name | ✅ `crates/harness-cli/src/adapters/git.rs:69` (`origin_url`), ✅ `crates/harness-cli/src/slow_lane/mod.rs:133` (`repo_slug`) |
+| Harness PRs | ✅ `github.rs:70` lists them by the `harness` label (✅ `github.rs:13`). The fields asked for already include `url` (✅ `github.rs:14`–`15`), and `ListedPr` keeps it since the build (✅ `crates/harness-cli/src/adapters/github.rs:151`; it did not when this was written) |
+| Kind | The `harness:<kind>` label (✅ `kind_label` at `github.rs:179`; 03 spec ✅ `../03-slow-lane-signals/spec.md:266`) |
+| Evidence count | The trailer's `sessions` list (✅ `crates/harness-core/src/change.rs:306`–`310`, parsed at `:330`) |
 
-**Known limit.** "Running" means launchd has the job loaded (✅ `status.rs:40`–`46`), which is what `harness status` already reports. It does not prove the process is alive this second. launchd restarts it (`KeepAlive`, ✅ `crates/harness-cli/src/launchd.rs:19`).
+**Known limit.** "Running" means launchd has the job loaded (✅ `status.rs:45`–`51`), which is what `harness status` already reports. It does not prove the process is alive this second. launchd restarts it (`KeepAlive`, ✅ `crates/harness-cli/src/launchd.rs:19`).
 
 ## 4. The JSON contracts
 
@@ -207,7 +207,7 @@ How v1 meets `.agent/rules/design.md`:
 | Principle | In v1 |
 |---|---|
 | Evidence before claims (✅ `design.md:11`) | Each proposal row puts "Seen in N sessions" above the title. The full evidence table is one click away in the PR body. |
-| Undo is visible (✅ `design.md:12`) | Pause turns into Resume in the same place. Every harness PR body has a "How to undo" section (✅ `change.rs:421`), and the row's tooltip says so. |
+| Undo is visible (✅ `design.md:12`) | Pause turns into Resume in the same place. Every harness PR body has a "How to undo" section (✅ `change.rs:501`), and the row's tooltip says so. |
 | Plain language (✅ `design.md:13`) | The lines read as sentences. No ids except the PR number a person would search for. |
 | Quiet by default (✅ `design.md:14`) | No notifications, no sounds, no badge animation. One icon and one number. |
 | Same content in every channel (✅ `design.md:15`) | The status lines mirror `harness status`. A proposal row shows fields in the PR's own order: why, then what. |
@@ -273,7 +273,7 @@ All dated 2026-12-02. The owner's instruction of 2026-12-01 was to resolve each 
 | 8 | When to build? Reopens "when proposal volume makes hand review tedious, not before" (rule 8). | **Now.** | The owner asked for it on 2026-12-01 as part of "done". Two real harness PRs are open (probe N2), so there is something real to show. |
 | 9 | One CLI call or two? | **Two: `status --json` (local, fast) and `proposals --json` (network).** | Status must refresh often and never wait on GitHub. Mixing them would make a slow network freeze the status line. |
 | 10 | Reuse `list_prs` or add a function? | **Add `github::open_prs`, sharing the `gh` call with `list_prs` through one private helper. `PastPr` is not changed.** | `PastPr` is built in many places (probe N3), and every one would need the new field for something only this command reads. Asking only for open PRs is also less to fetch. |
-| 11 | Which repos does `harness proposals` cover? | **`[slow_lane] repos`, nothing else, and no `--repo` flag.** | It is the list of repos this laptop opens PRs on (✅ `settings.rs:304`). The app passes no arguments, so a flag would have no caller (rule 13). |
+| 11 | Which repos does `harness proposals` cover? | **`[slow_lane] repos`, nothing else, and no `--repo` flag.** | It is the list of repos this laptop opens PRs on (✅ `settings.rs:338`). The app passes no arguments, so a flag would have no caller (rule 13). |
 | 12 | How is the kind shown? | **As the slug on the PR's label, for example `agents-rule-add`.** | It is the same word the person sees on GitHub. A second, friendlier name would be one more table to keep in step. The title already says what the change is in plain words. |
 | 14 | Does the panel show the nightly run? (Which lines: superseded by decision 17.) | **Yes: the day it last started and the last five actions, exactly as `harness status` prints them.** | 03 added these lines to `harness status` on 2026-12-02 (✅ `status.rs:104`–`112`). They are already made, so showing them is two JSON fields and a few view lines, and the terminal and the app keep saying the same thing (✅ `design.md:15`). They are small and grey, so the panel stays quiet. |
 | 13 | Where does the app's code go? | **`menubar/` at the repo root.** | It is not a crate, so `crates/` would be wrong. Plan Task 5 adds the row to `architecture.md` and the folder to `conventions.md`. |
