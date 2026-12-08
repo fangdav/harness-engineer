@@ -169,6 +169,14 @@ pub fn save(home: &Home, config: &Config, key: &str) -> anyhow::Result<()> {
 }
 
 pub fn load(home: &Home) -> anyhow::Result<(Config, String)> {
+    let server_url = server_url(home)?;
+    let key = std::fs::read_to_string(home.credentials_file())
+        .context("missing credentials: run `harness setup`")?;
+    Ok((Config { server_url }, key.trim().to_string()))
+}
+
+/// The server's address from the config file, checked.
+pub fn server_url(home: &Home) -> anyhow::Result<String> {
     let text = std::fs::read_to_string(home.config_file())
         .context("harness is not set up: run `harness setup`")?;
     let doc = parse_toml(&home.config_file(), &text)?;
@@ -177,14 +185,7 @@ pub fn load(home: &Home) -> anyhow::Result<(Config, String)> {
     };
     crate::client::check_server_url(url)
         .map_err(|e| anyhow!("{}: {e}", home.config_file().display()))?;
-    let key = std::fs::read_to_string(home.credentials_file())
-        .context("missing credentials: run `harness setup`")?;
-    Ok((
-        Config {
-            server_url: url.to_string(),
-        },
-        key.trim().to_string(),
-    ))
+    Ok(url.to_string())
 }
 
 /// Fast-lane settings. Every key is optional under `[fast_lane]` in config.toml; these are the defaults.

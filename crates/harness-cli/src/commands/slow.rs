@@ -234,6 +234,15 @@ impl Recent {
             _ => BOOKKEEPING,
         }
     }
+
+    /// How much the line matters, for whoever draws it: `trouble`, `news` or `other`.
+    pub fn level(&self) -> &'static str {
+        match self.rank() {
+            0 => "trouble",
+            BOOKKEEPING => "other",
+            _ => "news",
+        }
+    }
 }
 
 const BOOKKEEPING: u8 = 3;
@@ -247,7 +256,7 @@ const MOST_NEWS: usize = 20;
 /// The last `n` lines of the file would not do: a run writes its verdicts first.
 pub fn recent_actions(home: &Home, n: usize) -> Vec<Recent> {
     let text = std::fs::read_to_string(home.logs_dir().join(NIGHTLY_LOG)).unwrap_or_default();
-    let all: Vec<(Value, Recent)> = text
+    let all: Vec<(String, Recent)> = text
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .filter_map(|action| {
@@ -257,7 +266,8 @@ pub fn recent_actions(home: &Home, n: usize) -> Vec<Recent> {
                 what: field("what")?,
                 detail: field("detail")?,
             };
-            Some((action["at"].clone(), recent))
+            // A line with no time belongs to no run.
+            Some((action["at"].as_str()?.to_string(), recent))
         })
         .collect();
     let Some((last_at, _)) = all.last() else {

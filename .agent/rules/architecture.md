@@ -10,13 +10,13 @@ The full design lives in `docs/plans/00-architecture/spec.md`. This file keeps t
 
 | Component | Runs on | Does | Never does |
 |---|---|---|---|
-| **Laptop app** (`harness` binary: hooks + `harness daemon`) | Each teammate's Mac (LaunchAgent) | Captures sessions through shim hooks, condenses transcripts, runs the **engine** (headless `claude -p`) for the fast lane and, later, the slow lane | Sends raw transcripts anywhere (rule 18) |
+| **Laptop app** (`harness` binary: hooks + `harness daemon`) | Each teammate's Mac (LaunchAgent) | Captures sessions through shim hooks, condenses transcripts, runs the **engine** (headless `claude -p`) for the fast lane and the slow lane | Sends raw transcripts anywhere (rule 18) |
 | **Thin server** (`harness-server`) | One AWS EC2 machine | Key checks, the `Scope` visibility rule, memory rules, hybrid search, wake-up block, 5 MCP tools, access log, embeddings backfill | LLM calls; holding transcripts |
 | **Database** | Postgres + pgvector (Supabase Cloud Pro by default; swappable for any Postgres by changing `DATABASE_URL`) | Stores and searches everything | — |
 
 | Lane | When | Works on | Produces |
 |---|---|---|---|
-| **Fast** | About 10 minutes after a session ends (debounced, batched per repo) | One condensed session + the memory store | Memories filed or superseded through the MCP tools |
+| **Fast** | About 10 minutes after a session ends (debounced, batched per repo) | The condensed sessions of one repo (one or a small batch) + the memory store | Memories filed or superseded through the MCP tools |
 | **Slow** (sub-project 03) | Nightly | Many sessions' signal records (kept on the laptop in v1) + the repo | PRs moving knowledge along the context-cost ladder; the agent merges opted-in low-risk kinds |
 
 **Context-cost ladder.** The slow lane moves knowledge up and down it based on evidence:
@@ -69,7 +69,7 @@ These came out of design discussion. The user explicitly deferred them, so they 
 - `harness-server` and `harness-cli` depend on `harness-core` and never on each other (rule 9); the CLI and daemon talk to the server only over HTTP (REST or MCP).
 - External services are reached only through their adapter module (rule 11):
   - Server: `db` (sqlx) and `embed` (Voyage).
-  - Laptop: `engine` (the `claude -p` subprocess), `server_client` (HTTP) and `github` (`gh`, sub-project 03).
+  - Laptop: `engine` (the `claude -p` subprocess), `client` (HTTP, `client.rs`) and `github` (`gh`, sub-project 03).
 
 ## Layering
 
@@ -80,13 +80,13 @@ harness-cli (laptop)                         harness-server (AWS)
  │             proposals                      │
  ├─ hooks/     session-start, end (shim)      └─ adapters/         (db, embed)
  ├─ daemon/    queue, debounce, scheduler
- └─ adapters/  engine, server_client, github
+ └─ adapters/  engine, git, github  (+ client.rs: HTTP to the server)
             └──────────────┬──────────────────────┘
                      harness-core   types, condenser, secret scanner, link parser,
                                     RRF merge, wake-up packer, config merge (sync, no I/O)
 
 menubar/ (Swift, laptop)   draws `harness status --json` and `harness proposals --json`, runs
-                           `harness pause` / `resume`; depends on no crate and holds no rules
+                           `harness pause` / `resume`; depends on no crate; holds no rules but the icon's
 ```
 
 Decision/IO split: every parser, ranker, scanner, merger and the **transcript condenser** are pure functions in `harness-core` (rule 10). Handlers orchestrate and adapters perform I/O.

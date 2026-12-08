@@ -11,10 +11,10 @@ Service-specific code lives in exactly one adapter module per service (rule 11);
 | Service | Used for | Client | Adapter |
 |---|---|---|---|
 | **Supabase Postgres** (+ pgvector) | All persistent state: memories, revisions, links, access log, users, keys | `sqlx` (+ `pgvector` crate) over a normal Postgres connection string | `harness-server` `adapters/db` |
-| **Voyage AI** | Embeddings for memories and search queries | `reqwest` + `serde` behind the `Embedder` trait | `adapters/embed` |
+| **Voyage AI** | Embeddings for memories and search queries | `reqwest` + `serde` behind the `Embedder` enum (Voyage or a test fake) | `adapters/embed` |
 | ~~Anthropic Messages API~~ | *Superseded 2026-09-30: the server makes no LLM calls (see `architecture.md`, "Documented decisions"). Model calls moved to the laptop engine below.* | — | — |
 | **Claude Code CLI** (the engine) | Fast-lane extraction and supersede detection; slow-lane proposals (sub-project 03) | `claude -p` spawned with `std::process::Command` using the isolation recipe; auth is the user's subscription (OAuth) in v1 | `harness-cli` `adapters/engine` |
-| **Harness server** (from the laptop) | Wake-up fetches, the engine's MCP calls, CLI commands | `reqwest` (REST) and MCP over streamable HTTP | `harness-cli` `adapters/server_client` |
+| **Harness server** (from the laptop) | Wake-up fetches, the engine's MCP calls, CLI commands | `reqwest` (REST) and MCP over streamable HTTP | `harness-cli` `client.rs` |
 | **GitHub** | Slow-lane PRs and reading closed PRs for rejected proposals (sub-project 03) | `gh` CLI on the laptop | `harness-cli` `adapters/github` |
 | **MCP** (protocol) | The agent-facing surface for Claude Code, Codex and the engine | `rmcp` (official Rust SDK), streamable HTTP | `harness-server` `mcp/` |
 
@@ -39,5 +39,5 @@ Voyage notes: ✅ the current models are `voyage-4-large`, `voyage-4`, `voyage-4
 
 - **Timeouts on every outbound call.** Hooks get 3 s end to end and degrade to a one-line "unreachable" note, exiting 0.
 - **Embedding failure is non-fatal.** The memory is written with a NULL embedding, and a background task backfills NULLs periodically; search falls back to keyword-only.
-- **Retries** use exponential backoff with jitter, only on idempotent calls (embeddings, reads). Writes are made idempotent by name uniqueness and `base_revision` checks, not by retry.
+- **No call is retried in place in v1.** A failed embedding is left NULL and picked up by the backfill task on its fixed interval; a failed read is reported. Writes are made idempotent by name uniqueness and `base_revision` checks, not by retry.
 - **Errors surfaced to agents** (MCP tool errors) say what to do next, e.g. "name exists: use memory_update".

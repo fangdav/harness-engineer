@@ -143,7 +143,7 @@ final class HarnessMenuBarTests: XCTestCase {
         XCTAssertEqual(glance(.failure(.init(message: "x")), .success(none)).icon, Tokens.Icon.failure)
         XCTAssertEqual(glance(.success(ok), .failure(.init(message: "x"))).icon, Tokens.Icon.failure)
         for what in ["failed", "refused", "merge stopped"] {
-            let night: [[String: Any]] = [["project": "acme-shop", "what": what, "detail": "x"]]
+            let night: [[String: Any]] = [["project": "acme-shop", "what": what, "detail": "x", "level": "trouble"]]
             XCTAssertEqual(
                 glance(.success(try status(with: ["nightly_actions": night])), .success(none)).icon,
                 Tokens.Icon.failure, "a nightly run that \(what)")
@@ -302,15 +302,17 @@ final class HarnessMenuBarTests: XCTestCase {
     @MainActor
     func test_the_panel_draws_every_state() async throws {
         let nothing = try edited("proposals", ["proposals": [Any](), "problems": [Any]()])
-        let action = { (what: String, detail: String) in ["project": "acme-shop", "what": what, "detail": detail] }
+        let action = { (what: String, level: String, detail: String) in
+            ["project": "acme-shop", "what": what, "level": level, "detail": detail]
+        }
         let trouble = try edited("status", [
             "last_run": ["at": "2026-12-02T10:14:00Z", "project": "acme-shop", "ok": false, "said": "HTTP 403"],
             "warnings": ["condensed output is far smaller than usual; run `harness doctor`"],
             "nightly_actions": [
-                action("failed", "gh pr list: gh could not confirm its login (logged out, or GitHub could not be reached)"),
-                action("effect", "#14: did not help (failed in 3 of 5 sessions before the merge, 6 of 10 after)"),
-                action("opened", "https://github.com/acme/shop/pull/15"),
-                action("counts", "agents-rule-add: 1 open, 1 merged, 0 closed unmerged, 0 reverted"),
+                action("failed", "trouble", "gh pr list: gh could not confirm its login (logged out, or GitHub could not be reached)"),
+                action("effect", "news", "#14: did not help (failed in 3 of 5 sessions before the merge, 6 of 10 after)"),
+                action("opened", "news", "https://github.com/acme/shop/pull/15"),
+                action("counts", "other", "agents-rule-add: 1 open, 1 merged, 0 closed unmerged, 0 reverted"),
             ],
         ])
         let quiet = try edited("status", [

@@ -19,11 +19,13 @@
     {
       "project": "acme-shop",
       "what": "effect",
+      "level": "news",
       "detail": "#14: helped (failed in 3 of 5 sessions before the merge, 0 of 10 after)"
     },
     {
       "project": "acme-shop",
       "what": "skipped",
+      "level": "other",
       "detail": "in PR #12 (closed)"
     }
   ]

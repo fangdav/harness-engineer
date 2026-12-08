@@ -37,8 +37,8 @@ One icon, and a number beside it when proposals wait.
 | Tiles | Three in a row: "Queue 2 waiting", "Runs today 3 of 20" with a bar against the daily cap, "Cost today $0.42 reported". Under them, when anything waits, "1 due now, 1 retrying after a failure". | `waiting`, `due`, `retrying`, `runs_today`, `daily_cap`, `cost_today_usd` |
 | Last run | "Last run: 2 Dec 2026 at 10:14, acme-shop, ok" then "filed: orders-tests-need-db-feature". Red when it failed. | `last_run` |
 | Warnings | "condensed output is far smaller than usual; run `harness doctor`" (orange) | `warnings` |
-| Nightly | "Nightly: last started by the daemon on 2026-12-02", then the lines a person acts on (`failed`, `effect`, `opened`, `merged`, `would open`), each with a small picture, and the bookkeeping lines behind "N more lines". Left out when there has been no nightly run. | `nightly_last`, `nightly_actions` |
-| Proposals | Heading "Proposals waiting for review (1)" or "No proposals waiting". One row each: "Seen in 2 sessions · acme/shop #14", then the title, then the kind. | `harness proposals --json`, §4 |
+| Nightly | "Nightly: last started by the daemon on 2026-12-02", then the lines the CLI marks `trouble` or `news` (`failed`, `refused`, `merge stopped`, `effect`, `opened`, `merged`, `would open`), each with a small picture, and the bookkeeping lines behind "N more lines". Left out when there has been no nightly run. | `nightly_last`, `nightly_actions` |
+| Proposals | Heading "Proposals waiting for review (1)", "No proposals waiting", or "Proposals could not be checked" when none are listed and a repo could not be read. One row each: "Seen in 2 sessions · acme/shop #14", then the title, then the kind. | `harness proposals --json`, §4 |
 | Problems | "acme/docs: gh pr list: …" (red) | `problems` |
 | Buttons | **Pause** or **Resume**, and **Quit** | `harness pause`, `harness resume` |
 
@@ -78,7 +78,7 @@ The wording of the status lines follows `harness status` (✅ `crates/harness-cl
 | Pause, resume | ✅ `status.rs:117`, `:122`; commands at ✅ `crates/harness-cli/src/main.rs:308`, `:312`. Pause also stops the nightly run (✅ `slow.rs:147`) |
 | Opted-in repos | ✅ `crates/harness-cli/src/settings.rs:304`, read by `load_slow_lane` at `:310` (`[slow_lane] repos`) |
 | A checkout's GitHub name | ✅ `crates/harness-cli/src/adapters/git.rs:40` (`origin_url`), ✅ `crates/harness-cli/src/slow_lane/mod.rs:141` (`repo_slug`) |
-| Harness PRs | ✅ `github.rs:64` lists them by the `harness` label (✅ `github.rs:10`). The fields asked for already include `url` (✅ `github.rs:11`–`12`), but `ListedPr` does not keep it (✅ `github.rs:31`–`41`) |
+| Harness PRs | ✅ `github.rs:64` lists them by the `harness` label (✅ `github.rs:10`). The fields asked for already include `url` (✅ `github.rs:11`–`12`), and `ListedPr` keeps it since the build (✅ `crates/harness-cli/src/adapters/github.rs:151`; it did not when this was written) |
 | Kind | The `harness:<kind>` label (✅ `github.rs:104`; 03 spec ✅ `../03-slow-lane-signals/spec.md:258`) |
 | Evidence count | The trailer's `sessions` list (✅ `crates/harness-core/src/change.rs:263`–`267`, parsed at `:287`) |
 
@@ -109,8 +109,8 @@ One fixture file per contract, kept in `menubar/Tests/HarnessMenuBarTests/Fixtur
   "warnings": [],
   "nightly_last": "2026-12-02",
   "nightly_actions": [
-    {"project": "acme-shop", "what": "effect", "detail": "#14: helped (failed in 3 of 5 sessions before the merge, 0 of 10 after)"},
-    {"project": "acme-shop", "what": "skipped", "detail": "in PR #12 (closed)"}
+    {"project": "acme-shop", "what": "effect", "level": "news", "detail": "#14: helped (failed in 3 of 5 sessions before the merge, 0 of 10 after)"},
+    {"project": "acme-shop", "what": "skipped", "level": "other", "detail": "in PR #12 (closed)"}
   ]
 }
 ```
@@ -119,7 +119,7 @@ One fixture file per contract, kept in `menubar/Tests/HarnessMenuBarTests/Fixtur
 - `paused` is the marker alone, so the button says the right thing even when the daemon is not running.
 - `last_run` is `null` when there has been no run. `at` is RFC 3339 **with whole seconds**. ✅ The real run log writes fractions of a second (probe N1), and ✅ Swift's `.iso8601` date decoding read the whole-second form in the prototype's test (probe S2). Whether it reads fractions is ❓, so the CLI does not send them.
 - `warnings` is a list of ready-to-show sentences. Today it holds at most the tripwire sentence (✅ `status.rs:101`).
-- `nightly_last` is the local date of the last nightly run the daemon started, as `YYYY-MM-DD`, or `null`. `nightly_actions` is what the **last** nightly run did, the most important first: `failed`, `refused` and `merge stopped`, then `effect` (whether a merged change helped), then `opened`, `merged` and `would open` (all of these, up to 20), then up to five lines of bookkeeping (`counts`, `scanned`, `skipped` and the rest). Each has `project`, `what` and `detail`; `harness status` prints the same ones as `project what: detail` (changed 2026-12-08, decision 17).
+- `nightly_last` is the local date of the last nightly run the daemon started, as `YYYY-MM-DD`, or `null`. `nightly_actions` is what the **last** nightly run did, the most important first: `failed`, `refused` and `merge stopped`, then `effect` (whether a merged change helped), then `opened`, `merged` and `would open` (all of these, up to 20), then up to five lines of bookkeeping (`counts`, `scanned`, `skipped` and the rest). Each entry carries `level`: `trouble`, `news` or `other`. A log line with no time belongs to no run and is left out. Each has `project`, `what` and `detail`; `harness status` prints the same ones as `project what: detail` (changed 2026-12-08, decision 17).
 - It carries counts, costs, a project slug and memory names only, the same as `harness status` (rule 2; ✅ `status.rs:13`).
 
 ### `harness proposals --json`
@@ -144,9 +144,9 @@ One fixture file per contract, kept in `menubar/Tests/HarnessMenuBarTests/Fixtur
 ```
 
 - It reads the checkouts under `[slow_lane] repos`, the same list the nightly run uses (✅ `slow.rs:152`).
-- For each one it runs `gh pr list --repo <owner/name> --label harness --state open --limit 100 --json <the existing fields>`.
+- For each one it runs `gh pr list --repo <owner/name> --label harness --state open --limit 1000 --json <the existing fields>`.
 - **It never fails because of one repo.** A repo that cannot be read becomes a `problems` entry and the rest still list, the way a nightly run treats a repo (✅ `crates/harness-cli/src/slow_lane/nightly.rs:230`). The command exits 0.
-- `kind` is the change kind named by the PR's `harness:<kind>` label, or `unlabelled`.
+- `kind` is the change kind named by the PR's `harness:<kind>` label, `policy` for a policy PR, or `unlabelled`.
 - `sessions` is how many session ids the trailer holds, or 0 when there is no trailer. A `stale-removal` has none by design.
 - `title` is text anyone with push access can write. It is cut to 200 characters as `list_prs` already does (✅ `github.rs:13`, `:58`, `:89`), and the app shows it as plain text, never as markdown.
 - `note` is a sentence to show quietly, or `null`. Today it is set only when no repo is listed: "no repo is listed under [slow_lane] repos in ~/.config/harness/config.toml". That is not a failure, so it does not turn the icon into a warning.
@@ -268,7 +268,7 @@ All dated 2026-12-02. The owner's instruction of 2026-12-01 was to resolve each 
 | 3 | Which events interrupt? (was 3) | **None. No notifications in v1.** The icon changes and a count appears. | Quiet by default (✅ `design.md:14`). The nightly run opens at most 2 PRs a night and none while 3 are open (✅ `../03-slow-lane-signals/spec.md:334`), and GitHub already notifies reviewers. Notifications also need a permission prompt and more code. |
 | 4 | An Apple Developer account: whose, and when? (was 4) | **None in v1. Each teammate builds the app locally with `bash menubar/bundle.sh`.** Revisit in "Distribute". | 📄 Notarization needs the $99/yr programme (`docs/research/2026-09-30-harness-engineer-forms.md:78`), and it only matters for an app people download. ✅ A locally built, unsigned bundle started here without being blocked (probe S3). Every teammate already builds `harness` with cargo, so building one more thing is no new kind of step. |
 | 5 | Which UI shell? Reopens "Built with Tauri 2" (rule 8). | **Swift `MenuBarExtra`, SwiftPM, no dependencies.** | §5. Tauri is not installed and would add a web front end; the Swift shell builds and runs here today with nothing to install. |
-| 6 | Where do the rules live? | **In the CLI. `harness status --json` and `harness proposals --json` print everything; the app only draws it.** One exception: choosing the icon (`Glance`) is in Swift, and tested there. | One source of truth for what "running" or "a proposal" means, tested in Rust. The icon also has to show that `harness` itself could not run, which only the app can know. |
+| 6 | Where do the rules live? | **In the CLI. `harness status --json` and `harness proposals --json` print everything; the app only draws it.** One exception: choosing the icon (`Glance`) is in Swift, and tested there. Which nightly lines matter is the CLI's `level` field (`trouble`, `news`, `other`) since 2026-12-08; Swift only picks the picture for each. | One source of truth for what "running" or "a proposal" means, tested in Rust. The icon also has to show that `harness` itself could not run, which only the app can know. |
 | 7 | Start at login? | **No code for it in v1. The person may add `Harness.app` to Login Items by hand.** | Zero code, visible and reversible in System Settings, and no second LaunchAgent to install, check in `doctor` and remove. `SMAppService` would be one line, but whether it works for an unsigned local build is ❓. |
 | 8 | When to build? Reopens "when proposal volume makes hand review tedious, not before" (rule 8). | **Now.** | The owner asked for it on 2026-12-01 as part of "done". Two real harness PRs are open (probe N2), so there is something real to show. |
 | 9 | One CLI call or two? | **Two: `status --json` (local, fast) and `proposals --json` (network).** | Status must refresh often and never wait on GitHub. Mixing them would make a slow network freeze the status line. |

@@ -6,7 +6,7 @@ Exit check for every round: the gate passes (`cargo fmt --check`, `cargo clippy 
 
 ## Attention
 
-Reviewed by Codex (outside reviewer, a different model family; read the log, the commits `91df59a..1ed5379`, the app and the README): 25 findings. The rows dated "round 4" say what was done about each. A transcript reader (Claude Sonnet, the same family as the author) then read the log against the session: it found five failed first attempts the log left out and four verification lines that said more than the session showed. The rows dated "round 5, correction" record them.
+Reviewed by Codex (outside reviewer, a different model family; read the log, the commits `91df59a..1ed5379`, the app and the README): 25 findings. The rows dated "round 4" say what was done about each. Codex then read rounds 4 to 6 and found 15 more (rows dated "round 7"). A transcript reader (Claude Sonnet, the same family as the author) then read the log against the session: it found five failed first attempts the log left out and four verification lines that said more than the session showed. The rows dated "round 5, correction" record them.
 
 Left from the review, not done:
 
@@ -64,6 +64,12 @@ Left from the review, not done:
 | 12-08, round 6 | The panel heading shows the warning mark and "Something below needs a look." when the daemon runs but the last run failed, a warning is up or the nightly had trouble | The menu-bar icon warned and the panel answered with a green tick | `Glance.troubled` in `menubar/Sources/HarnessMenuBar/HarnessMenuBarApp.swift`, used by both the icon and the heading; `swift test --package-path menubar`: 18 tests, 0 failures; off-screen picture of the trouble state looked at | Done; not seen in the running app (screen locked) |
 | 12-08, round 6 | README picture is the all-well panel, light or dark | The old picture had a red test error line in it | `docs/plans/04-menubar-ui/panel.png`, `panel-dark.png`, drawn by `test_the_panel_draws_every_state` | Done |
 | 12-08, round 6 | Deleted the remote branch `worktree-thin-server-01` | `git log origin/main..origin/worktree-thin-server-01` listed 0 commits | Its last commit was `b2822e4`, which is in `main` | Done |
+| 12-08, round 7, second review | Codex read rounds 4 to 6 (commits `1ed5379..ccf185f`): 15 findings | The first review's fixes had not been reviewed | Rows below | 14 acted on; finding 15 (session observations are not kept as files) stands as written in Attention |
+| 12-08, round 7 | `docs/report/build.sh` fails closed (findings 1, 2, 4) | A failed tectonic run with an old PDF in the build folder still printed "PAGE LIMITS OK"; overfull boxes and undefined citations were only counted | Good run: "pages: 13; overfull boxes: 0; undefined references or citations: 0 … PAGE LIMITS OK". With tectonic off `PATH`: "NOT REPLACED: tectonic failed" | Corrects the round 4 row, which said more than the script did |
+| 12-08, round 7 | A nightly log line with no time is left out (finding 6) | Round 4 said this was fixed and it was not: such a line replaced the real run's lines | `recent_actions`; `gather_reads_the_queue_the_run_log_and_launchd` now has such a line | Fixed; corrects the round 4 row |
+| 12-08, round 7 | Which nightly lines matter moved from Swift to the CLI as a `level` field (finding 12) | The app held a rule (the list of trouble words), against "rules stay in Rust" | `Recent::level` in `crates/harness-cli/src/commands/slow.rs`; the shared fixture `status.json` carries it, read by both test suites | Done |
+| 12-08, round 7 | `harness setup --key <new>` no longer needs the old credentials file (finding 5); the app stops reading a held pipe after each run (finding 3) | A lost credentials file could not be replaced without `--server`; the pipe handler stayed installed | `settings::server_url`, `Cmd::Setup` in `main.rs`; `Drain.stop` in `Harness.swift` | Done; the setup path is not covered by a test |
+| 12-08, round 7 | Rule files and the 04 spec corrected (findings 7 to 11, 13, 14) | They named a test, a feature flag, a module, traits and retries that do not exist | `.agent/rules/{testing,api,architecture,conventions}.md`, `AGENTS.md`, `docs/plans/04-menubar-ui/spec.md`, each checked against the code | Done |
 
 ## Where it runs
 

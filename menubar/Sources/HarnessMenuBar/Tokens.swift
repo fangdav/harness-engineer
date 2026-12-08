@@ -56,10 +56,8 @@ enum Tokens {
         static let open = "arrow.up.right"
         static let pause = "pause.fill"
         static let resume = "play.fill"
-        /// The nightly lines that say something went wrong or was stopped.
-        static let nightlyTrouble: Set<String> = ["failed", "refused", "merge stopped"]
-        /// The nightly lines a person acts on, by the run's own word for them. Any other line
-        /// is bookkeeping and sits behind one click.
+        /// The picture for a nightly line, by the run's own word for it. Which lines matter is
+        /// the CLI's call (`level`), not this table's.
         static let nightly = [
             "failed": "xmark.octagon.fill",
             "refused": "hand.raised.fill",

@@ -260,12 +260,19 @@ async fn main() -> anyhow::Result<()> {
             let (server, key) = match server {
                 Some(server) => (server, key),
                 None => {
-                    let (config, saved) = settings::load(&home).map_err(|_| {
-                        anyhow::anyhow!(
+                    if !home.config_file().exists() {
+                        anyhow::bail!(
                             "the first setup needs the server: harness setup --server <URL>"
-                        )
-                    })?;
-                    (config.server_url, key.or(Some(saved)))
+                        );
+                    }
+                    // A key given now replaces the saved one, which may be missing.
+                    match key {
+                        Some(key) => (settings::server_url(&home)?, Some(key)),
+                        None => {
+                            let (config, saved) = settings::load(&home)?;
+                            (config.server_url, Some(saved))
+                        }
+                    }
                 }
             };
             let key = match key {

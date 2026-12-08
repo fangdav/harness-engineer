@@ -99,7 +99,7 @@ struct Glance: Equatable {
     /// Something a running daemon reports that a person should look at.
     static func troubled(_ s: Status) -> Bool {
         s.lastRun?.ok == false || !s.warnings.isEmpty
-            || s.nightlyActions.contains(where: { Tokens.Icon.nightlyTrouble.contains($0.what) })
+            || s.nightlyActions.contains(where: \.isTrouble)
     }
 
     /// A failure shows from status alone, without waiting for GitHub to answer.
@@ -334,8 +334,8 @@ struct Panel: View {
     /// What the last nightly run did. What a person acts on is always shown; the bookkeeping
     /// lines sit behind one click.
     private func nightly(_ s: Status) -> some View {
-        let news = s.nightlyActions.filter { Tokens.Icon.nightly[$0.what] != nil }
-        let bookkeeping = s.nightlyActions.filter { Tokens.Icon.nightly[$0.what] == nil }
+        let news = s.nightlyActions.filter { $0.level != "other" }
+        let bookkeeping = s.nightlyActions.filter { $0.level == "other" }
         return VStack(alignment: .leading, spacing: Tokens.Space.tight) {
             HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.row) {
                 mark(Tokens.Icon.night, Tokens.Colour.quiet)
@@ -347,10 +347,10 @@ struct Panel: View {
                 HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.row) {
                     mark(
                         Tokens.Icon.nightly[action.what] ?? Tokens.Icon.unknown,
-                        Tokens.Icon.nightlyTrouble.contains(action.what) ? Tokens.Colour.failure : Tokens.Colour.quiet)
+                        action.isTrouble ? Tokens.Colour.failure : Tokens.Colour.quiet)
                     external("\(action.project) \(action.what): \(action.detail)")
                         .font(Tokens.TextStyle.detail)
-                        .foregroundStyle(Tokens.Icon.nightlyTrouble.contains(action.what) ? Tokens.Colour.failure : Tokens.Colour.text)
+                        .foregroundStyle(action.isTrouble ? Tokens.Colour.failure : Tokens.Colour.text)
                 }
                 .padding(.leading, Tokens.Space.indent)
             }

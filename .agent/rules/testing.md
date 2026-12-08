@@ -14,7 +14,7 @@ How the Rust workspace is tested and what must have tests. AGENTS.md is the exec
 - Full gate: `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --workspace` (plus `cargo sqlx prepare --check` once `sqlx` is in use).
 - One crate: `cargo test -p harness-core`.
 - One test: `cargo test -p harness-server scope_hides_private_memories`.
-- Live Voyage smoke test: runs only when `VOYAGE_API_KEY` is set, e.g. `VOYAGE_API_KEY=… cargo test -p harness-server --features live-tests voyage_smoke`.
+- Live Voyage smoke test: an ignored test, run by hand with `VOYAGE_API_KEY=… cargo test -p harness-server -- --ignored voyage_live`.
 
 ## What to Test
 
@@ -27,7 +27,7 @@ How the Rust workspace is tested and what must have tests. AGENTS.md is the exec
 | **Menu-bar app** (sub-project 04) | `swift test --package-path menubar` + manual acceptance | The two JSON contracts, each one fixture file in `menubar/Tests/HarnessMenuBarTests/Fixtures/` read by both the Rust test and the Swift test; `Glance` (every icon state and the count); running a stand-in `harness`. The panel itself: looked at in the running app, with screenshots |
 | Real agents | Manual acceptance | Claude Code and Codex both see the wake-up block and can search, write and supersede |
 | **Transcript condenser** (sub-project 02) | Unit with synthetic JSONL fixtures | Every config flag; **unknown fields and unknown entry types are ignored, not errors**; truncation limits; the size-ratio tripwire; resumed sessions (processing from a byte offset) |
-| **Daemon queue** (02) | Unit + temp-dir integration | At-least-once delivery (an item is deleted only after the engine exits 0), 10-minute debounce, per-repo batching, daily cap, `HARNESS_ENGINE=1` makes hooks do nothing |
+| **Daemon queue** (02) | Unit + temp-dir integration | An item is kept until the engine exits 0, it runs out of attempts, or its session turns out too short or gone to be worth a run, 10-minute debounce, per-repo batching, daily cap, `HARNESS_ENGINE=1` makes hooks do nothing |
 | **Engine runner** (02) | Integration with a **fake `claude`** | A stub script placed first on `PATH` emits canned `--output-format json`, so the recipe's flags, timeouts and error paths are tested without any model call |
 
 Model outputs (fast-lane extraction, slow-lane proposals) are evaluated, not unit-tested; see `agent-evals.md`. The condenser's *content* defaults are settled by the ablation study in `docs/plans/02-laptop-app-fast-lane/condenser-ablation.md` (rule 19).
@@ -36,5 +36,5 @@ Model outputs (fast-lane extraction, slow-lane proposals) are evaluated, not uni
 
 - **Synthetic fixtures only** (rule 3): invent memories, transcripts and configs; never copy real sessions or the fight-stack pool into fixtures.
 - **Fixture configs mirror real shapes**: model them on the structure of real Claude Code and Codex config files, with invented values.
-- **No network in default tests**: external services sit behind adapter traits (rule 11), and tests use fakes.
+- **No network in default tests**: external services sit behind adapter modules (rule 11), and tests use fakes (the `Embedder` enum has a fake variant).
 - **Time**: pass timestamps in as arguments rather than calling the clock inside pure functions.

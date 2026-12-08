@@ -4,12 +4,12 @@ harness-engineer: a background app on each teammate's laptop plus a thin shared 
 
 ## Codebase Map
 
-**Stack**: Rust Cargo workspace (`tokio`, `axum`, `rmcp`, `sqlx`, `serde`, `reqwest`, `clap`, `notify`); Postgres + pgvector (Supabase Cloud Pro by default); Voyage embeddings; a laptop engine that runs headless Claude Code (`claude -p`) on the user's subscription, launched by a macOS LaunchAgent; a macOS menu-bar app in Swift and SwiftUI (SwiftPM, no dependencies); client agents are Claude Code and Codex.
+**Stack**: Rust Cargo workspace (`tokio`, `axum`, `rmcp`, `sqlx`, `serde`, `reqwest`, `clap`); Postgres + pgvector (Supabase Cloud Pro by default); Voyage embeddings; a laptop engine that runs headless Claude Code (`claude -p`) on the user's subscription, launched by a macOS LaunchAgent; a macOS menu-bar app in Swift and SwiftUI (SwiftPM, no dependencies); client agents are Claude Code and Codex.
 
 **Key directories:**
 
 - `.agent/rules/` — convention detail files (`conventions.md`, `testing.md`, `debugging.md`, `architecture.md`, `change-logs.md`, `api.md`, `agent-evals.md`, `design.md`); **read the matching file before working in that area**
-- `menubar/` — the menu-bar app, a SwiftPM package; it only draws what `harness status --json` and `harness proposals --json` print, so every rule stays in Rust
+- `menubar/` — the menu-bar app, a SwiftPM package; it only draws what `harness status --json` and `harness proposals --json` print, so the rules stay in Rust (only the choice of menu-bar icon is in Swift)
 - `docs/plans/` — one folder per sub-project (`NN-feature/spec.md` plus its plans), roadmap in `docs/plans/README.md`; **read the relevant spec before building**; completed autonomous/large work gets a dated change log in `docs/plans/change_logs/`
 - `docs/error_log/` — debugging investigation logs (check before investigating any bug)
 - `docs/research/` — dated research reports that feed design decisions (read before proposing a product direction)

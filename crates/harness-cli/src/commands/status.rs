@@ -161,7 +161,9 @@ pub fn json(s: &Status) -> serde_json::Value {
         })),
         "warnings": warnings,
         "nightly_last": s.nightly_last.map(|day| day.to_string()),
-        "nightly_actions": s.nightly_actions,
+        "nightly_actions": s.nightly_actions.iter().map(|a| serde_json::json!({
+            "project": a.project, "what": a.what, "detail": a.detail, "level": a.level(),
+        })).collect::<Vec<_>>(),
     })
 }
 
@@ -464,7 +466,8 @@ mod tests {
         state::set_nightly_last(&home, "2026-12-01".parse().unwrap()).unwrap();
         std::fs::write(
             home.logs_dir().join("nightly.jsonl"),
-            "{\"project\":\"acme-shop\",\"what\":\"skipped\",\"detail\":\"no eligible kind\"}\n",
+            "{\"at\":\"2026-12-01T03:00:00Z\",\"project\":\"acme-shop\",\"what\":\"skipped\",\"detail\":\"no eligible kind\"}\n\
+             {\"project\":\"acme-shop\",\"what\":\"counts\",\"detail\":\"a line with no time\"}\n",
         )
         .unwrap();
         let mut asked = Vec::new();
@@ -547,7 +550,7 @@ mod tests {
             },
         )
         .unwrap();
-        let line = serde_json::json!({"project": "acme-shop", "what": "skipped",
+        let line = serde_json::json!({"at": "2026-12-02T03:00:00Z", "project": "acme-shop", "what": "skipped",
             "detail": format!("\u{1b}]0;title\u{7}{}", "y".repeat(5000))});
         std::fs::write(home.logs_dir().join("nightly.jsonl"), format!("{line}\n")).unwrap();
         let mut loaded = |_: &str, _: &[String]| Ok(String::new());

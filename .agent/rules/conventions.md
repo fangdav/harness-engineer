@@ -6,7 +6,7 @@ How code and docs are organized, named and formatted in this repo. AGENTS.md is 
 
 - **Succinct over clever.** With several workable approaches, pick the one with less code, fewer moving parts and fewer abstractions (rule 12). The repo owner is also learning Rust through this project, so plain, idiomatic Rust beats macro-heavy or trait-heavy designs.
 - **Maintainable over locally optimal.** When simplicity and maintainability conflict, choose what stays readable months from now.
-- **YAGNI across sub-projects.** The roadmap is Foundation → Observe → Optimize → Distribute → Close the loop. Each sub-project adds its own tables and endpoints when it is built, not before (rule 13). The only deliberate seams in the foundation are the `source` column, the secret scanner in `harness-core`, versioned `/v1` REST routes, `harness hook <event>` subcommands, the `Embedder` trait and the access log.
+- **YAGNI across sub-projects.** The roadmap is Foundation → Observe → Optimize → Distribute → Close the loop. Each sub-project adds its own tables and endpoints when it is built, not before (rule 13). The only deliberate seams in the foundation are the `source` column, the secret scanner in `harness-core`, versioned `/v1` REST routes, `harness hook <event>` subcommands, the `Embedder` type and the access log.
 - **Evidence over assertion.** Research docs cite sources and design docs cite `path:line` (rules 6 and 17).
 
 ## Repo Structure
@@ -27,7 +27,7 @@ Now that the code exists:
 
 ```
 crates/
-├── harness-core/     # shared types (Memory, Visibility, MemoryType, Scope), secret scanner, link parser
+├── harness-core/     # shared types (Memory, Visibility, MemoryType), secret scanner, link parser (`Scope` is in the server's `domain`)
 ├── harness-server/   # axum + rmcp server, sqlx queries, embeddings backfill, `harness-server admin …` (no LLM calls)
 └── harness-cli/      # `harness` binary: setup, init, doctor, search, import, status, hook subcommands, `harness daemon`
 menubar/              # SwiftPM package: the menu-bar app; draws the CLI's `--json` output (bundle.sh builds Harness.app)

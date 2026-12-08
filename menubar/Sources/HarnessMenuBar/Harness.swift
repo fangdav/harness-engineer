@@ -18,6 +18,9 @@ struct Status: Decodable, Equatable {
         let project: String
         let what: String
         let detail: String
+        /// How much the line matters, decided by the CLI: `trouble`, `news` or `other`.
+        let level: String
+        var isTrouble: Bool { level == "trouble" }
     }
     let daemon: Daemon
     let paused: Bool
