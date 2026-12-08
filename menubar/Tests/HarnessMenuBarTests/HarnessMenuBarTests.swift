@@ -239,9 +239,11 @@ final class HarnessMenuBarTests: XCTestCase {
     /// Sizes the panel the way a menu-bar window does: it offers no room and takes what the view
     /// asks for. Saves a picture when `HARNESS_PANEL_PICTURES` names a folder.
     @MainActor
-    private func panelHeight(_ model: Model, picture: String) -> CGFloat {
-        let controller = NSHostingController(rootView: Panel(model: model).background(Color.white))
-        controller.view.appearance = NSAppearance(named: .aqua)
+    private func panelHeight(_ model: Model, picture: String, dark: Bool = false) -> CGFloat {
+        let controller = NSHostingController(
+            rootView: Panel(model: model).background(dark ? Color(white: 0.13) : Color.white)
+                .environment(\.colorScheme, dark ? .dark : .light))
+        controller.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         // Never put on screen: a window only so the view lays out and draws as it would in one.
         let window = NSWindow(
             contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
@@ -277,6 +279,57 @@ final class HarnessMenuBarTests: XCTestCase {
         let tall = panelHeight(many, picture: "many")
         XCTAssertGreaterThan(tall, Tokens.Space.reportMax)
         XCTAssertLessThan(tall, Tokens.Space.reportMax + 100, "only the buttons sit below a full report")
+    }
+
+    /// The fixture with some keys changed, as a file the stand-in can print.
+    private func edited(_ name: String, _ edits: [String: Any]) throws -> String {
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: fixture(name)) as? [String: Any])
+        edits.forEach { json[$0] = $1 }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        try JSONSerialization.data(withJSONObject: json).write(to: file)
+        return file.path
+    }
+
+    /// Every state a person can meet draws at a sensible height, in light and in dark. The
+    /// pictures (saved when `HARNESS_PANEL_PICTURES` names a folder) are what a person checks.
+    @MainActor
+    func test_the_panel_draws_every_state() async throws {
+        let nothing = try edited("proposals", ["proposals": [Any](), "problems": [Any]()])
+        let action = { (what: String, detail: String) in ["project": "acme-shop", "what": what, "detail": detail] }
+        let trouble = try edited("status", [
+            "last_run": ["at": "2026-12-02T10:14:00Z", "project": "acme-shop", "ok": false, "said": "HTTP 403"],
+            "warnings": ["condensed output is far smaller than usual; run `harness doctor`"],
+            "nightly_actions": [
+                action("failed", "gh pr list: gh could not confirm its login (logged out, or GitHub could not be reached)"),
+                action("effect", "#14: did not help (failed in 3 of 5 sessions before the merge, 6 of 10 after)"),
+                action("opened", "https://github.com/acme/shop/pull/15"),
+                action("counts", "agents-rule-add: 1 open, 1 merged, 0 closed unmerged, 0 reverted"),
+            ],
+        ])
+        let quiet = try edited("status", [
+            "waiting": 0, "due": 0, "retrying": 0, "runs_today": 0, "cost_today_usd": 0,
+            "nightly_last": NSNull(), "nightly_actions": [Any](),
+        ])
+        let paused = try edited("status", ["daemon": "paused", "paused": true])
+        let stopped = try edited("status", ["daemon": "not_running"])
+        let states: [(String, String)] = [
+            ("paused", "status) cat '\(paused)' ;;"),
+            ("not-running", "status) cat '\(stopped)' ;;"),
+            ("status-failed", "status) echo 'config.toml: invalid type at line 3' >&2; exit 1 ;;"),
+            ("trouble", "status) cat '\(trouble)' ;;"),
+            ("quiet", "status) cat '\(quiet)' ;;"),
+        ]
+        for (name, statusCase) in states {
+            let model = Model(env: try fakeHarness("\(statusCase) proposals) cat '\(nothing)' ;;").env)
+            await model.refreshStatus()
+            await model.refreshProposals()
+            for dark in [false, true] {
+                let height = panelHeight(model, picture: dark ? "\(name)-dark" : name, dark: dark)
+                XCTAssertGreaterThan(height, 100, name)
+                XCTAssertLessThan(height, Tokens.Space.reportMax + 100, name)
+            }
+        }
     }
 
     func test_the_bundle_script_refuses_an_argument_and_deletes_nothing() throws {
