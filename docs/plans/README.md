@@ -29,7 +29,7 @@ One list, gathered from every change log and every spec's "Not verified" section
 4. ~~`sslmode` is not enforced on `DATABASE_URL`.~~ Done 2026-12-08 (01 spec, change table): TLS is required to a remote database. Left: the certificate is not checked by default.
 5. `harness import`: always project-visible, `[[links]]` written as file stems are not resolved, CRLF and zero-width handling undecided.
 6. CI runs neither the sqlx check, `swift test` nor `cargo audit`.
-7. Deploy hardening: the image runs as root, `caddy:2` is not pinned, the local test database listens on all interfaces, the secrets bundle rests in S3 for a day.
+7. Deploy hardening. ~~The image runs as root, `caddy:2` is not pinned, the local test database listens on all interfaces~~ (done 2026-12-08). Left: the secrets bundle rests in S3 for a day.
 8. `NO_PROXY` is not copied for the daemon. Looked at 2026-12-08 and left: it needs a second stored setting threaded to three commands, for a set-up nobody has reported. `debugging.md` has no proxy entry.
 9. The slow lane names its model `opus` instead of a pinned id (03 spec, decision 28). Not done on purpose: changing `skills/slow-lane/flags.json` changes its hash, which voids every recorded eval pass and closes the agent's merges until all suites are re-run, and which model to pin is a model-quality default (rule 19).
 10. A pull request left unlabelled by a failed create is not adopted later; ~~the merge line misleads on a repo with no checks~~ (reworded 2026-12-08).

@@ -5,4 +5,4 @@ services:
       POSTGRES_USER: harness
       POSTGRES_PASSWORD: harness
       POSTGRES_DB: harness
-    ports: ["5433:5432"]
+    ports: ["127.0.0.1:5433:5432"]   # this machine only: the password is in this file
