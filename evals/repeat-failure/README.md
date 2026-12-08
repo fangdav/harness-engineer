@@ -96,3 +96,7 @@ Registered before any run of it.
 ```bash
 python3 -I evals/repeat-failure/run.py none tools-only memory   # writes evals/results/<date>-repeat-failure-ablation.json
 ```
+
+**Note on dates.** The registration above was written on 2026-12-09 UTC; the runs were made the same day, and the result file carries the laptop's local date, `evals/results/2026-12-08-repeat-failure-ablation.json`.
+
+**Result.** Runs with a failure: `none` 6 of 10 (docs 2, check 4), `tools-only` 6 of 10 (docs 1, check 5), `memory` 0 of 10. No session in any arm called a memory tool. By the reading fixed above, the list carries the delivery. `claude` 2.1.339.

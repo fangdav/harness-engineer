@@ -44,15 +44,16 @@ If a memory tool is missing or any memory tool call fails, end with the single l
 \section{Running the experiments again}
 \label{app:repro}
 
-Each experiment is one command from the root of the repository, and the results of each are in a dated file in \texttt{evals/results/}. Experiments 1 and 2 read the Claude Code transcripts of the laptop that they are run on, and so their numbers on real sessions will differ on another laptop.
+Each experiment is one command from the root of the repository, and the results of each are in a dated file in \texttt{evals/results/}. Experiment 1 and the scan of our own sessions read the Claude Code transcripts of the laptop that they are run on, and so their numbers on real sessions will differ on another laptop.
 
 {\footnotesize
 \begin{verbatim}
 python3 -I evals/condenser/ablation.py run synthetic     # experiment 1 (then: run dev, judge dev, run holdout, report)
-python3 -I evals/problem-size/run.py                     # experiment 2
-python3 -I evals/repeat-failure/run.py                   # experiment 3
-bash evals/cross-agent-recall/run.sh <out-dir>           # experiment 3, a different agent
-bash evals/task-performance/run.sh <out-dir>             # experiment 3, coding tasks
-python3 -I evals/slow-lane/run.py run holdout            # experiment 4 (then: judge, report)
+python3 -I evals/problem-size/run.py                     # the scan of our own sessions
+python3 -I evals/repeat-failure/run.py                   # experiment 2
+python3 -I evals/repeat-failure/run.py none tools-only memory   # experiment 2, the ablation
+bash evals/cross-agent-recall/run.sh <out-dir>           # experiment 2, a different agent
+bash evals/task-performance/run.sh <out-dir>             # experiment 2, coding tasks
+python3 -I evals/slow-lane/run.py run holdout            # experiment 3 (then: judge, report)
 \end{verbatim}
 }
