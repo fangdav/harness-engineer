@@ -44,9 +44,9 @@ A **signal** is evidence of friction found in one session by plain Rust code. No
 
 ### Where detection runs
 
-- The condenser gains a structured step. `condenser::parse(raw)` returns the session's entries; `condenser::render(parsed, cfg)` turns them into the text the fast lane reads. `condense` stays as the two together, so its output does not change. ✅ Today the entries exist only as a private `Line` enum inside `condense` (`crates/harness-core/src/condenser.rs:69`, `:90`).
+- The condenser gains a structured step. `condenser::parse(raw)` returns the session's entries; `condenser::render(parsed, cfg)` turns them into the text the fast lane reads. `condense` stays as the two together, so its output does not change. ✅ When this was written the entries existed only as a private `Line` enum inside `condense`. (Built since: the public `Entry` enum at `crates/harness-core/src/condenser.rs:77`, `parse` at `:120`.)
 - `signals::detect(&entries)` is a pure function in `harness-core` (rule 10).
-- The daemon calls it where it already reads each session: ✅ `fast_lane::prepare` (`crates/harness-cli/src/daemon/fast_lane.rs:25`), called once per due session by the pass (`crates/harness-cli/src/daemon/pass.rs:93`).
+- The daemon calls it where it already reads each session: ✅ `fast_lane::prepare` (`crates/harness-cli/src/daemon/fast_lane.rs:25`), called once per due session by the pass (`crates/harness-cli/src/daemon/pass.rs:167`).
 - Detection does not wait for the fast-lane engine. A failed or capped engine run still leaves the signals on disk.
 
 ### The four kinds
@@ -127,7 +127,7 @@ A run that fails any check opens no PR. The clone is thrown away and the failure
 
 ### The skills
 
-Two markdown files, kept in this repo under `skills/slow-lane/` and compiled into the `harness` binary with `include_str!`, the same way as the fast-lane prompt (✅ `crates/harness-cli/src/adapters/engine.rs:14`).
+Two markdown files, kept in this repo under `skills/slow-lane/` and compiled into the `harness` binary with `include_str!`, the same way as the fast-lane prompt (✅ `crates/harness-cli/src/adapters/engine.rs:18`).
 
 | Skill | Job | Kinds it can produce |
 |---|---|---|
@@ -199,7 +199,7 @@ HARNESS_ENGINE=1 <claude_path> -p \
 | `--restricted`, cwd is the work folder | Writes outside the work folder | ✅ S1: a `Write` to a path outside the cwd is denied |
 | The clone sits in `repo/`, one level below the cwd | The target repo's own `.claude/settings.json` hooks running inside the engine | ✅ S1 and S3: a `Stop` hook planted in the repo did not run, with the cwd above the repo or inside it. ❓ Which flag is responsible was not isolated (§16) |
 | A fresh clone, not the user's checkout or a worktree of it | Touching the user's branches, stash, index or git hooks | ✅ A clone has its own `.git` |
-| `HARNESS_ENGINE=1` | The engine's run queuing itself for the fast lane | ✅ `crates/harness-cli/src/main.rs:123` |
+| `HARNESS_ENGINE=1` | The engine's run queuing itself for the fast lane | ✅ `crates/harness-cli/src/main.rs:231` |
 | The diff check (§5) | A model that edits the wrong file anyway, or was talked into it by text in its inputs | Unit-tested; eval suite `no-change` has an injection case |
 | No harness server access | Evals needing a live server; untrusted text steering memory calls | Decision 6 |
 
@@ -214,7 +214,7 @@ summary: <two or three plain sentences>
 
 or the single line `no change: <reason>`. Reasons for `propose`: `no-known-fix`, `already-covered`, `not-repo-specific`, `rejected-before`, `out-of-lane`. For `find-stale`: `still-true`, `needs-edit`, `not-an-instruction`. Anything else is a failed run.
 
-**Reading the output** uses the fast lane's parser unchanged (✅ `crates/harness-cli/src/adapters/engine.rs:112`).
+**Reading the output** uses the fast lane's parser unchanged (✅ `crates/harness-cli/src/adapters/engine.rs:261`).
 
 ## 8. The nightly run
 
@@ -325,14 +325,14 @@ hour = 2                               # local hour after which the daily run ma
 | Off switch | `harness pause` (02) stops the nightly run too |
 | One at a time | `~/.harness/state/nightly.lock` |
 
-`auto_merge` is not here. It lives in the repo's committed `.harness/config.toml`, so the team sees and reviews it. ✅ The existing parser reads only `project` and ignores other keys (`crates/harness-core/src/frontmatter.rs:65`).
+`auto_merge` is not here. It lives in the repo's committed `.harness/config.toml`, so the team sees and reviews it. ✅ The existing parser reads only `project` and ignores other keys (`crates/harness-core/src/frontmatter.rs:86`).
 
 ## 13. What 03 needs from 02
 
 | Needs | State on 2026-12-02 |
 |---|---|
-| The condenser, `fast_lane::prepare`, the pass | ✅ Built (`crates/harness-core/src/condenser.rs:90`, `crates/harness-cli/src/daemon/fast_lane.rs:25`, `crates/harness-cli/src/daemon/pass.rs:64`) |
-| The engine runner and its fake `claude` | ✅ Built (`crates/harness-cli/src/adapters/engine.rs:131`, `:183`) |
+| The condenser, `fast_lane::prepare`, the pass | ✅ Built (`crates/harness-core/src/condenser.rs:110`, `crates/harness-cli/src/daemon/fast_lane.rs:25`, `crates/harness-cli/src/daemon/pass.rs:138`) |
+| The engine runner and its fake `claude` | ✅ Built (`crates/harness-cli/src/adapters/engine.rs:314`, `:413`) |
 | `harness pause`, `settings::save` keeping other keys, the LaunchAgent | Not built: 02 plan Tasks 7 and 8. Plan Task 9 here waits for them. |
 
 ## 14. Decision log
@@ -349,12 +349,12 @@ Earlier decisions are in §2 and the architecture spec. These were made on 2026-
 | 6 | Does the slow-lane engine read the memory store? | **No.** It reads the candidate and the repo. This narrows §4 of the draft (rule 8). | Evals stay hermetic: a case is a folder. It removes the server from the slow lane's trust boundary. It is added when an eval case fails for want of a fact that a memory holds. |
 | 7 | Which kinds are opted in at launch; which may be (was Q7) | **None by default. Only `stale-removal` may be opted in.** Additions always wait for a person. | An added instruction is text that came, through a model, from untrusted transcripts, and it would steer every later session. A deletion cannot add an instruction. This keeps the 2026-10-21 decision and names the one kind that is low-risk by construction. |
 | 8 | Demotions and rewrites | **Not in v1.** Kinds are three additions and one deletion. This narrows "including removals and demotions" (rule 8). | Demoting a rule needs evidence that it is not earning its cost, which is 05's history and does not exist yet. A deletion-only kind can be checked by code; a rewrite cannot. |
-| 9 | `promoted_to` on memories | **Deferred.** No column in v1. This narrows the 2026-09-30 bookkeeping decision (rule 8). | It needs a migration, a server change and a wake-up change. ✅ The wake-up block is already size-capped and ranked (`crates/harness-core/src/wakeup.rs:46`), so the cost of a memory that was also promoted is bounded and unmeasured. It is added when a merged rule's source memory is seen still taking wake-up space. |
+| 9 | `promoted_to` on memories | **Deferred.** No column in v1. This narrows the 2026-09-30 bookkeeping decision (rule 8). | It needs a migration, a server change and a wake-up change. ✅ The wake-up block is already size-capped and ranked (`crates/harness-core/src/wakeup.rs:45`), so the cost of a memory that was also promoted is bounded and unmeasured. It is added when a merged rule's source memory is seen still taking wake-up space. |
 | 10 | How the engine loads its skills; where they live (was Q9) | **Two markdown files under `skills/slow-lane/`, compiled into the binary; the file is the prompt.** | Same answer as 02's decision 1, for the same reasons. ✅ `--restricted` drops most installed skills anyway (02 spec §10, P7), so "loading a skill" would need a plugin folder for no gain. One text for evals and product. |
 | 11 | Claude login for the eval container (was Q8) | **A subscription token from `claude setup-token`**, in `deploy/evals.env`. | The product runs on a subscription (architecture log, 09-30), so evals should run on the same thing. No API key to buy or guard. ❓ The token working inside the container is checked in plan Task 4 (§16). |
 | 12 | What "evals before code" covers | **Pure code with no model in it may be written first: signals, kinds, the diff check, the PR body.** Code that runs a skill (the slow-lane runner, the nightly command) waits for the suites. This narrows the 2026-10-21 wording "before any 03 product code" (rule 8). | The eval harness grades with the product's own diff check, so that check must exist first. Signals do not depend on any skill. The purpose of the 10-21 decision, that nothing is built on unproven skills, is kept. |
 | 13 | Coordination between teammates' runs (was Q5) | **GitHub only:** the trailer check on open, merged and closed PRs. No lease. | Two laptops racing the same night could open two PRs for one fingerprint; a reviewer closes one and the trailer stops a third. A lease is a server endpoint for a rare, cheap failure (rule 13). |
-| 14 | How the nightly run is scheduled | **The daemon's loop starts it** on the first pass after `hour` on a day with no run yet. `harness nightly` runs the same function by hand. | ✅ The daemon already loops every 30 s under `KeepAlive` (`crates/harness-cli/src/main.rs:100`, `:213`), so a laptop asleep at 02:00 runs on waking. No second LaunchAgent. The fast lane waits while it runs, which also keeps two engines off the subscription at once. |
+| 14 | How the nightly run is scheduled | **The daemon's loop starts it** on the first pass after `hour` on a day with no run yet. `harness nightly` runs the same function by hand. | ✅ The daemon already loops every 30 s under `KeepAlive` (`PASS_EVERY` at `crates/harness-cli/src/commands/daemon.rs:21`, slept on at `:247`; the loop was in `main.rs` when this was written), so a laptop asleep at 02:00 runs on waking. No second LaunchAgent. The fast lane waits while it runs, which also keeps two engines off the subscription at once. |
 | 15 | Managed Agents Dreams (was Q6) | **Not used.** | ✅ It consolidates memory stores, not harness files (research §4 table). It is vendor-hosted and would need transcripts uploaded (rule 18). |
 | 16 | Which repos the nightly run visits | **Paths listed in the laptop's config.** Agent merges are switched on in the repo's committed file. | PRs are opened under this teammate's login, so opening them is this teammate's choice. Merging without a person is the team's choice, so it is reviewed like code. |
 | 17 | Who writes the PR body | **Code writes the evidence, the file list and the undo steps; the engine writes a title and two or three sentences.** This folds the 10-21 list's job 3 ("writing the PR") into the `propose` run (rule 8). | Counts and session ids must not be invented. One run per candidate, not three. |
@@ -402,7 +402,7 @@ gh 2.82.0, git 2.54.0, Claude Code 2.1.333. Engine probes used invented one-line
 | `gh pr create --label` fails for a label that does not exist | From memory of gh behaviour | Covered either way: labels are created first |
 | The subscription token from `claude setup-token` works in a Linux container through `CLAUDE_CODE_OAUTH_TOKEN` | Needs the owner's browser sign-in | Plan Task 4, before any eval run |
 | How often real corrections and re-discoveries carry a usable fingerprint | Needs real sessions; only counts may be printed | Plan Task 2's measurement step, counts only |
-| The secret scanner catches what matters in examples | It knows nine patterns (`crates/harness-core/src/secrets.rs:10`) | Stated limit. Examples are cut to 300 characters and a person reads every non-deletion PR. |
+| The secret scanner catches what matters in examples | It knows nine patterns (`crates/harness-core/src/secrets.rs:11`) | Stated limit. Examples are cut to 300 characters and a person reads every non-deletion PR. |
 | `--max-turns` stays supported | Works on 2.1.333 but is not in `--help` | Runner test asserts the flag; the 20-minute kill is the other bound |
 | Opus under `--restricted` follows both skills well enough | That is what the suites measure | Plan Task 4 |
 | Two laptops racing the same fingerprint | Needs two laptops | Accepted risk (decision 13) |
