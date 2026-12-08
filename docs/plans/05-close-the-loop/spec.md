@@ -133,7 +133,7 @@ Made on 2026-12-02 under the owner's standing instruction of 2026-12-01. "(was Q
 
 | Claim | Why not | Where it gets checked |
 |---|---|---|
-| GitHub's squash merge commit is what `git revert` names in "This reverts commit …" | Needs a real merged PR | Acceptance C8 |
+| ~~GitHub's squash merge commit is what `git revert` names in "This reverts commit …"~~ | Settled 2026-12-08 on the scratch repo: pull request #4's merge commit is `9d4cf6f`, and the commit that reverted it, `264818c`, says "This reverts commit 9d4cf6f…", the line the verdict looks for (`crates/harness-core/src/effect.rs:115`) | Done |
 | The path pattern in §3 step 2 finds most real references and few false ones | Needs real harness files; this repo's own are a first test | ✅ First test, 2026-12-02 (plan Task 7): the scanner (`scan` in `crates/harness-cli/src/slow_lane/nightly.rs`) run on a clone of this repo at `bb556e1` plus Task 7 found **113** path references, **41** missing, **0** removed by git. So no false stale candidate here; every missing path is one git never had (planned paths, `path:line` citations, paths in other repos). The count includes the `AGENTS.md` files inside the eval cases' invented repos under `evals/slow-lane/cases/`, because a harness file is matched by name at any depth. ❓ Recall on a repo with real removed paths is still unmeasured; acceptance C5 plants one. |
 | 10 sessions is enough for a stable rate | No merged change exists yet | The first real verdicts; §7 says how the number may change |
 | Topic seasonality is harmless | Argued in §4, not measured | Same |
