@@ -54,7 +54,8 @@ enum Cmd {
         /// by an earlier setup, which is how to restart a daemon that is not running.
         #[arg(long)]
         server: Option<String>,
-        /// Your API key. Leave it out to be asked for it, so it stays out of shell history and `ps`.
+        /// Your API key. Leave it out to keep the saved one, or to be asked for it when none is
+        /// saved, so it stays out of shell history and `ps`.
         #[arg(long)]
         key: Option<String>,
     },
@@ -82,7 +83,7 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Stop filing lessons and stop the nightly run until `harness resume`; sessions keep queuing
+    /// Start nothing new (no lessons filed, no nightly run) until `harness resume`; sessions keep queuing
     Pause,
     /// Undo `harness pause`
     Resume,
@@ -332,7 +333,7 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Pause => {
             commands::status::pause(&home)?;
             println!(
-                "paused: no lessons are filed and no nightly run starts until `harness resume`. Sessions keep queuing."
+                "paused: nothing new starts until `harness resume` (a run already going finishes). Sessions keep queuing."
             );
         }
         Cmd::Resume => {

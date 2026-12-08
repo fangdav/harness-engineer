@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""Checks the tracked markdown files: every relative link leads to a file, and every
-`path:line` citation of a file in this repository names a line that file has.
+"""Checks the tracked markdown files: every relative link and picture leads to a file, and
+every `path:line` citation of a file in this repository names a line that file has. A short
+citation such as `:80` is checked against the file named before it on the same line.
+
+Not checked: reference-style links, and a range's second number.
 
 It cannot tell whether the cited line still says what the sentence claims; `--show FILE`
 prints each cited line of one file beside its claim, for a person to read.
@@ -15,33 +18,45 @@ import sys
 root = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
 os.chdir(root)
 tracked = subprocess.check_output(["git", "ls-files"], text=True).split()
-LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
-CITE = re.compile(r"`((?:\.\./)*[\w./-]+\.(?:rs|swift|sh|toml|py|md|yaml|yml|json|sql)):(\d+)`")
+LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)\s]*)?(?:\s+\"[^\"]*\")?\)|(?:src|srcset)=\"([^\"#\s]+)")
+CITE = re.compile(r"`((?:\.\./)*[\w./-]+\.(?:rs|swift|sh|toml|py|md|yaml|yml|json|sql))?:(\d+)`")
+TOP = {t.split("/")[0] for t in tracked if "/" in t}
 FENCE = re.compile(r"^```.*?^```", re.S | re.M)
 
 
 def cited(doc, path):
-    """The tracked files a citation can mean: the path as written, or its file name."""
+    """The tracked files a citation can mean: the path as written, or a bare file name."""
     here = os.path.normpath(os.path.join(os.path.dirname(doc), path))
     exact = [t for t in tracked if t in (here, path)]
-    return exact or [t for t in tracked if t.endswith("/" + path.split("/")[-1])]
+    if exact or "/" in path:
+        return exact
+    return [t for t in tracked if t.endswith("/" + path)]
+
+
+def citations(text):
+    """Each citation with the path it means: a short `:80` takes the path before it."""
+    path = None
+    for m in CITE.finditer(text):
+        path = m.group(1) or path
+        if path:
+            yield m, path, int(m.group(2))
 
 
 def lines(path):
     with open(path, errors="ignore") as f:
-        return f.read().split("\n")
+        return f.read().splitlines()
 
 
 def show(doc):
     for number, text in enumerate(lines(doc), 1):
-        for m in CITE.finditer(text):
-            found = cited(doc, m.group(1))
+        for m, path, at in citations(text):
+            found = cited(doc, path)
             if len(found) != 1:
                 continue
-            source, at = lines(found[0]), int(m.group(2))
+            source = lines(found[0])
             claim = " ".join(text[max(0, m.start() - 90) : m.start()].split())
-            now = source[at - 1].strip()[:90] if at <= len(source) else "PAST THE END"
-            print(f"{number}: …{claim} | {m.group(1)}:{at} => {now}")
+            now = source[at - 1].strip()[:90] if 0 < at <= len(source) else "NOT A LINE"
+            print(f"{number}: …{claim} | {path}:{at} => {now}")
 
 
 def check():
@@ -50,15 +65,20 @@ def check():
         text = open(doc).read()
         # A link inside a code block is an example, written for where it will be pasted.
         for m in LINK.finditer(FENCE.sub("", text)):
-            if not re.match(r"[a-z]+:", m.group(1)):
-                target = os.path.normpath(os.path.join(os.path.dirname(doc), m.group(1)))
+            link = m.group(1) or m.group(2)
+            if not re.match(r"[a-z]+:", link):
+                target = os.path.normpath(os.path.join(os.path.dirname(doc), link))
                 if not os.path.exists(target):
-                    problems.append(f"{doc}: link to {m.group(1)} leads nowhere")
-        for m in CITE.finditer(text):
-            # A file name this repository does not have is another project's file.
-            found = cited(doc, m.group(1))
-            if found and all(int(m.group(2)) > len(lines(f)) for f in found):
-                problems.append(f"{doc}: {m.group(1)}:{m.group(2)} is past the end of the file")
+                    problems.append(f"{doc}: link to {link} leads nowhere")
+        for line in text.splitlines():
+            for _, path, at in citations(line):
+                found = cited(doc, path)
+                # A path that starts outside this repository's folders is another project's file.
+                ours = path.lstrip("./").split("/")[0] in TOP or "/" not in path
+                if not found and ours and "/" in path:
+                    problems.append(f"{doc}: {path}:{at} names a file that is not here")
+                elif found and all(not 0 < at <= len(lines(f)) for f in found):
+                    problems.append(f"{doc}: {path}:{at} is not a line of the file")
     print("\n".join(problems) or "links and citations: ok")
     return 1 if problems else 0
 

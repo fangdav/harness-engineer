@@ -60,10 +60,10 @@ The wording of the status lines follows `harness status` (✅ `render` at `crate
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Two new CLI outputs, one new adapter function.** `harness status` gains `--json`. `harness proposals` is new, with `--json`. Both live in `harness-cli`. Nothing changes in `harness-core` or `harness-server`, and there is no new table or endpoint (rule 13, ✅ `AGENTS.md:45`).
+- **Two new CLI outputs, one new adapter function.** `harness status` gains `--json`. `harness proposals` is new, with `--json`. Both live in `harness-cli`. Nothing changes in `harness-core` or `harness-server`, and there is no new table or endpoint (rule 13, ✅ `AGENTS.md:46`).
 - **The app talks to nothing but the `harness` binary.** It makes no network call, reads no file under `~/.harness`, and never sees the API key.
-- **GitHub stays behind its one adapter** (rule 11, ✅ `AGENTS.md:40`). `gh` is run only by `crates/harness-cli/src/adapters/github.rs` (✅ `:1`). The new `open_prs` goes there.
-- **The app's code lives in `menubar/`**, a SwiftPM package at the repo root, beside `crates/`. It is not a Cargo crate, so rule 9 (✅ `AGENTS.md:38`) is not touched: the app depends on no crate and no crate depends on it.
+- **GitHub stays behind its one adapter** (rule 11, ✅ `AGENTS.md:41`). `gh` is run only by `crates/harness-cli/src/adapters/github.rs` (✅ `:1`). The new `open_prs` goes there.
+- **The app's code lives in `menubar/`**, a SwiftPM package at the repo root, beside `crates/`. It is not a Cargo crate, so rule 9 (✅ `AGENTS.md:39`) is not touched: the app depends on no crate and no crate depends on it.
 
 ### Where the data already is
 
@@ -115,9 +115,9 @@ One fixture file per contract, kept in `menubar/Tests/HarnessMenuBarTests/Fixtur
 }
 ```
 
-- `daemon` is `running`, `paused` or `not_running`, chosen exactly as `render` chooses its text (✅ `status.rs:74`–`80`): not loaded wins over paused.
+- `daemon` is `running`, `paused` or `not_running`, chosen exactly as `render` chooses its text (✅ `status.rs:95`–`101`): not loaded wins over paused.
 - `paused` is the marker alone, so the button says the right thing even when the daemon is not running.
-- `last_run` is `null` when there has been no run. `at` is RFC 3339 **with whole seconds**. ✅ The real run log writes fractions of a second (probe N1), and ✅ Swift's `.iso8601` date decoding read the whole-second form in the prototype's test (probe S2). Whether it reads fractions is ❓, so the CLI does not send them.
+- `last_run` is `null` when there has been no run. `at` is RFC 3339 **with whole seconds**. ✅ The real run log writes fractions of a second (probe N1), and ✅ Swift's `.iso8601` date decoding read the whole-second form in the prototype's test (probe S2). Whether it reads fractions was ❓ when this was written, so the CLI does not send them (it does on macOS 26.7.3, §12).
 - `warnings` is a list of ready-to-show sentences. Today it holds at most the tripwire sentence (✅ `status.rs:101`).
 - `nightly_last` is the local date of the last nightly run the daemon started, as `YYYY-MM-DD`, or `null`. `nightly_actions` is what the **last** nightly run did, the most important first: `failed`, `refused` and `merge stopped`, then `effect` (whether a merged change helped), then `opened`, `merged` and `would open` (all of these, up to 20), then up to five lines of bookkeeping (`counts`, `scanned`, `skipped` and the rest). Each entry carries `level`: `trouble`, `news` or `other`. A log line with no time belongs to no run and is left out. Each has `project`, `what` and `detail`; `harness status` prints the same ones as `project what: detail` (changed 2026-12-08, decision 17).
 - It carries counts, costs, a project slug and memory names only, the same as `harness status` (rule 2; ✅ `status.rs:13`).
@@ -198,7 +198,7 @@ This **reopens** the earlier line "Built with Tauri 2" (rule 8). See decision 5.
 ### Requirements
 
 - macOS 13 or newer. ✅ The prototype compiled for `arm64-apple-macos13.0` with `MenuBarExtra` (probe S1).
-- ✅ Builds with Xcode 27.2 installed. Whether the Command Line Tools alone are enough is ❓.
+- ✅ Builds with Xcode 27.2 installed. The Command Line Tools alone are enough to build it, though not to run its tests (§12).
 
 ## 6. Design
 
@@ -282,7 +282,7 @@ All dated 2026-12-02. The owner's instruction of 2026-12-01 was to resolve each 
 
 | 17 | Which nightly lines does status show? Reopens decision 14 (rule 8), 2026-12-08. | **The last run's lines, the most important first, as objects with `project`, `what` and `detail`: every line that matters (up to 20), then up to five of bookkeeping.** After the outside review of 2026-12-08: a limit of six over everything could still hide a line that matters behind six others, `refused` and `merge stopped` count as trouble, the last run is the lines at the end of the file with one time, and a nightly run with trouble turns the menu-bar icon into the warning. | Decision 14 showed the last five lines of the log. ✅ A run writes its `effect` verdicts first and eight lines in all on the scratch repo (`~/.harness/logs/nightly.jsonl`, run of 2026-12-07), so the verdict on a merged change, the one line that answers "did it help", was never shown. The app needs `what` apart from the text to give the verdict its own place, and reading it out of a sentence in Swift would be a rule in Swift (decision 6). ✅ `crates/harness-cli/src/commands/slow.rs` (`recent_actions`), with a test that a verdict is not pushed out by the lines after it. |
 | 18 | How is the panel laid out? Reopens the line-by-line panel of §2 (rule 8), 2026-12-08. | **A heading with the state and a coloured mark; three tiles (queue, runs today with a bar against the daily cap, reported cost); the last run and warnings each with a mark; the nightly lines as in decision 17; each proposal as a card with the evidence line, the title, the kind as a tag and an arrow.** The words are the same as `harness status` (design principle 5); only the arrangement changed. | The owner asked on 2026-12-08 for a better-looking interface. The first panel was eleven lines of text of one weight, and the bookkeeping lines of the nightly run took as much room as the proposals. The new tokens are still system colours, text styles and SF Symbols, all in `Tokens.swift`; the fills are the text colour at low opacity, so light and dark still share one table. ✅ Checked in the running app in dark mode and by an off-screen render in light mode (`panel-live.png`, `panel.png`); every element has a spoken name (accessibility API walk, 0 unnamed). Added the same day: when the daemon runs but the icon warns for something in status (a failed last run, a warning, nightly trouble), the heading shows the warning mark and "Something below needs a look.", so the panel does not answer a warning icon with a green tick. |
-| 19 | How does a person get the rest of a line the panel cut? 2026-12-08. | **Its tooltip shows it and a right-click copies it.** One place does both (`external` in `HarnessMenuBarApp.swift`), for the status lines, warnings, nightly lines and proposal problems. What they give is the line as the CLI prints it, at most 200 characters (`status.rs`). A proposal row has neither: a click opens its pull request. | A button per line would cost panel height on every row for something rarely needed; `harness status` prints the same text for anyone in a terminal. |
+| 19 | How does a person get the rest of a line the panel cut? 2026-12-08. | **Its tooltip shows it and a right-click copies it.** One place does both (`external` in `HarnessMenuBarApp.swift`), for the status lines, warnings, nightly lines and proposal problems. What they give is the line as the CLI prints it, which is already cut: 200 characters for what a run said and for each part of a nightly line (`status.rs`), 300 for a proposal problem (`proposals.rs`). A proposal row has neither: a click opens its pull request. | A button per line would cost panel height on every row for something rarely needed; `harness status` prints the same text for anyone in a terminal. |
 
 ## 11. Probes run for this spec
 

@@ -9,8 +9,20 @@ func said(_ e: AXUIElement) -> String { [kAXTitleAttribute, kAXDescriptionAttrib
 let app = NSWorkspace.shared.runningApplications.first { $0.bundleURL?.lastPathComponent == "Harness.app" }!
 let ax = AXUIElementCreateApplication(app.processIdentifier)
 let item = kids(attr(ax, "AXExtrasMenuBar") as! AXUIElement).first!
-AXUIElementPerformAction(item, kAXPressAction as CFString)
-Thread.sleep(forTimeInterval: 4)
+// Pressing the item toggles the panel, so it is pressed only while no panel is on screen. The
+// app keeps listing a closed panel as a window, so the screen's own list is asked, after a
+// pause that lets a panel that is still closing finish.
+func shown() -> Bool {
+    ((CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []).contains {
+        ($0[kCGWindowOwnerPID as String] as? Int32) == app.processIdentifier
+            && (($0[kCGWindowBounds as String] as? [String: CGFloat])?["Height"] ?? 0) > 100
+    }
+}
+Thread.sleep(forTimeInterval: 2)
+for _ in 0..<3 where !shown() {
+    AXUIElementPerformAction(item, kAXPressAction as CFString)
+    Thread.sleep(forTimeInterval: 4)
+}
 let windows = (attr(ax, kAXWindowsAttribute) as? [AXUIElement]) ?? []
 guard let w = windows.first, let b = all(w, "AXButton").first(where: { said($0).hasPrefix(CommandLine.arguments[1]) }) else { print("button not found"); exit(4) }
 AXUIElementPerformAction(b, kAXPressAction as CFString)

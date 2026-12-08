@@ -263,7 +263,7 @@ pub async fn setup(
             done.push(format!("the daemon will use {}", path.display()));
         }
         None => done.push(
-            "claude not found on PATH: install Claude Code and re-run setup (no lessons are filed until then)"
+            "claude not found on PATH: install Claude Code and re-run setup (until then the daemon uses the path an earlier setup saved, if any)"
                 .into(),
         ),
     }
@@ -486,7 +486,7 @@ mod tests {
         let mut done = Vec::new();
         let checks = setup(&home, &o, &mut ok_runner, &mut done).await.unwrap();
         for line in [
-            "claude not found on PATH: install Claude Code and re-run setup (no lessons are filed until then)",
+            "claude not found on PATH: install Claude Code and re-run setup (until then the daemon uses the path an earlier setup saved, if any)",
             "no LaunchAgent on this system: run `harness daemon` yourself",
         ] {
             assert!(done.iter().any(|d| d == line), "{line}: {done:?}");

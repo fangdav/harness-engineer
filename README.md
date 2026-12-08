@@ -52,7 +52,7 @@ The runners and result files are in [`evals/`](evals/).
 
 ## Build and test
 
-You need Rust (the version in `rust-toolchain.toml`), Docker for the test database, and Swift for the menu-bar app.
+You need Rust (the version in `rust-toolchain.toml`), Docker for the test database, Python 3 for the docs check, and, for the menu-bar app, macOS 13 or newer with Swift.
 Apple's Command Line Tools are enough to build the app; its tests need Xcode, which brings XCTest.
 
 ```sh
@@ -61,12 +61,16 @@ cp .env.example .env               # DATABASE_URL for the tests, which make thei
 export SQLX_OFFLINE=true           # check queries against the committed .sqlx cache, as CI does
 
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --workspace
+cargo sqlx prepare --workspace --check   # needs sqlx-cli; the .sqlx cache matches the queries
 swift test --package-path menubar
+python3 docs/check.py                    # links and path:line citations in the docs
 ```
 
 All fixtures and eval cases are synthetic. No real session transcript or memory is in this repository.
 
 ## Run it
+
+The laptop needs [Claude Code](https://claude.com/claude-code) installed and signed in: the daemon runs it to file lessons.
 
 ```sh
 cargo install --path crates/harness-cli      # installs `harness`
@@ -88,7 +92,7 @@ repos = ["/path/to/a/checkout"]
 The server runs from `deploy/` (Docker Compose and Caddy) against any Postgres with pgvector.
 Its design is in [`docs/plans/01-thin-server-and-install/spec.md`](docs/plans/01-thin-server-and-install/spec.md).
 
-To add a teammate, run the server's admin commands on the server machine, in `deploy/`.
+To add a teammate, run the server's admin commands on the server machine, in the folder that holds its `compose.yaml` (`deploy/ship.sh` puts it in `/opt/harness`).
 They talk to the database directly and are not reachable over the network:
 
 ```sh

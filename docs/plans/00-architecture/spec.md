@@ -41,7 +41,7 @@ It has two lanes:
 │  `harness daemon` (LaunchAgent)                           ▼                   │  │
 │   ├─ condense transcript (Rust, local) ─► ~/.harness/work/                   │  │
 │   ├─ FAST LANE: engine = `claude -p` (isolated, subscription) ─ MCP ─────────┼──┤
-│   └─ SLOW LANE (03): nightly engine ─► signal summaries ─► server; PR ─► GitHub │
+│   └─ SLOW LANE (03): nightly engine ─► signals kept on the laptop; PR ─► GitHub │
 │                                                                              │  │
 │  raw transcripts never leave this box (rule 18)                              │  │
 └──────────────────────────────────────────────────────────────────────────────┘  │
@@ -72,7 +72,7 @@ It has two lanes:
 2. **During a session.** The agent calls the MCP tools. The server applies `Scope`, the memory rules and the access log.
 3. **Session end (02).** A shim hook appends `{session_id, transcript_path, cwd, agent}` to the local queue and exits at once. ✅ Claude Code `SessionEnd` hooks share a 1.5 s budget (code.claude.com/docs/en/hooks), so hooks only queue work.
 4. **Fast lane (02).** After a 10-minute debounce, the daemon condenses the new part of the transcript and runs the isolated engine. The engine searches before it writes, then files or supersedes memories through MCP with `X-Harness-Source: engine`.
-5. **Slow lane (03).** Nightly, the daemon uploads signal summaries, then runs the engine over recent sessions plus the team's summaries. It proposes ladder moves as PRs, checking open and closed `harness` PRs first.
+5. **Slow lane (03).** Nightly, the daemon runs the engine over the signals of recent sessions. In v1 those signal records stay on the laptop (03 spec); uploading summaries so that a run can use the whole team's is not built. It proposes ladder moves as PRs, checking open and closed `harness` PRs first.
 
 ## 6. Memory tiers and the context-cost ladder
 

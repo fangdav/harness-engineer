@@ -41,8 +41,20 @@ guard let bar = attr(ax, "AXExtrasMenuBar"), let item = kids(bar as! AXUIElement
 }
 print("menu-bar item:")
 walk(item, 1)
-AXUIElementPerformAction(item, kAXPressAction as CFString)
-Thread.sleep(forTimeInterval: 4.0)
+// Pressing the item toggles the panel, so it is pressed only while no panel is on screen. The
+// app keeps listing a closed panel as a window, so the screen's own list is asked, after a
+// pause that lets a panel that is still closing finish.
+func shown() -> Bool {
+    ((CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []).contains {
+        ($0[kCGWindowOwnerPID as String] as? Int32) == app.processIdentifier
+            && (($0[kCGWindowBounds as String] as? [String: CGFloat])?["Height"] ?? 0) > 100
+    }
+}
+Thread.sleep(forTimeInterval: 2)
+for _ in 0..<3 where !shown() {
+    AXUIElementPerformAction(item, kAXPressAction as CFString)
+    Thread.sleep(forTimeInterval: 4)
+}
 var windows = (attr(ax, kAXWindowsAttribute) as? [AXUIElement]) ?? []
 print("panel (\(windows.count) window):")
 for w in windows { walk(w, 1) }
@@ -63,8 +75,11 @@ if let id = mine.first?[kCGWindowNumber as String] as? Int {
     try? p.run()
     p.waitUntilExit()
     print("saved window \(id): exit \(p.terminationStatus)")
+    AXUIElementPerformAction(item, kAXPressAction as CFString)
+    print("elements with no spoken name: \(unnamed)")
+    exit(p.terminationStatus)
 } else {
+    // With the screen locked no window opens, and the walk above then proves nothing.
     print("no panel window found to capture")
+    exit(5)
 }
-AXUIElementPerformAction(item, kAXPressAction as CFString)
-print("elements with no spoken name: \(unnamed)")

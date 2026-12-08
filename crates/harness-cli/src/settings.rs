@@ -191,7 +191,7 @@ pub fn setup_target(
         (None, key) => {
             let saved = std::fs::read_to_string(home.credentials_file()).ok();
             let saved = saved.map(|saved| saved.trim().to_string());
-            Ok((server_url(home)?, key.or(saved)))
+            Ok((server_url(home)?, key.or(saved.filter(|k| !k.is_empty()))))
         }
     }
 }
@@ -501,6 +501,12 @@ mod tests {
         // The credentials file is missing: a key given now is enough.
         assert_eq!(target(None, Some("hk_new")), Ok(saved));
         // With neither, the person is asked for the key.
+        assert_eq!(
+            target(None, None),
+            Ok(("https://h.example".to_string(), None))
+        );
+        // An empty credentials file is no key.
+        std::fs::write(home.credentials_file(), "\n").unwrap();
         assert_eq!(
             target(None, None),
             Ok(("https://h.example".to_string(), None))

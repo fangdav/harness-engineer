@@ -18,7 +18,8 @@ pub struct Me {
 /// The key rides in a header on every request, so only TLS may carry it off this machine.
 /// The message never repeats the URL, which could hold a password.
 pub fn check_server_url(url: &str) -> anyhow::Result<()> {
-    let ok = reqwest::Url::parse(url).is_ok_and(|u| match u.scheme() {
+    let parsed = reqwest::Url::parse(url).ok();
+    let ok = parsed.as_ref().is_some_and(|u| match u.scheme() {
         "https" => u.has_host(),
         "http" => matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")),
         _ => false,
@@ -26,6 +27,13 @@ pub fn check_server_url(url: &str) -> anyhow::Result<()> {
     anyhow::ensure!(
         ok,
         "server_url must start with https:// (plain http works only for localhost, 127.0.0.1 and ::1)"
+    );
+    // Messages name the server by this address, so it may hold nothing secret.
+    let plain = parsed
+        .is_some_and(|u| u.username().is_empty() && u.password().is_none() && u.query().is_none());
+    anyhow::ensure!(
+        plain,
+        "server_url must not hold a user name, a password or a query"
     );
     Ok(())
 }
@@ -50,14 +58,22 @@ impl Client {
             anyhow!(e.without_url()).context(format!("could not reach {}", self.base))
         })?;
         let status = res.status();
-        let body: Value = res.json().await.unwrap_or(Value::Null);
+        let body = res.json::<Value>().await;
         if !status.is_success() {
             bail!(
                 "{status}: {}",
-                body["error"].as_str().unwrap_or("request failed")
+                body.ok()
+                    .as_ref()
+                    .and_then(|body| body["error"].as_str())
+                    .unwrap_or("request failed")
             );
         }
-        Ok(body)
+        body.map_err(|e| {
+            anyhow!(e.without_url()).context(format!(
+                "{} answered with something that is not JSON",
+                self.base
+            ))
+        })
     }
 
     pub async fn healthz(&self) -> anyhow::Result<()> {
@@ -155,6 +171,16 @@ mod tests {
                 "{bad}"
             );
             assert!(Client::new(bad, "hk_x", Duration::from_secs(1)).is_err());
+        }
+        for secret in [
+            "https://user:pw@harness.example",
+            "https://user@harness.example",
+            "https://harness.example/?token=abc",
+        ] {
+            assert_eq!(
+                check_server_url(secret).unwrap_err().to_string(),
+                "server_url must not hold a user name, a password or a query"
+            );
         }
     }
 }
