@@ -94,6 +94,7 @@ pub fn run_batch(
             max_turns: lane.max_turns,
             server_url: server.url,
             key: server.key,
+            project,
             work_dir: &work,
             prompt: &prompt,
             timeout: engine::TIMEOUT,

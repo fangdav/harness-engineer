@@ -33,7 +33,7 @@ One list, gathered from every change log and every spec's "Not verified" section
 8. `NO_PROXY` is not copied for the daemon. Looked at 2026-12-08 and left: it needs a second stored setting threaded to three commands, for a set-up nobody has reported. `debugging.md` has no proxy entry.
 9. The slow lane names its model `opus` instead of a pinned id (03 spec, decision 28). Not done on purpose: changing `skills/slow-lane/flags.json` changes its hash, which voids every recorded eval pass and closes the agent's merges until all suites are re-run, and which model to pin is a model-quality default (rule 19).
 10. A pull request left unlabelled by a failed create is not adopted later; ~~the merge line misleads on a repo with no checks~~ (reworded 2026-12-08).
-11. The project slug is parsed back out of the engine's prompt (`crates/harness-cli/src/adapters/engine.rs`).
+11. ~~The project slug is parsed back out of the engine's prompt.~~ Done 2026-12-08: the run carries its project as a field.
 12. Slow-lane review items R7, R10, R11, R13 (slow-lane log, Follow-ups).
 13. Smaller server items. ~~`doctor` passes a revoked key~~ (not so, checked 2026-12-08: its key check calls an authenticated route, `crates/harness-cli/src/commands/doctor.rs:91`, and a revoked key gets 401 there, `crates/harness-server/tests/auth.rs:83`). ~~`memory_update` cannot reach a `_team` memory~~ (it can with project `_team`; the error now says so, 2026-12-08). Left: private and project names can shadow each other; the installer (01 plan, Task 21) is not built.
 14. Live checks never run: `gh pr merge --disable-auto`, a push from a nightly run the daemon started, SSH remotes, two real batches with a pause between them, increased contrast.

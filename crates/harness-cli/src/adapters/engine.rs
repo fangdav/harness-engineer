@@ -35,6 +35,8 @@ pub struct EngineRun<'a> {
     pub max_turns: u32,
     pub server_url: &'a str,
     pub key: &'a str,
+    /// The one project the server lets this run write to.
+    pub project: &'a str,
     /// The run's own folder: the cwd, and the only place the engine can read.
     pub work_dir: &'a Path,
     pub prompt: &'a str,
@@ -163,12 +165,12 @@ fn tool_errors(events: &[Value]) -> Vec<String> {
 
 /// `${HARNESS_API_KEY}` is expanded by Claude Code from the child's environment, so the key is not in `ps`.
 /// `X-Harness-Project` binds the run to one project on the server; without it the server refuses engine writes.
-fn mcp_config(server_url: &str, project: Option<&str>) -> String {
-    let mut headers =
-        json!({"Authorization": "Bearer ${HARNESS_API_KEY}", "X-Harness-Source": "engine"});
-    if let Some(project) = project {
-        headers["X-Harness-Project"] = json!(project);
-    }
+fn mcp_config(server_url: &str, project: &str) -> String {
+    let headers = json!({
+        "Authorization": "Bearer ${HARNESS_API_KEY}",
+        "X-Harness-Source": "engine",
+        "X-Harness-Project": project
+    });
     json!({"mcpServers": {"harness": {
         "type": "http",
         "url": format!("{}/mcp", server_url.trim_end_matches('/')),
@@ -177,16 +179,8 @@ fn mcp_config(server_url: &str, project: Option<&str>) -> String {
     .to_string()
 }
 
-/// The slug on the `Project slug: <slug>` line that `fast_lane::run_batch` ends the prompt with.
-fn project(prompt: &str) -> Option<&str> {
-    prompt
-        .lines()
-        .rev()
-        .find_map(|l| l.strip_prefix("Project slug: "))
-}
-
 fn args(run: &EngineRun) -> Vec<String> {
-    let mcp = mcp_config(run.server_url, project(run.prompt));
+    let mcp = mcp_config(run.server_url, run.project);
     let max_turns = run.max_turns.to_string();
     [
         "-p",
@@ -447,6 +441,7 @@ mod tests {
             max_turns: 30,
             server_url: "https://h.example",
             key: "hk_test",
+            project: "acme-shop",
             work_dir: work,
             prompt: "PROMPT",
             timeout,
@@ -488,7 +483,7 @@ mod tests {
             ),
             (
                 "--mcp-config",
-                r#"{"mcpServers":{"harness":{"type":"http","url":"https://h.example/mcp","headers":{"Authorization":"Bearer ${HARNESS_API_KEY}","X-Harness-Source":"engine"}}}}"#,
+                r#"{"mcpServers":{"harness":{"type":"http","url":"https://h.example/mcp","headers":{"Authorization":"Bearer ${HARNESS_API_KEY}","X-Harness-Project":"acme-shop","X-Harness-Source":"engine"}}}}"#,
             ),
             ("--permission-prompts", "none"),
             ("--max-turns", "30"),
@@ -659,17 +654,12 @@ mod tests {
     }
 
     #[test]
-    fn the_run_is_bound_to_the_project_named_in_the_prompt() {
-        let headers = |prompt: &str| {
-            let config = mcp_config("https://h.example", project(prompt));
-            serde_json::from_str::<Value>(&config).unwrap()["mcpServers"]["harness"]["headers"]
-                .clone()
-        };
-        let bound =
-            headers("PROMPT\nProject slug: acme-shop\nFiles in the current folder: session-1.md\n");
-        assert_eq!(bound["X-Harness-Project"], "acme-shop");
-        assert_eq!(bound["X-Harness-Source"], "engine");
-        assert_eq!(headers("PROMPT")["X-Harness-Project"], Value::Null);
+    fn the_run_is_bound_to_its_project() {
+        let config = mcp_config("https://h.example", "acme-shop");
+        let headers =
+            &serde_json::from_str::<Value>(&config).unwrap()["mcpServers"]["harness"]["headers"];
+        assert_eq!(headers["X-Harness-Project"], "acme-shop");
+        assert_eq!(headers["X-Harness-Source"], "engine");
     }
 
     #[test]
@@ -877,6 +867,7 @@ mod tests {
             max_turns: 30,
             server_url: "https://h.example",
             key: "hk_test",
+            project: "acme-shop",
             work_dir: work.path(),
             prompt: "PROMPT",
             timeout: Duration::from_secs(1),
