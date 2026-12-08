@@ -72,6 +72,7 @@ Left from the review, not done:
 | 12-08, round 7 | Rule files and the 04 spec corrected (findings 7 to 11, 13, 14) | They named a test, a feature flag, a module, traits and retries that do not exist | `.agent/rules/{testing,api,architecture,conventions}.md`, `AGENTS.md`, `docs/plans/04-menubar-ui/spec.md`, each checked against the code | Done |
 | 12-08, round 8 | Test for setup without `--server` | The round 7 row said the path had no test | `settings::setup_target` and `setup_without_a_server_repeats_the_saved_one`; `cargo test --workspace`: 488 passed, 0 failed | Done |
 | 12-08, round 9 | A right-click on any line someone else wrote offers Copy | A tooltip cannot be pasted into a bug report; a menu costs no panel height | `menubar/Sources/HarnessMenuBar/HarnessMenuBarApp.swift:203` (`external`); `swift test --package-path menubar`: 18 tests, 0 failures | Built; not tried in the running app (screen locked) |
+| 12-08, live check | Looked at the panel in the running app after the screen unlocked (build of round 9) | Rounds 4 to 9 had only been seen in off-screen pictures | A capture of the panel window and its accessibility tree: heading "Running", three tiles (0 waiting, 4 of 20 runs, $1.23), last run, the nightly effect line with "5 more lines", 2 proposals, Pause and Quit; 0 elements with no spoken name | Matches the off-screen pictures. The right-click Copy and the troubled heading were not exercised: nothing was in trouble, and the capture does not right-click |
 
 ## Where it runs
 
@@ -90,4 +91,4 @@ Not run: VoiceOver's own voice; light mode in the running app; increased contras
 ## Follow-ups
 
 - The owner fixes the GitHub account's billing so CI runs again.
-- Look at the round 4 panel in the running app once the screen is unlocked.
+- Try the right-click Copy on a panel line in the running app.
