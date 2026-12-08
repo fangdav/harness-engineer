@@ -34,7 +34,7 @@ fn names(out: &search::SearchOutput) -> Vec<&str> {
 }
 
 async fn fixture(s: &common::Seed) -> harness_server::domain::Scope {
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     for (n, t, b) in [
         (
             "armed-but-no-orders",
@@ -42,14 +42,14 @@ async fn fixture(s: &common::Seed) -> harness_server::domain::Scope {
             "armed but no orders means relaunch the engine",
         ),
         (
-            "kalshi-rsa-signing",
+            "payments-rsa-signing",
             MemoryType::Reference,
-            "kalshi requests are signed with rsa pss",
+            "payments requests are signed with rsa pss",
         ),
         (
             "join-keys",
             MemoryType::Project,
-            "join signal_intents on idempotency_key, see [[kalshi-rsa-signing]]",
+            "join orders on idempotency_key, see [[payments-rsa-signing]]",
         ),
     ] {
         memories::write(&s.state, &a, &s.alice, input(n, t, b))
@@ -73,7 +73,7 @@ async fn keyword_and_meaning_both_find_results(db: PgPool) {
         .unwrap();
     let got = names(&out);
     assert_eq!(got[0], "armed-but-no-orders");
-    let unrelated = got.iter().position(|n| *n == "kalshi-rsa-signing");
+    let unrelated = got.iter().position(|n| *n == "payments-rsa-signing");
     assert!(unrelated.is_none_or(|p| p > 0), "unrelated ranks below");
     assert!(out.note.is_none());
 }
@@ -97,7 +97,7 @@ async fn disabled_embedder_falls_back_to_keyword(db: PgPool) {
 async fn hidden_memories_never_appear(db: PgPool) {
     let s = common::seed(db).await;
     let a = fixture(&s).await;
-    memories::archive(&s.state, &a, &s.alice, "kalshi-rsa-signing", "gone")
+    memories::archive(&s.state, &a, &s.alice, "payments-rsa-signing", "gone")
         .await
         .unwrap();
     let mut private = input(
@@ -118,12 +118,12 @@ async fn hidden_memories_never_appear(db: PgPool) {
     memories::write(&s.state, &a, &s.alice, newer)
         .await
         .unwrap();
-    let b = s.scope(&s.bob, "fight-stack").await;
+    let b = s.scope(&s.bob, "acme-shop").await;
     let out = search::search(&s.state, &b, &s.bob, q("relaunch rsa"))
         .await
         .unwrap();
     let got = names(&out);
-    assert!(!got.contains(&"kalshi-rsa-signing"), "archived");
+    assert!(!got.contains(&"payments-rsa-signing"), "archived");
     assert!(
         !got.contains(&"alice-secret-plan"),
         "someone else's private"
@@ -141,7 +141,7 @@ async fn type_filter_limit_and_related(db: PgPool) {
     let out = search::search(&s.state, &a, &s.alice, p).await.unwrap();
     assert_eq!(names(&out), ["join-keys"]);
     assert!(
-        out.related.iter().any(|r| r.name == "kalshi-rsa-signing"),
+        out.related.iter().any(|r| r.name == "payments-rsa-signing"),
         "one-hop neighbour of the top hit"
     );
     for i in 0..30 {
@@ -187,7 +187,7 @@ async fn odd_queries_do_not_error(db: PgPool) {
     for odd in [
         "\"armed but\"",
         "-relaunch",
-        "rsa OR kalshi",
+        "rsa OR payments",
         "'; drop table harness.memories; --",
         "the a an",
         "héllo wörld 日本語 🚀",
@@ -241,7 +241,7 @@ async fn scope_decides_what_search_returns(db: PgPool) {
     );
     assert!(names(&alice_got).contains(&"alice-private"), "own private");
     assert!(names(&alice_got).contains(&"team-relaunch"), "_team member");
-    let b = s.scope(&s.bob, "fight-stack").await;
+    let b = s.scope(&s.bob, "acme-shop").await;
     let bob_got = search::search(&s.state, &b, &s.bob, q("relaunch"))
         .await
         .unwrap();

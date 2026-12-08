@@ -23,7 +23,7 @@ fn input(name: &str, t: MemoryType) -> WriteInput {
 #[sqlx::test(migrations = "../../migrations")]
 async fn wakeup_shows_header_pins_and_ranked_but_hides_the_rest(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(
         &s.state,
         &a,
@@ -84,10 +84,10 @@ async fn wakeup_shows_header_pins_and_ranked_but_hides_the_rest(db: PgPool) {
     .await
     .unwrap();
 
-    let b = s.scope(&s.bob, "fight-stack").await;
+    let b = s.scope(&s.bob, "acme-shop").await;
     let text = wakeup_text(&s.state, &b, &s.bob).await.unwrap();
-    assert!(text.contains("project `fight-stack`"));
-    assert!(text.contains("Pass `project: \"fight-stack\"`"));
+    assert!(text.contains("project `acme-shop`"));
+    assert!(text.contains("Pass `project: \"acme-shop\"`"));
     assert!(text.contains("## Pinned\n- pinned-fact — about pinned-fact"));
     assert!(text.contains("- a-correction — about a-correction"));
     assert!(text.contains("- team-wide"), "team memories are included");
@@ -99,7 +99,7 @@ async fn wakeup_shows_header_pins_and_ranked_but_hides_the_rest(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn wakeup_respects_budget_and_prefers_recent(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     for i in 0..120 {
         memories::write(
             &s.state,
@@ -150,7 +150,7 @@ fn at(text: &str, name: &str) -> usize {
 #[sqlx::test(migrations = "../../migrations")]
 async fn in_links_from_live_memories_raise_rank(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     for (n, b) in [
         ("popular", "b"),
         ("plain", "b"),
@@ -174,8 +174,8 @@ async fn in_links_from_live_memories_raise_rank(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn another_users_private_links_do_not_count(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
-    let b = s.scope(&s.bob, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
+    let b = s.scope(&s.bob, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, with_body("boosted", "b"))
         .await
         .unwrap();

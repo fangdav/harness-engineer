@@ -161,7 +161,7 @@ mod tests {
     fn fake_vectors_are_unit_length_and_word_sensitive() {
         let a = fake_vector("armed but no orders");
         let b = fake_vector("why are orders not firing");
-        let c = fake_vector("kalshi rsa signing");
+        let c = fake_vector("payments rsa signing");
         assert!((cos(&a, &a) - 1.0).abs() < 1e-5);
         assert!(
             cos(&a, &b) > cos(&a, &c),

@@ -135,7 +135,7 @@ mod tests {
         std::fs::create_dir_all(dir.path().join(".harness")).unwrap();
         std::fs::write(
             dir.path().join(".harness/config.toml"),
-            "project = \"fight-stack\"\n",
+            "project = \"acme-shop\"\n",
         )
         .unwrap();
         dir
@@ -177,7 +177,7 @@ mod tests {
         );
         let items = queue::read_all(&home.queue_dir());
         assert_eq!(items.len(), 1, "a second turn overwrites");
-        assert_eq!(items[0].project, "fight-stack");
+        assert_eq!(items[0].project, "acme-shop");
         assert_eq!(items[0].enqueued_at, now());
     }
 

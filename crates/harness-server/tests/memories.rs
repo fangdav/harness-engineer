@@ -20,7 +20,7 @@ fn input(name: &str, body: &str) -> WriteInput {
 #[sqlx::test(migrations = "../../migrations")]
 async fn write_then_get_round_trip(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     let out = memories::write(
         &s.state,
         &a,
@@ -30,7 +30,7 @@ async fn write_then_get_round_trip(db: PgPool) {
     .await
     .unwrap();
     assert_eq!((out.name.as_str(), out.revision), ("join-keys", 1));
-    let b = s.scope(&s.bob, "fight-stack").await;
+    let b = s.scope(&s.bob, "acme-shop").await;
     let v = memories::get(&s.state, &b, &s.bob, "join-keys")
         .await
         .unwrap();
@@ -41,18 +41,18 @@ async fn write_then_get_round_trip(db: PgPool) {
             v.revision,
             v.project.as_str()
         ),
-        ("alice", "agent", 1, "fight-stack")
+        ("alice", "agent", 1, "acme-shop")
     );
 }
 
 #[sqlx::test(migrations = "../../migrations")]
 async fn private_memories_are_invisible_to_others(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     let mut w = input("my-note", "personal");
     w.visibility = Visibility::Private;
     memories::write(&s.state, &a, &s.alice, w).await.unwrap();
-    let b = s.scope(&s.bob, "fight-stack").await;
+    let b = s.scope(&s.bob, "acme-shop").await;
     assert!(matches!(
         memories::get(&s.state, &b, &s.bob, "my-note").await,
         Err(DomainError::NotFound(..))
@@ -67,7 +67,7 @@ async fn private_memories_are_invisible_to_others(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn other_projects_are_invisible_but_team_is_shared(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("fs-only", "x"))
         .await
         .unwrap();
@@ -90,7 +90,7 @@ async fn other_projects_are_invisible_but_team_is_shared(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn duplicate_invalid_and_secret_writes_are_rejected(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("dup", "x"))
         .await
         .unwrap();
@@ -122,7 +122,7 @@ async fn duplicate_invalid_and_secret_writes_are_rejected(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_project_memory_may_supersede_the_authors_own_private_one(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     let mut draft = input("draft-note", "private draft");
     draft.visibility = Visibility::Private;
     memories::write(&s.state, &a, &s.alice, draft)
@@ -142,7 +142,7 @@ async fn a_project_memory_may_supersede_the_authors_own_private_one(db: PgPool) 
 #[sqlx::test(migrations = "../../migrations")]
 async fn get_succeeds_when_only_the_access_log_insert_fails(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("m", "body"))
         .await
         .unwrap();
@@ -157,7 +157,7 @@ async fn get_succeeds_when_only_the_access_log_insert_fails(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn links_and_backlinks_resolve(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(
         &s.state,
         &a,
@@ -200,7 +200,7 @@ async fn links_and_backlinks_resolve(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn writes_store_embeddings_and_log_access(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("embedded", "text"))
         .await
         .unwrap();
@@ -225,11 +225,11 @@ async fn writes_store_embeddings_and_log_access(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn project_memory_wins_over_same_named_private_one(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     let mut p = input("shared-name", "alice private");
     p.visibility = Visibility::Private;
     memories::write(&s.state, &a, &s.alice, p).await.unwrap();
-    let b = s.scope(&s.bob, "fight-stack").await;
+    let b = s.scope(&s.bob, "acme-shop").await;
     memories::write(&s.state, &b, &s.bob, input("shared-name", "bob project"))
         .await
         .unwrap();
@@ -246,7 +246,7 @@ async fn project_memory_wins_over_same_named_private_one(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn nul_bytes_and_secret_shaped_names_are_rejected_on_write_and_update(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     fn invalid<T>(r: Result<T, DomainError>) -> String {
         match r {
             Err(DomainError::Invalid(m)) => m,

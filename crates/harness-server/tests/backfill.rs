@@ -28,7 +28,7 @@ fn input(name: &str) -> WriteInput {
 async fn backfill_fills_missing_and_stale_embeddings(db: PgPool) {
     let mut s = common::seed(db).await;
     s.state.embedder = Embedder::Disabled;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("m"))
         .await
         .unwrap();
@@ -59,7 +59,7 @@ async fn backfill_fills_missing_and_stale_embeddings(db: PgPool) {
 async fn one_tick_drains_a_backlog_larger_than_a_batch_and_skips_archived(db: PgPool) {
     let mut s = common::seed(db).await;
     s.state.embedder = Embedder::Disabled;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     for i in 0..66 {
         memories::write(&s.state, &a, &s.alice, input(&format!("m{i}")))
             .await
@@ -84,7 +84,7 @@ async fn one_tick_drains_a_backlog_larger_than_a_batch_and_skips_archived(db: Pg
 async fn a_vector_for_an_older_revision_is_not_stored(db: PgPool) {
     let mut s = common::seed(db).await;
     s.state.embedder = Embedder::Disabled;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("m"))
         .await
         .unwrap();
@@ -139,7 +139,7 @@ async fn embedding_model(s: &common::Seed, id: uuid::Uuid) -> Option<String> {
 async fn a_slow_embed_of_an_old_revision_does_not_overwrite_the_newer_state(db: PgPool) {
     let mut s = common::seed(db).await;
     s.state.embedder = Embedder::Disabled;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("m"))
         .await
         .unwrap();
@@ -176,7 +176,7 @@ async fn a_slow_embed_of_an_old_revision_does_not_overwrite_the_newer_state(db: 
 async fn backfill_skips_superseded_memories(db: PgPool) {
     let mut s = common::seed(db).await;
     s.state.embedder = Embedder::Disabled;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("old"))
         .await
         .unwrap();
@@ -223,7 +223,7 @@ async fn fake_voyage() -> (String, Arc<AtomicUsize>) {
 async fn a_row_the_embedder_rejects_stays_null_while_its_neighbours_are_embedded(db: PgPool) {
     let mut s = common::seed(db).await;
     s.state.embedder = Embedder::Disabled;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     for i in 0..69 {
         memories::write(&s.state, &a, &s.alice, input(&format!("m{i}")))
             .await

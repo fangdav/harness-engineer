@@ -614,12 +614,12 @@ mod tests {
         std::fs::create_dir_all(dir.path().join(".harness")).unwrap();
         std::fs::write(
             dir.path().join(".harness/config.toml"),
-            "project = \"fight-stack\"\n",
+            "project = \"acme-shop\"\n",
         )
         .unwrap();
         let deep = dir.path().join(".claude/worktrees/feature-x/src");
         std::fs::create_dir_all(&deep).unwrap();
-        assert_eq!(find_project(&deep).unwrap().as_deref(), Some("fight-stack"));
+        assert_eq!(find_project(&deep).unwrap().as_deref(), Some("acme-shop"));
         assert_eq!(find_project(Path::new("/nonexistent/path")).unwrap(), None);
     }
 

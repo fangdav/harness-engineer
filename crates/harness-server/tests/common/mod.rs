@@ -10,9 +10,9 @@ use sqlx::PgPool;
 
 pub struct Seed {
     pub state: AppState,
-    pub alice: Actor, // member of fight-stack
-    pub bob: Actor,   // member of fight-stack
-    pub carol: Actor, // member of other, NOT fight-stack
+    pub alice: Actor, // member of acme-shop
+    pub bob: Actor,   // member of acme-shop
+    pub carol: Actor, // member of other, NOT acme-shop
 }
 
 impl Seed {
@@ -34,14 +34,14 @@ pub async fn seed(db: PgPool) -> Seed {
     let a = admin::add_user(&db, "alice").await.unwrap();
     let b = admin::add_user(&db, "bob").await.unwrap();
     let c = admin::add_user(&db, "carol").await.unwrap();
-    admin::add_project(&db, "fight-stack", "Fight stack")
+    admin::add_project(&db, "acme-shop", "Fight stack")
         .await
         .unwrap();
     admin::add_project(&db, "other", "Other").await.unwrap();
-    admin::add_member(&db, "fight-stack", "alice", false)
+    admin::add_member(&db, "acme-shop", "alice", false)
         .await
         .unwrap();
-    admin::add_member(&db, "fight-stack", "bob", false)
+    admin::add_member(&db, "acme-shop", "bob", false)
         .await
         .unwrap();
     admin::add_member(&db, "other", "carol", false)

@@ -30,8 +30,8 @@ mod tests {
     #[test]
     fn accepts_pool_style_names() {
         assert_eq!(
-            extract_links("[[autotrade-v3-perSecond-depth-lift-spent]]"),
-            vec!["autotrade-v3-perSecond-depth-lift-spent"]
+            extract_links("[[checkout-v3-perSecond-rate-limit-raised]]"),
+            vec!["checkout-v3-perSecond-rate-limit-raised"]
         );
     }
 }

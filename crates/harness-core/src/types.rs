@@ -105,10 +105,10 @@ mod tests {
     #[test]
     fn names_follow_the_pool_charset() {
         for ok in [
-            "alpha-mma-attribution-join-keys",
-            "0808-card-book-tape-is-gone",
-            "autotrade-v3-perSecond-depth-lift-spent",
-            "shrink-floor-open-below-0.40-2026-07-31",
+            "orders-table-join-keys",
+            "0808-nightly-backup-is-gone",
+            "checkout-v3-perSecond-rate-limit-raised",
+            "price-floor-open-below-0.40-2026-07-31",
             "a_b",
         ] {
             assert!(validate_name(ok).is_ok(), "{ok}");

@@ -6,8 +6,8 @@ use sqlx::PgPool;
 #[sqlx::test(migrations = "../../migrations")]
 async fn members_get_a_scope_that_includes_team(db: PgPool) {
     let s = common::seed(db).await;
-    let scope = s.scope(&s.alice, "fight-stack").await;
-    assert_eq!(scope.project_slug, "fight-stack");
+    let scope = s.scope(&s.alice, "acme-shop").await;
+    assert_eq!(scope.project_slug, "acme-shop");
     assert!(scope.read_ids().contains(&scope.team_id));
     assert_eq!(scope.read_ids().len(), 2);
 }
@@ -23,15 +23,15 @@ async fn everyone_can_use_team(db: PgPool) {
 async fn non_members_unknown_and_missing_projects_are_rejected(db: PgPool) {
     let s = common::seed(db).await;
     let db = &s.state.db;
-    let not_member = scope_for(db, &s.carol, "fight-stack").await.unwrap_err();
+    let not_member = scope_for(db, &s.carol, "acme-shop").await.unwrap_err();
     assert_eq!(
         not_member.to_string(),
-        "no project named fight-stack that you are a member of: check the slug, or ask an admin to add you"
+        "no project named acme-shop that you are a member of: check the slug, or ask an admin to add you"
     );
     let unknown = scope_for(db, &s.carol, "nope").await.unwrap_err();
     assert_eq!(
         unknown.to_string(),
-        not_member.to_string().replace("fight-stack", "nope"),
+        not_member.to_string().replace("acme-shop", "nope"),
         "a slug that does not exist reads the same as one the caller is not in"
     );
     assert!(matches!(
@@ -96,13 +96,13 @@ async fn is_visible_truth_table(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn team_is_readable_only_while_a_member_of_team(db: PgPool) {
     let s = common::seed(db).await;
-    let before = s.scope(&s.alice, "fight-stack").await;
+    let before = s.scope(&s.alice, "acme-shop").await;
     assert!(before.read_ids().contains(&before.team_id));
     admin::remove_member(&s.state.db, "_team", "alice")
         .await
         .unwrap();
-    let after = s.scope(&s.alice, "fight-stack").await;
+    let after = s.scope(&s.alice, "acme-shop").await;
     assert_eq!(after.read_ids(), vec![after.project_id]);
-    let bob = s.scope(&s.bob, "fight-stack").await;
+    let bob = s.scope(&s.bob, "acme-shop").await;
     assert_eq!(bob.read_ids(), vec![bob.project_id, bob.team_id]);
 }

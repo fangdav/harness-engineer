@@ -384,7 +384,7 @@ mod tests {
             "---\nname: bad name\ndescription: d\n---\nb\n",
         );
 
-        let s = import(&home, pool.path(), "fight-stack", false)
+        let s = import(&home, pool.path(), "acme-shop", false)
             .await
             .unwrap();
         assert_eq!((s.imported, s.skipped), (1, 1));
@@ -395,7 +395,7 @@ mod tests {
         );
         let bodies = seen.lock().unwrap();
         assert_eq!(bodies.len(), 1);
-        assert_eq!(bodies[0]["project"], "fight-stack");
+        assert_eq!(bodies[0]["project"], "acme-shop");
         assert_eq!(
             bodies[0]["memories"].as_array().unwrap().len(),
             1,

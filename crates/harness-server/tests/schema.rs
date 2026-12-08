@@ -32,20 +32,20 @@ async fn schema_constraints_hold(db: PgPool) {
     let s = common::seed(db).await;
     let db = &s.state.db;
 
-    let first = insert_memory(db, "fight-stack", "project", "alice", "dup")
+    let first = insert_memory(db, "acme-shop", "project", "alice", "dup")
         .await
         .unwrap();
     assert!(is_unique_violation(
-        &insert_memory(db, "fight-stack", "project", "bob", "dup").await
+        &insert_memory(db, "acme-shop", "project", "bob", "dup").await
     ));
 
-    insert_memory(db, "fight-stack", "private", "alice", "mine")
+    insert_memory(db, "acme-shop", "private", "alice", "mine")
         .await
         .unwrap();
     assert!(is_unique_violation(
-        &insert_memory(db, "fight-stack", "private", "alice", "mine").await
+        &insert_memory(db, "acme-shop", "private", "alice", "mine").await
     ));
-    insert_memory(db, "fight-stack", "private", "bob", "mine")
+    insert_memory(db, "acme-shop", "private", "bob", "mine")
         .await
         .unwrap();
 

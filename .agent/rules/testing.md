@@ -34,7 +34,7 @@ Model outputs (fast-lane extraction, slow-lane proposals) are evaluated, not uni
 
 ## Patterns
 
-- **Synthetic fixtures only** (rule 3): invent memories, transcripts and configs; never copy real sessions or the fight-stack pool into fixtures.
+- **Synthetic fixtures only** (rule 3): invent memories, transcripts and configs; never copy real sessions or a real memory pool into fixtures, and never name a real project in one.
 - **Fixture configs mirror real shapes**: model them on the structure of real Claude Code and Codex config files, with invented values.
 - **No network in default tests**: external services sit behind adapter modules (rule 11), and tests use fakes (the `Embedder` enum has a fake variant).
 - **Time**: pass timestamps in as arguments rather than calling the clock inside pure functions.

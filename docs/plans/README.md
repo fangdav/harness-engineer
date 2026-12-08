@@ -24,7 +24,7 @@ One list, gathered from every change log and every spec's "Not verified" section
 **An engineer with this repository and a Mac can close these** (most valuable first):
 
 1. The engine's tighter limits rest on a header the client sends; the source should come from the key (`crates/harness-server/src/auth.rs`; 01 log, finding 5).
-2. Real memory names from the first imported pool are still in code and tests (`crates/harness-server/src/mcp.rs`, `crates/harness-core/src/types.rs`).
+2. ~~Real memory names from the first imported pool are still in code and tests.~~ Done 2026-12-08: invented names in all of `crates/`. Left: `docs/presentation/demo.sh` and the older plans and logs still name the real project.
 3. ~~If the transcript format changes, sessions are dropped as "under three prompts" with no warning.~~ Done 2026-12-08 (02 spec, decision 26): the daemon's log names each one. Left: `harness status` does not show it.
 4. ~~`sslmode` is not enforced on `DATABASE_URL`.~~ Done 2026-12-08 (01 spec, change table): TLS is required to a remote database. Left: the certificate is not checked by default.
 5. `harness import`: always project-visible, `[[links]]` written as file stems are not resolved, CRLF and zero-width handling undecided.

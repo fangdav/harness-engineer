@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SearchArgs {
-    /// Project slug from the session-start note, e.g. "fight-stack". Required.
+    /// Project slug from the session-start note, e.g. "acme-shop". Required.
     #[serde(default)]
     pub project: Option<String>,
     /// What you want to know: plain words or exact identifiers.
@@ -39,7 +39,7 @@ pub struct GetArgs {
     /// Project slug from the session-start note. Required.
     #[serde(default)]
     pub project: Option<String>,
-    /// Memory name, e.g. "alpha-mma-attribution-join-keys".
+    /// Memory name, e.g. "orders-table-join-keys".
     pub name: String,
 }
 

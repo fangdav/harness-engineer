@@ -41,7 +41,7 @@ impl Scope {
 
 #[derive(Debug, thiserror::Error)]
 pub enum DomainError {
-    #[error("pass `project` from the session-start note (e.g. `fight-stack`)")]
+    #[error("pass `project` from the session-start note (e.g. `acme-shop`)")]
     MissingProject,
     /// One answer for "no such project" and "not a member", so a key can't list project slugs.
     #[error(

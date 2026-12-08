@@ -31,7 +31,7 @@ fn upd(name: &str, base: i32, body: &str) -> UpdateInput {
 #[sqlx::test(migrations = "../../migrations")]
 async fn update_bumps_revision_and_keeps_history(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("m", "v1 body"))
         .await
         .unwrap();
@@ -55,7 +55,7 @@ async fn update_bumps_revision_and_keeps_history(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn stale_base_revision_is_rejected(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("m", "v1"))
         .await
         .unwrap();
@@ -74,7 +74,7 @@ async fn stale_base_revision_is_rejected(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn concurrent_updates_one_wins(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("race", "v1"))
         .await
         .unwrap();
@@ -108,7 +108,7 @@ async fn concurrent_updates_one_wins(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn update_rescans_secrets_and_relinks(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("m", "no links"))
         .await
         .unwrap();
@@ -126,7 +126,7 @@ async fn update_rescans_secrets_and_relinks(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn archive_hides_the_memory(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("old", "x"))
         .await
         .unwrap();
@@ -142,7 +142,7 @@ async fn archive_hides_the_memory(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn supersede_marks_the_old_memory(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("anchor-v1", "iter-24"))
         .await
         .unwrap();
@@ -158,7 +158,7 @@ async fn supersede_marks_the_old_memory(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn supersede_with_missing_target_rolls_back(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     let mut w = input("new-fact", "x");
     w.supersedes = Some("does-not-exist".into());
     assert!(matches!(
@@ -179,7 +179,7 @@ const FAKE_TOKEN: &str = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 #[sqlx::test(migrations = "../../migrations")]
 async fn archived_memory_reads_as_archived(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("old", "x"))
         .await
         .unwrap();
@@ -195,7 +195,7 @@ async fn archived_memory_reads_as_archived(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn update_rejects_a_secret_in_the_description_without_echoing_it(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("m", "body"))
         .await
         .unwrap();
@@ -215,19 +215,19 @@ async fn update_rejects_a_secret_in_the_description_without_echoing_it(db: PgPoo
 #[sqlx::test(migrations = "../../migrations")]
 async fn another_users_private_memory_cannot_be_updated_or_archived(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     let mut w = input("mine", "alice only");
     w.visibility = Visibility::Private;
     memories::write(&s.state, &a, &s.alice, w).await.unwrap();
-    let b = s.scope(&s.bob, "fight-stack").await;
+    let b = s.scope(&s.bob, "acme-shop").await;
     let err = memories::update(&s.state, &b, &s.bob, upd("mine", 1, "bob edit"))
         .await
         .unwrap_err();
-    assert_eq!(err.to_string(), "no memory named mine in fight-stack");
+    assert_eq!(err.to_string(), "no memory named mine in acme-shop");
     let err = memories::archive(&s.state, &b, &s.bob, "mine", "nope")
         .await
         .unwrap_err();
-    assert_eq!(err.to_string(), "no memory named mine in fight-stack");
+    assert_eq!(err.to_string(), "no memory named mine in acme-shop");
     let v = memories::get(&s.state, &a, &s.alice, "mine").await.unwrap();
     assert_eq!((v.revision, v.body.as_str()), (1, "alice only"));
 }
@@ -235,7 +235,7 @@ async fn another_users_private_memory_cannot_be_updated_or_archived(db: PgPool) 
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_memory_cannot_supersede_itself(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("same", "v1"))
         .await
         .unwrap();
@@ -262,7 +262,7 @@ async fn a_memory_cannot_supersede_itself(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_private_memory_cannot_supersede_a_project_memory(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("shared-fact", "v1"))
         .await
         .unwrap();
@@ -285,7 +285,7 @@ async fn a_private_memory_cannot_supersede_a_project_memory(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn superseded_by_name_is_shown_only_when_visible(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("old-fact", "v1"))
         .await
         .unwrap();
@@ -307,7 +307,7 @@ async fn superseded_by_name_is_shown_only_when_visible(db: PgPool) {
         mine.superseded_by.as_deref(),
         Some("alice-secret-successor")
     );
-    let b = s.scope(&s.bob, "fight-stack").await;
+    let b = s.scope(&s.bob, "acme-shop").await;
     let theirs = memories::get(&s.state, &b, &s.bob, "old-fact")
         .await
         .unwrap();
@@ -317,7 +317,7 @@ async fn superseded_by_name_is_shown_only_when_visible(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn concurrent_supersedes_of_one_target_let_one_win(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("target", "v1"))
         .await
         .unwrap();
@@ -351,11 +351,11 @@ async fn concurrent_supersedes_of_one_target_let_one_win(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn superseded_note_and_private_twin_note_are_joined(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     let mut p = input("dup", "alice private");
     p.visibility = Visibility::Private;
     memories::write(&s.state, &a, &s.alice, p).await.unwrap();
-    let b = s.scope(&s.bob, "fight-stack").await;
+    let b = s.scope(&s.bob, "acme-shop").await;
     memories::write(&s.state, &b, &s.bob, input("dup", "bob project"))
         .await
         .unwrap();
@@ -384,7 +384,7 @@ async fn embedding_state(db: &PgPool) -> (bool, Option<String>) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn changing_text_clears_the_embedding_so_backfill_can_redo_it(db: PgPool) {
     let mut s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("m", "v1"))
         .await
         .unwrap();
@@ -426,7 +426,7 @@ async fn wait_for_blocked_session(db: &PgPool, expected: i64) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn update_and_archive_that_lose_the_race_to_an_archive_say_archived(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     for name in ["u", "r"] {
         memories::write(&s.state, &a, &s.alice, input(name, "v1"))
             .await
@@ -464,7 +464,7 @@ async fn a_failing_access_log_does_not_fail_a_committed_write(db: PgPool) {
         .execute(&s.state.db)
         .await
         .unwrap();
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     let out = memories::write(&s.state, &a, &s.alice, input("m", "v1"))
         .await
         .unwrap();
@@ -493,7 +493,7 @@ async fn names_taken_in_team_block_a_project_write(db: PgPool) {
     memories::write(&s.state, &team, &s.alice, input("team-rule", "always pnpm"))
         .await
         .unwrap();
-    let b = s.scope(&s.bob, "fight-stack").await;
+    let b = s.scope(&s.bob, "acme-shop").await;
     let err = memories::write(&s.state, &b, &s.bob, input("team-rule", "dup"))
         .await
         .unwrap_err();
@@ -503,7 +503,7 @@ async fn names_taken_in_team_block_a_project_write(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn archive_reason_is_scanned_and_capped(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("m", "x"))
         .await
         .unwrap();

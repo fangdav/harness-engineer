@@ -109,7 +109,7 @@ async fn exercise_every_tool(url: String, key: &str, lifecycle: ClientLifecycleM
     let w = call(
         &client,
         "memory_write",
-        json!({"project": "fight-stack", "name": "relaunch-rule",
+        json!({"project": "acme-shop", "name": "relaunch-rule",
         "description": "armed but no orders", "type": "feedback", "body": "relaunch the engine"}),
     )
     .await;
@@ -122,7 +122,7 @@ async fn exercise_every_tool(url: String, key: &str, lifecycle: ClientLifecycleM
     let s = call(
         &client,
         "memory_search",
-        json!({"project": "fight-stack", "query": "relaunch"}),
+        json!({"project": "acme-shop", "query": "relaunch"}),
     )
     .await;
     assert!(text(&s).contains("relaunch-rule"));
@@ -130,7 +130,7 @@ async fn exercise_every_tool(url: String, key: &str, lifecycle: ClientLifecycleM
     let g = call(
         &client,
         "memory_get",
-        json!({"project": "fight-stack", "name": "relaunch-rule"}),
+        json!({"project": "acme-shop", "name": "relaunch-rule"}),
     )
     .await;
     assert!(text(&g).contains("\"revision\": 1"));
@@ -138,7 +138,7 @@ async fn exercise_every_tool(url: String, key: &str, lifecycle: ClientLifecycleM
     let u = call(
         &client,
         "memory_update",
-        json!({"project": "fight-stack", "name": "relaunch-rule",
+        json!({"project": "acme-shop", "name": "relaunch-rule",
         "base_revision": 1, "body": "relaunch the engine, then check fills"}),
     )
     .await;
@@ -150,7 +150,7 @@ async fn exercise_every_tool(url: String, key: &str, lifecycle: ClientLifecycleM
     let stale = call(
         &client,
         "memory_update",
-        json!({"project": "fight-stack", "name": "relaunch-rule", "base_revision": 1, "body": "x"}),
+        json!({"project": "acme-shop", "name": "relaunch-rule", "base_revision": 1, "body": "x"}),
     )
     .await;
     assert_eq!(stale.is_error, Some(true));
@@ -162,7 +162,7 @@ async fn exercise_every_tool(url: String, key: &str, lifecycle: ClientLifecycleM
     let dup = call(
         &client,
         "memory_write",
-        json!({"project": "fight-stack", "name": "relaunch-rule",
+        json!({"project": "acme-shop", "name": "relaunch-rule",
         "description": "d", "type": "feedback", "body": "b"}),
     )
     .await;
@@ -171,7 +171,7 @@ async fn exercise_every_tool(url: String, key: &str, lifecycle: ClientLifecycleM
     let v2 = call(
         &client,
         "memory_write",
-        json!({"project": "fight-stack", "name": "relaunch-rule-v2",
+        json!({"project": "acme-shop", "name": "relaunch-rule-v2",
         "description": "d", "type": "feedback", "body": "b", "supersedes": "relaunch-rule"}),
     )
     .await;
@@ -179,7 +179,7 @@ async fn exercise_every_tool(url: String, key: &str, lifecycle: ClientLifecycleM
     let old = call(
         &client,
         "memory_get",
-        json!({"project": "fight-stack", "name": "relaunch-rule"}),
+        json!({"project": "acme-shop", "name": "relaunch-rule"}),
     )
     .await;
     assert!(text(&old).contains("superseded by relaunch-rule-v2"));
@@ -187,7 +187,7 @@ async fn exercise_every_tool(url: String, key: &str, lifecycle: ClientLifecycleM
     let a = call(
         &client,
         "memory_archive",
-        json!({"project": "fight-stack", "name": "relaunch-rule-v2", "reason": "test"}),
+        json!({"project": "acme-shop", "name": "relaunch-rule-v2", "reason": "test"}),
     )
     .await;
     assert_eq!(
@@ -197,7 +197,7 @@ async fn exercise_every_tool(url: String, key: &str, lifecycle: ClientLifecycleM
     let gone = call(
         &client,
         "memory_get",
-        json!({"project": "fight-stack", "name": "relaunch-rule-v2"}),
+        json!({"project": "acme-shop", "name": "relaunch-rule-v2"}),
     )
     .await;
     assert_eq!(text(&gone), "archived: restore via admin");
@@ -206,7 +206,7 @@ async fn exercise_every_tool(url: String, key: &str, lifecycle: ClientLifecycleM
     assert_eq!(missing.is_error, Some(true));
     assert_eq!(
         text(&missing),
-        "pass `project` from the session-start note (e.g. `fight-stack`)"
+        "pass `project` from the session-start note (e.g. `acme-shop`)"
     );
 
     let denied = call(
@@ -281,11 +281,11 @@ async fn foreign_hosts_and_oversized_bodies_are_refused(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn the_engine_source_header_is_recorded_on_mcp_writes(db: PgPool) {
     let (url, key) = serve(db.clone()).await;
-    let client = engine(&url, &key, Some("fight-stack")).await;
+    let client = engine(&url, &key, Some("acme-shop")).await;
     let w = call(
         &client,
         "memory_write",
-        json!({"project": "fight-stack", "name": "from-engine",
+        json!({"project": "acme-shop", "name": "from-engine",
         "description": "d", "type": "project", "body": "b"}),
     )
     .await;
@@ -295,7 +295,7 @@ async fn the_engine_source_header_is_recorded_on_mcp_writes(db: PgPool) {
     call(
         &plain,
         "memory_write",
-        json!({"project": "fight-stack", "name": "from-agent",
+        json!({"project": "acme-shop", "name": "from-agent",
         "description": "d", "type": "project", "body": "b"}),
     )
     .await;
@@ -397,7 +397,7 @@ fn memory(project: &str, name: &str) -> Value {
 }
 
 fn replacing(old: &str, name: &str) -> Value {
-    json!({"project": "fight-stack", "name": name, "description": "d", "type": "project",
+    json!({"project": "acme-shop", "name": name, "description": "d", "type": "project",
         "body": "b", "supersedes": old})
 }
 
@@ -427,15 +427,15 @@ const SUPERSEDED: &str =
 async fn the_engine_replaces_only_unpinned_memories_the_engine_wrote(db: PgPool) {
     let (url, key) = serve(db.clone()).await;
     let person = connect(url.clone(), &key, ClientLifecycleMode::Initialize).await;
-    let engine = engine(&url, &key, Some("fight-stack")).await;
-    accepted(&person, "memory_write", memory("fight-stack", "human-fact")).await;
+    let engine = engine(&url, &key, Some("acme-shop")).await;
+    accepted(&person, "memory_write", memory("acme-shop", "human-fact")).await;
     for name in ["engine-fact", "engine-pinned"] {
-        accepted(&engine, "memory_write", memory("fight-stack", name)).await;
+        accepted(&engine, "memory_write", memory("acme-shop", name)).await;
     }
     accepted(
         &person,
         "memory_update",
-        json!({"project": "fight-stack", "name": "engine-pinned", "base_revision": 1, "pinned": true}),
+        json!({"project": "acme-shop", "name": "engine-pinned", "base_revision": 1, "pinned": true}),
     )
     .await;
 
@@ -484,12 +484,12 @@ async fn the_engine_replaces_only_unpinned_memories_the_engine_wrote(db: PgPool)
 async fn the_engine_cannot_replace_an_engine_memory_a_person_edited(db: PgPool) {
     let (url, key) = serve(db.clone()).await;
     let person = connect(url.clone(), &key, ClientLifecycleMode::Initialize).await;
-    let engine = engine(&url, &key, Some("fight-stack")).await;
-    accepted(&engine, "memory_write", memory("fight-stack", "x")).await;
+    let engine = engine(&url, &key, Some("acme-shop")).await;
+    accepted(&engine, "memory_write", memory("acme-shop", "x")).await;
     accepted(
         &person,
         "memory_update",
-        json!({"project": "fight-stack", "name": "x", "base_revision": 1, "body": "corrected by a person"}),
+        json!({"project": "acme-shop", "name": "x", "base_revision": 1, "body": "corrected by a person"}),
     )
     .await;
     refused(
@@ -517,8 +517,8 @@ async fn the_engine_cannot_replace_an_engine_memory_a_person_edited(db: PgPool) 
 #[sqlx::test(migrations = "../../migrations")]
 async fn the_engine_reaches_only_the_project_in_its_header(db: PgPool) {
     let (url, key) = serve(db.clone()).await;
-    let bound = engine(&url, &key, Some("fight-stack")).await;
-    let elsewhere = "the engine is bound to project fight-stack: pass `project` as fight-stack";
+    let bound = engine(&url, &key, Some("acme-shop")).await;
+    let elsewhere = "the engine is bound to project acme-shop: pass `project` as acme-shop";
     refused(
         &bound,
         "memory_write",
@@ -533,28 +533,28 @@ async fn the_engine_reaches_only_the_project_in_its_header(db: PgPool) {
         elsewhere,
     )
     .await;
-    accepted(&bound, "memory_write", memory("fight-stack", "in-project")).await;
+    accepted(&bound, "memory_write", memory("acme-shop", "in-project")).await;
     bound.cancel().await.unwrap();
 
     let unbound = engine(&url, &key, None).await;
     refused(
         &unbound,
         "memory_write",
-        memory("fight-stack", "injected"),
+        memory("acme-shop", "injected"),
         "the engine can't write without an X-Harness-Project header: update the harness daemon",
     )
     .await;
     accepted(
         &unbound,
         "memory_search",
-        json!({"project": "fight-stack", "query": "anything"}),
+        json!({"project": "acme-shop", "query": "anything"}),
     )
     .await;
     unbound.cancel().await.unwrap();
 
     let project_header_only = HashMap::from([(
         HeaderName::from_static("x-harness-project"),
-        HeaderValue::from_static("fight-stack"),
+        HeaderValue::from_static("acme-shop"),
     )]);
     let person = connect_with_headers(
         url,
@@ -574,26 +574,21 @@ async fn the_engine_reaches_only_the_project_in_its_header(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn the_engine_cannot_update_or_archive(db: PgPool) {
     let (url, key) = serve(db.clone()).await;
-    let engine = engine(&url, &key, Some("fight-stack")).await;
-    accepted(
-        &engine,
-        "memory_write",
-        memory("fight-stack", "engine-fact"),
-    )
-    .await;
+    let engine = engine(&url, &key, Some("acme-shop")).await;
+    accepted(&engine, "memory_write", memory("acme-shop", "engine-fact")).await;
     let why =
         "the engine can't update or archive memories: file a new memory with memory_write instead";
     refused(
         &engine,
         "memory_update",
-        json!({"project": "fight-stack", "name": "engine-fact", "base_revision": 1, "body": "injected"}),
+        json!({"project": "acme-shop", "name": "engine-fact", "base_revision": 1, "body": "injected"}),
         why,
     )
     .await;
     refused(
         &engine,
         "memory_archive",
-        json!({"project": "fight-stack", "name": "engine-fact", "reason": "injected"}),
+        json!({"project": "acme-shop", "name": "engine-fact", "reason": "injected"}),
         why,
     )
     .await;

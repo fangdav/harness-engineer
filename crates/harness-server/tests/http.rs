@@ -53,13 +53,13 @@ async fn healthz_is_public_and_v1_requires_auth(db: PgPool) {
     let (s, me) = send(&app, get("/v1/me", &key)).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(me["handle"], "alice");
-    assert_eq!(me["projects"], json!(["_team", "fight-stack"]));
+    assert_eq!(me["projects"], json!(["_team", "acme-shop"]));
 }
 
 #[sqlx::test(migrations = "../../migrations")]
 async fn import_search_get_and_wakeup(db: PgPool) {
     let (app, key) = setup(db).await;
-    let batch = json!({"project": "fight-stack", "memories": [
+    let batch = json!({"project": "acme-shop", "memories": [
         {"name": "relaunch-rule", "description": "armed but no orders", "type": "feedback",
          "body": "relaunch the engine", "created_at": "2026-07-01T00:00:00Z"},
         {"name": "leaky", "description": "d", "type": "project", "body": "AKIAABCDEFGHIJKLMNOP"},
@@ -76,18 +76,18 @@ async fn import_search_get_and_wakeup(db: PgPool) {
     let (_, again) = send(&app, post_json("/v1/import", &key, &batch)).await;
     assert_eq!(again["skipped"], json!(["relaunch-rule"]));
 
-    let (s, found) = send(&app, get("/v1/search?project=fight-stack&q=relaunch", &key)).await;
+    let (s, found) = send(&app, get("/v1/search?project=acme-shop&q=relaunch", &key)).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(found["results"][0]["name"], "relaunch-rule");
 
-    let (s, m) = send(&app, get("/v1/memories/fight-stack/relaunch-rule", &key)).await;
+    let (s, m) = send(&app, get("/v1/memories/acme-shop/relaunch-rule", &key)).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(
         (m["source"].as_str(), m["created_at"].as_str()),
         (Some("import"), Some("2026-07-01T00:00:00Z"))
     );
 
-    let (s, w) = send(&app, get("/v1/wakeup?project=fight-stack", &key)).await;
+    let (s, w) = send(&app, get("/v1/wakeup?project=acme-shop", &key)).await;
     assert_eq!(s, StatusCode::OK);
     assert!(w["text"].as_str().unwrap().contains("relaunch-rule"));
 }
@@ -96,9 +96,7 @@ async fn import_search_get_and_wakeup(db: PgPool) {
 async fn errors_map_to_status_codes(db: PgPool) {
     let (app, key) = setup(db).await;
     assert_eq!(
-        send(&app, get("/v1/memories/fight-stack/nope", &key))
-            .await
-            .0,
+        send(&app, get("/v1/memories/acme-shop/nope", &key)).await.0,
         StatusCode::NOT_FOUND
     );
     assert_eq!(
@@ -117,19 +115,18 @@ async fn errors_map_to_status_codes(db: PgPool) {
         StatusCode::NOT_FOUND
     );
     assert_eq!(
-        send(&app, get("/v1/search?project=fight-stack&q=%20", &key))
+        send(&app, get("/v1/search?project=acme-shop&q=%20", &key))
             .await
             .0,
         StatusCode::BAD_REQUEST
     );
-    let too_many = json!({"project": "fight-stack", "memories": (0..101).map(|i| json!({
+    let too_many = json!({"project": "acme-shop", "memories": (0..101).map(|i| json!({
         "name": format!("m{i}"), "description": "d", "type": "project", "body": "b"})).collect::<Vec<_>>()});
     assert_eq!(
         send(&app, post_json("/v1/import", &key, &too_many)).await.0,
         StatusCode::BAD_REQUEST
     );
-    let huge =
-        json!({"project": "fight-stack", "memories": [], "pad": "x".repeat(9 * 1024 * 1024)});
+    let huge = json!({"project": "acme-shop", "memories": [], "pad": "x".repeat(9 * 1024 * 1024)});
     assert_eq!(
         send(&app, post_json("/v1/import", &key, &huge)).await.0,
         StatusCode::PAYLOAD_TOO_LARGE
@@ -143,7 +140,7 @@ async fn import_reports_bad_names_and_skips_team_collisions(db: PgPool) {
         {"name": "shared-fact", "description": "d", "type": "project", "body": "b"}]});
     let (_, first) = send(&app, post_json("/v1/import", &key, &team)).await;
     assert_eq!(first["imported"], json!(["shared-fact"]));
-    let batch = json!({"project": "fight-stack", "memories": [
+    let batch = json!({"project": "acme-shop", "memories": [
         {"name": "shared-fact", "description": "d", "type": "project", "body": "b"},
         {"name": "bad name!", "description": "d", "type": "project", "body": "b"},
         {"name": "fine", "description": "d", "type": "user", "body": "b"}]});
@@ -162,7 +159,7 @@ fn item(name: &str, memory_type: &str, created_at: Option<&str>) -> Value {
 async fn import_judges_each_item_on_its_own(db: PgPool) {
     let (app, key) = setup(db).await;
     let hk_name = format!("hk_{}", "a".repeat(64));
-    let batch = json!({"project": "fight-stack", "memories": [
+    let batch = json!({"project": "acme-shop", "memories": [
         item("ok-one", "project", None),
         item("bad-type", "note", None),
         item("bad-date", "project", Some("last tuesday")),
@@ -210,7 +207,7 @@ async fn import_judges_each_item_on_its_own(db: PgPool) {
             ),
         ]
     );
-    let (_, m) = send(&app, get("/v1/memories/fight-stack/future", &key)).await;
+    let (_, m) = send(&app, get("/v1/memories/acme-shop/future", &key)).await;
     let created = m["created_at"].as_str().unwrap();
     assert!(!created.starts_with("2999"), "{created}");
 }
@@ -231,7 +228,7 @@ async fn a_database_error_on_one_import_item_rejects_only_that_item(db: PgPool) 
     .execute(&db)
     .await
     .unwrap();
-    let batch = json!({"project": "fight-stack", "memories": [
+    let batch = json!({"project": "acme-shop", "memories": [
         item("before", "project", None), item("boom", "project", None), item("after", "project", None)]});
     let (s, report) = send(&app, post_json("/v1/import", &key, &batch)).await;
     assert_eq!(s, StatusCode::OK);
@@ -248,7 +245,7 @@ async fn a_full_size_import_batch_is_accepted(db: PgPool) {
     let memories: Vec<Value> = (0..100)
         .map(|i| json!({"name": format!("bulk-{i}"), "description": "d", "type": "project", "body": "x".repeat(5000)}))
         .collect();
-    let batch = json!({"project": "fight-stack", "memories": memories});
+    let batch = json!({"project": "acme-shop", "memories": memories});
     assert!(batch.to_string().len() > 256 * 1024);
     let (s, report) = send(&app, post_json("/v1/import", &key, &batch)).await;
     assert_eq!(s, StatusCode::OK);
@@ -263,7 +260,7 @@ async fn search_and_wakeup_without_project_say_what_to_pass(db: PgPool) {
         assert_eq!(s, StatusCode::BAD_REQUEST, "{path}");
         assert_eq!(
             body,
-            json!({"error": "pass `project` from the session-start note (e.g. `fight-stack`)"})
+            json!({"error": "pass `project` from the session-start note (e.g. `acme-shop`)"})
         );
     }
 }

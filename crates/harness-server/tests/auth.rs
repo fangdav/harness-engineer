@@ -155,17 +155,17 @@ async fn last_used_is_not_rewritten_within_a_minute(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn remove_member_names_what_is_missing_and_removes_the_membership(db: PgPool) {
     let s = common::seed(db).await;
-    admin::remove_member(&s.state.db, "fight-stack", "bob")
+    admin::remove_member(&s.state.db, "acme-shop", "bob")
         .await
         .unwrap();
-    let again = admin::remove_member(&s.state.db, "fight-stack", "bob")
+    let again = admin::remove_member(&s.state.db, "acme-shop", "bob")
         .await
         .unwrap_err();
     assert_eq!(
         again.to_string(),
-        "bob is not a member of fight-stack (or no such project or user)"
+        "bob is not a member of acme-shop (or no such project or user)"
     );
-    for (slug, handle) in [("no-such-project", "alice"), ("fight-stack", "nobody")] {
+    for (slug, handle) in [("no-such-project", "alice"), ("acme-shop", "nobody")] {
         assert!(
             admin::remove_member(&s.state.db, slug, handle)
                 .await
@@ -173,7 +173,7 @@ async fn remove_member_names_what_is_missing_and_removes_the_membership(db: PgPo
         );
     }
     assert!(
-        harness_server::domain::scope_for(&s.state.db, &s.bob, "fight-stack")
+        harness_server::domain::scope_for(&s.state.db, &s.bob, "acme-shop")
             .await
             .is_err()
     );
@@ -204,10 +204,10 @@ async fn add_key_prints_only_the_key_on_stdout(db: PgPool) {
 async fn admin_commands_say_what_they_did(db: PgPool) {
     let s = common::seed(db).await;
     let member = |slug: &str, handle: &str| (slug.to_string(), handle.to_string());
-    let (slug, handle) = member("fight-stack", "alice");
+    let (slug, handle) = member("acme-shop", "alice");
     let removed = admin::run(&s.state.db, admin::AdminCmd::RemoveMember { slug, handle }).await;
-    assert_eq!(removed.unwrap(), "alice removed from fight-stack\n");
-    let (slug, handle) = member("fight-stack", "alice");
+    assert_eq!(removed.unwrap(), "alice removed from acme-shop\n");
+    let (slug, handle) = member("acme-shop", "alice");
     let added = admin::run(
         &s.state.db,
         admin::AdminCmd::AddMember {
@@ -217,7 +217,7 @@ async fn admin_commands_say_what_they_did(db: PgPool) {
         },
     )
     .await;
-    assert_eq!(added.unwrap(), "alice added to fight-stack\n");
+    assert_eq!(added.unwrap(), "alice added to acme-shop\n");
     let migrated = admin::run(&s.state.db, admin::AdminCmd::Migrate).await;
     assert_eq!(migrated.unwrap(), "migrations applied\n");
     let (key_id, _) = admin::add_key(&s.state.db, "alice", None).await.unwrap();
@@ -267,7 +267,7 @@ async fn admin_restore_and_list(db: PgPool) {
     use harness_core::types::{MemoryType, Visibility};
     use harness_server::domain::memories::{self, WriteInput};
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(
         &s.state,
         &a,
@@ -289,22 +289,22 @@ async fn admin_restore_and_list(db: PgPool) {
     let restored = admin::run(
         &s.state.db,
         admin::AdminCmd::Restore {
-            slug: "fight-stack".into(),
+            slug: "acme-shop".into(),
             name: "m".into(),
         },
     )
     .await;
-    assert_eq!(restored.unwrap(), "m restored in fight-stack\n");
+    assert_eq!(restored.unwrap(), "m restored in acme-shop\n");
     assert!(memories::get(&s.state, &a, &s.alice, "m").await.is_ok());
-    let err = admin::restore(&s.state.db, "fight-stack", "m")
+    let err = admin::restore(&s.state.db, "acme-shop", "m")
         .await
         .unwrap_err();
-    assert_eq!(err.to_string(), "no archived memory m in fight-stack");
+    assert_eq!(err.to_string(), "no archived memory m in acme-shop");
     let (key_id, key) = admin::add_key(&s.state.db, "alice", Some("laptop"))
         .await
         .unwrap();
     let listing = admin::list(&s.state.db).await.unwrap();
-    assert!(listing.contains("alice") && listing.contains("fight-stack"));
+    assert!(listing.contains("alice") && listing.contains("acme-shop"));
     assert!(listing.contains(&format!("{key_id} alice laptop")));
     assert!(!listing.contains("hk_") && !listing.contains(&key));
 }

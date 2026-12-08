@@ -51,7 +51,7 @@ fn message<T>(r: Result<T, DomainError>) -> String {
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_name_held_by_an_archived_memory_is_named_as_such(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("old-fact", "b"))
         .await
         .unwrap();
@@ -59,7 +59,7 @@ async fn a_name_held_by_an_archived_memory_is_named_as_such(db: PgPool) {
         .await
         .unwrap();
 
-    let b = s.scope(&s.bob, "fight-stack").await;
+    let b = s.scope(&s.bob, "acme-shop").await;
     assert_eq!(
         message(memories::write(&s.state, &b, &s.bob, input("old-fact", "new")).await),
         HELD
@@ -98,7 +98,7 @@ async fn a_name_held_by_an_archived_memory_is_named_as_such(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn control_and_bidi_characters_are_rejected_in_every_text_field(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     assert_eq!(
         message(memories::write(&s.state, &a, &s.alice, input("m", "red \u{1b}[31m")).await),
         "body contains a control or invisible character (U+001B): remove it"
@@ -144,7 +144,7 @@ async fn control_and_bidi_characters_are_rejected_in_every_text_field(db: PgPool
 #[sqlx::test(migrations = "../../migrations")]
 async fn wakeup_strips_control_characters_already_stored(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("legacy", "b"))
         .await
         .unwrap();
@@ -160,7 +160,7 @@ async fn wakeup_strips_control_characters_already_stored(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_long_or_secret_query_is_rejected_and_never_logged(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     search::search(&s.state, &a, &s.alice, q(&"x".repeat(1_000)))
         .await
         .unwrap();
@@ -184,7 +184,7 @@ async fn a_long_or_secret_query_is_rejected_and_never_logged(db: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn search_and_wakeup_succeed_when_only_the_access_log_insert_fails(db: PgPool) {
     let s = common::seed(db).await;
-    let a = s.scope(&s.alice, "fight-stack").await;
+    let a = s.scope(&s.alice, "acme-shop").await;
     memories::write(&s.state, &a, &s.alice, input("relaunch-rule", "relaunch"))
         .await
         .unwrap();

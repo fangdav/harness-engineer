@@ -229,8 +229,8 @@ mod tests {
     #[test]
     fn project_config() {
         assert_eq!(
-            parse_project_config("project = \"fight-stack\"\n").unwrap(),
-            "fight-stack"
+            parse_project_config("project = \"acme-shop\"\n").unwrap(),
+            "acme-shop"
         );
         assert_eq!(
             parse_project_config("other = 1").unwrap_err(),
