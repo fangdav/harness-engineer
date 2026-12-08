@@ -10,7 +10,7 @@ Reviewed by Codex (outside reviewer, a different model family; read the log, the
 
 Left from the review, not done:
 
-- **Long text has a tooltip, not a way to copy it** (finding 15). A long error is cut at three lines in the panel; its whole text is in the tooltip and in `harness status`.
+- **Copying long text is unseen in the running app** (finding 15). A long error is cut at three lines in the panel; its whole text is in the tooltip and in `harness status`, and since round 9 a right-click offers Copy. The right-click has not been tried in the running app, because the screen was locked.
 - **The round 4 panel changes were not seen in the running app.** The screen was locked when they were installed, so no window opens. They are covered by the off-screen tests, which draw every state.
 - **Observations the commits cannot show** (finding 22): the history scans, the accessibility walk, the visibility change and the billing message were read from command output in the session and are quoted here, not saved as files.
 - **The measuring view uses `Color.clear` and the spinner `.small` directly** (finding 24). They are not design choices, so they were not made tokens; the font scale was.
@@ -71,6 +71,7 @@ Left from the review, not done:
 | 12-08, round 7 | `harness setup --key <new>` no longer needs the old credentials file (finding 5); the app stops reading a held pipe after each run (finding 3) | A lost credentials file could not be replaced without `--server`; the pipe handler stayed installed | `settings::server_url`, `Cmd::Setup` in `main.rs`; `Drain.stop` in `Harness.swift` | Done; the setup path is not covered by a test |
 | 12-08, round 7 | Rule files and the 04 spec corrected (findings 7 to 11, 13, 14) | They named a test, a feature flag, a module, traits and retries that do not exist | `.agent/rules/{testing,api,architecture,conventions}.md`, `AGENTS.md`, `docs/plans/04-menubar-ui/spec.md`, each checked against the code | Done |
 | 12-08, round 8 | Test for setup without `--server` | The round 7 row said the path had no test | `settings::setup_target` and `setup_without_a_server_repeats_the_saved_one`; `cargo test --workspace`: 488 passed, 0 failed | Done |
+| 12-08, round 9 | A right-click on any line someone else wrote offers Copy | A tooltip cannot be pasted into a bug report; a menu costs no panel height | `menubar/Sources/HarnessMenuBar/HarnessMenuBarApp.swift:203` (`external`); `swift test --package-path menubar`: 18 tests, 0 failures | Built; not tried in the running app (screen locked) |
 
 ## Where it runs
 

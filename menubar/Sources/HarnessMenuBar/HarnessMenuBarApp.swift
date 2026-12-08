@@ -202,10 +202,16 @@ struct Panel: View {
     /// a few lines.
     private func external(_ text: String) -> some View {
         // Without the fixed height, a line beside a picture is cut to one line where three fit.
-        // The whole of a line that was cut is in its tooltip.
+        // The whole of a line that was cut is in its tooltip, and a right-click copies it.
         Text(verbatim: text).lineLimit(Tokens.Limit.lines).multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .help(text)
+            .contextMenu {
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                }
+            }
     }
 
     private func asOf(_ at: Date?, stale: Bool = false) -> some View {
