@@ -352,7 +352,8 @@ final class HarnessMenuBarTests: XCTestCase {
     /// as it lives.
     func test_a_day_from_the_cli_reads_like_the_panels_other_dates() throws {
         let day = try XCTUnwrap(
-            Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 7)))
+            Calendar(identifier: .gregorian).date(
+                from: DateComponents(year: 2026, month: 12, day: 7)))
         XCTAssertEqual(spokenDay("2026-12-07"), day.formatted(date: .abbreviated, time: .omitted))
         XCTAssertFalse(spokenDay("2026-12-07").contains("-"))
         XCTAssertEqual(spokenDay("yesterday"), "yesterday")

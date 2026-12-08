@@ -20,7 +20,8 @@ root = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=Tru
 os.chdir(root)
 tracked = subprocess.check_output(["git", "ls-files"], text=True).split()
 LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)\s]*)?(?:\s+\"[^\"]*\")?\)|src=\"([^\"#\s]+)|srcset=\"([^\"]+)")
-CITE = re.compile(r"`((?:\.\./)*[\w./-]+\.(?:rs|swift|sh|toml|py|md|yaml|yml|json|sql))?(?::(\d+))?`")
+PATH = r"(?:\.\./)*[\w./-]+\.(?:rs|swift|sh|toml|py|md|yaml|yml|json|sql)"
+CITE = re.compile(rf"`(?:({PATH})(?::(\d+))?|:(\d+))`")
 TOP = {t.split("/")[0] for t in tracked if "/" in t}
 FENCE = re.compile(r"^```.*?^```", re.S | re.M)
 
@@ -39,8 +40,9 @@ def citations(text):
     path = None
     for m in CITE.finditer(text):
         path = m.group(1) or path
-        if path and m.group(2):
-            yield m, path, int(m.group(2))
+        line = m.group(2) or m.group(3)
+        if path and line:
+            yield m, path, int(line)
 
 
 def lines(path):
@@ -67,8 +69,11 @@ def check():
         # A link inside a code block is an example, written for where it will be pasted.
         for m in LINK.finditer(FENCE.sub("", text)):
             # A srcset lists several pictures, each followed by its size.
-            links = [c.split()[0] for c in (m.group(3) or "").split(",") if c.split()]
-            for link in links or [m.group(1) or m.group(2)]:
+            srcset = m.group(3) or ""
+            # A picture written into the page itself (`data:`) holds commas and names no file.
+            links = [c.split()[0] for c in srcset.split(",") if c.split() and "data:" not in srcset]
+            for link in links or [m.group(1) or m.group(2) or "data:"]:
+                link = link.split("#")[0]
                 if not re.match(r"[a-z]+:", link):
                     target = os.path.normpath(os.path.join(os.path.dirname(doc), link))
                     if not os.path.exists(target):

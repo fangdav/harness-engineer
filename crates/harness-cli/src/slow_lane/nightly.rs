@@ -570,7 +570,7 @@ fn merge(run: &mut Runner, slug: &str, url: &str, head: &str) -> anyhow::Result<
         return Ok(number);
     };
     let label = change::AUTO_MERGED_LABEL;
-    match github::merge_took(run, slug, number) {
+    match github::merge_took(run, slug, number, head) {
         Ok(true) => Ok(number),
         Ok(false) => Err(match github::remove_label(run, slug, number, label) {
             Ok(()) => refused,
@@ -2221,11 +2221,15 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
     fn a_merge_whose_answer_was_lost_keeps_its_label() {
         for (held, expected) in [
             (
-                r#"{"state":"OPEN","autoMergeRequest":{"enabledAt":"2026-12-02T03:00:00Z"}}"#,
+                r#"{"state":"OPEN","autoMergeRequest":{"enabledAt":"x"},"headRefOid":"HEAD"}"#,
                 (
                     "merged",
                     "#15 merges once GitHub's own requirements are met".to_string(),
                 ),
+            ),
+            (
+                r#"{"state":"OPEN","autoMergeRequest":{"enabledAt":"x"},"headRefOid":"other"}"#,
+                ("failed", "gh pr merge: gh: timed out".to_string()),
             ),
             (
                 "",
@@ -2243,11 +2247,15 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
             let mut delete = deletes_line(SEED_RULE);
             let mut run = |cmd: &str, args: &[String]| match cmd {
                 "gh" if args[..2] == ["pr", "edit"] => {
-                    assert_eq!(args[5], "--add-label");
+                    // Only a request held for another head takes the label back off.
+                    assert!(args[5] == "--add-label" || held.contains("other"));
                     Ok(String::new())
                 }
                 "gh" if args[..2] == ["pr", "merge"] => anyhow::bail!("gh: timed out"),
-                "gh" if args[..2] == ["pr", "view"] => Ok(held.to_string()),
+                "gh" if args[..2] == ["pr", "view"] => {
+                    let pushed = git_out(&world.origin, &["rev-parse", "harness/bd25aa9f"]);
+                    Ok(held.replace("HEAD", &pushed))
+                }
                 "gh" if args[..2] == ["pr", "list"] => Ok("[]".to_string()),
                 "gh" => Ok(format!("{PR_URL}\n")),
                 _ => {

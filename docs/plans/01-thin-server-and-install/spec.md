@@ -186,7 +186,7 @@ Request body limit: 256 KB, or 8 MB for `/v1/import`.
 - Anthropic keys (`sk-ant-`), `sk-` style keys, AWS access key IDs (`AKIA…`), GitHub tokens (`ghp_`, `gho_`, `github_pat_`), Slack tokens (`xox?-`).
 - Our own `hk_` keys.
 - Postgres URLs with a password.
-- Since 2026-12-08: AWS temporary key IDs (`ASIA…`), Stripe keys, Google API keys, Voyage keys (`pa-`), JSON web tokens, any URL that carries `user:password@`, and `Bearer <24+ characters>`.
+- Since 2026-12-08: AWS temporary key IDs (`ASIA…`), Stripe keys, Google API keys, Voyage keys (`pa-`), JSON web tokens whose header starts `eyJ`, a URL that carries `user:password@` or `:password@`, and an `Authorization` header with `Bearer <16+ characters>`. Known misses: a token whose header has a space after `{`, and a bearer token written without the word `Authorization`.
 - Generic `key|secret|token|password = <24+ char value>` assignments.
 - `0x` + 64 hex characters **only** when "private", "secret" or "key" appears on the same line. This avoids rejecting transaction hashes.
 

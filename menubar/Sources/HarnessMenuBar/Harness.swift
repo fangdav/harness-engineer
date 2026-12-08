@@ -199,8 +199,9 @@ enum Harness {
 /// Anything else is shown as it came.
 func spokenDay(_ day: String) -> String {
     let parts = day.split(separator: "-").compactMap { Int($0) }
+    // The CLI's day is a Gregorian date, whatever calendar this Mac shows dates in.
     guard parts.count == 3,
-        let date = Calendar.current.date(
+        let date = Calendar(identifier: .gregorian).date(
             from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
     else { return day }
     return date.formatted(date: .abbreviated, time: .omitted)

@@ -19,11 +19,12 @@ static PATTERNS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
         ("Stripe key", r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{20,}"),
         ("Google API key", r"\bAIza[0-9A-Za-z_-]{35}\b"),
         ("Voyage API key", r"\bpa-[A-Za-z0-9_-]{30,}"),
-        ("JSON web token", r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
+        ("JSON web token", r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{10,}"),
         ("harness API key", r"\bhk_[0-9a-f]{64}\b"),
         ("database URL with password", r"postgres(?:ql)?://[^:\s/]+:[^@\s]+@"),
-        ("URL with password", r"\b[a-z][a-z0-9+.-]*://[^:\s/@]+:[^@\s/]+@"),
-        ("bearer token", r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]{24,}"),
+        // The user name may be empty (`redis://:password@host`); a port is followed by `/`, `?` or `#`.
+        ("URL with password", r"(?i)\b[a-z][a-z0-9+.-]*://[^:\s/@?#]*:[^@\s/?#]+@"),
+        ("bearer token", r"(?i)\bauthorization\W{1,4}bearer\s+[A-Za-z0-9._~+/-]{16,}"),
         ("credential assignment", r#"(?i)(?:api[_-]?key|secret|token|passw(?:or)?d)[A-Za-z0-9_-]*['"]?\s*[:=]\s*['"]?[A-Za-z0-9/+_\-]{24,}"#),
     ]
     .into_iter()
@@ -42,7 +43,14 @@ pub fn scan(text: &str) -> Vec<Finding> {
         .filter_map(|(i, line)| {
             PATTERNS
                 .iter()
-                .find(|(_, re)| re.is_match(line))
+                .find(|(kind, re)| match *kind {
+                    // `pa-` also starts ordinary hyphenated names, which hold no capital or digit.
+                    "Voyage API key" => re.find(line).is_some_and(|key| {
+                        key.as_str().contains(|c: char| c.is_ascii_digit())
+                            && key.as_str().contains(|c: char| c.is_ascii_uppercase())
+                    }),
+                    _ => re.is_match(line),
+                })
                 .map(|(kind, _)| *kind)
                 .or_else(|| {
                     (HEX64.is_match(line) && KEY_WORDS.is_match(line))
@@ -117,8 +125,21 @@ mod tests {
             (format!("sk_live_{}", a(24)), "Stripe key"),
             (format!("rk_test_{}", a(24)), "Stripe key"),
             (format!("AIza{}", a(35)), "Google API key"),
-            (format!("pa-{}", a(40)), "Voyage API key"),
+            (format!("pa-{}7Q", a(40)), "Voyage API key"),
             (format!("eyJ{0}.eyJ{0}.{0}", a(20)), "JSON web token"),
+            (format!("eyJ{0}.e30.{0}", a(20)), "JSON web token"),
+            (
+                format!("redis://:{}@10.0.0.5:6379", a(8)),
+                "URL with password",
+            ),
+            (
+                format!("HTTPS://deploy:{}@git.example.com", a(8)),
+                "URL with password",
+            ),
+            (
+                format!("\"Authorization\": \"Bearer {}\"", a(32)),
+                "bearer token",
+            ),
             (
                 format!("redis://cache:{}@10.0.0.5:6379", a(8)),
                 "URL with password",
@@ -138,6 +159,10 @@ mod tests {
             "the bearer token is read from HARNESS_API_KEY",
             "pa-rt of a longer word",
             "the eyJ prefix marks a JSON web token",
+            "https://example.com:8443?email=a@b.example",
+            "https://example.com:8443/users/a@b.example",
+            "Use bearer authentication/authorization middleware",
+            "branch pa-support-authorization-middleware is merged",
         ] {
             assert!(scan(fine).is_empty(), "{fine}");
         }

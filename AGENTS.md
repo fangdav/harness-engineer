@@ -9,7 +9,7 @@ harness-engineer: a background app on each teammate's laptop plus a thin shared 
 **Key directories:**
 
 - `.agent/rules/` — convention detail files (`conventions.md`, `testing.md`, `debugging.md`, `architecture.md`, `change-logs.md`, `api.md`, `agent-evals.md`, `design.md`); **read the matching file before working in that area**
-- `menubar/` — the menu-bar app, a SwiftPM package; it only draws what `harness status --json` and `harness proposals --json` print, so the rules stay in Rust (only the choice of menu-bar icon is in Swift)
+- `menubar/` — the menu-bar app, a SwiftPM package; it draws what `harness status --json` and `harness proposals --json` print and runs `harness pause` / `resume`, so the rules stay in Rust (only the choice of menu-bar icon is in Swift)
 - `docs/plans/` — one folder per sub-project (`NN-feature/spec.md` plus its plans), roadmap in `docs/plans/README.md`; **read the relevant spec before building**; completed autonomous/large work gets a dated change log in `docs/plans/change_logs/`
 - `docs/error_log/` — debugging investigation logs (check before investigating any bug)
 - `docs/research/` — dated research reports that feed design decisions (read before proposing a product direction)

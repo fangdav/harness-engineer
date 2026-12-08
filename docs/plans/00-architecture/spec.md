@@ -98,7 +98,7 @@ Why a ladder: 📄 research found always-loaded context files add over 20% cost 
 | Engine ↔ its inputs | Transcripts are untrusted text. The engine runs under the isolation recipe (`.agent/rules/architecture.md`): neutral folder, `--tools "Read"`, `--strict-mcp-config`, `HARNESS_ENGINE=1`, `--no-session-persistence`, `--permission-prompts none`. ✅ Every one of these flags exists in the CLI reference (code.claude.com/docs/en/cli-reference). |
 | Anything → memory store | The server's secret scanner rejects writes that look like credentials. This covers agents and the engine alike. |
 | Database ↔ internet | A private `harness` schema; RLS on with no policies; only the server connects |
-| Eval runner ↔ server | The evals run in their own container on the AWS machine with their own Claude login and never read the server's `deploy/.env`, so `harness-server` still makes no LLM calls and holds no Anthropic key |
+| Eval runner ↔ server | The evals are meant to run in their own container on the AWS machine with their own Claude login, never reading the server's `deploy/.env` (not built as of 2026-12-08: the runs of record were on the owner's laptop, see `.agent/rules/agent-evals.md`), so `harness-server` still makes no LLM calls and holds no Anthropic key |
 | Agent merges ↔ repo | Only the daemon merges, with `gh pr merge --auto`, never `--admin`. ✅ `--auto` merges "only after necessary requirements are met" (`gh pr merge --help`, gh 2.82.0), so a repo whose branch protection requires a review keeps the PR waiting for one |
 
 ## 8. Decision log
