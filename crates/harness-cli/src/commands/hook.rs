@@ -104,7 +104,9 @@ pub fn end(home: &Home, stdin: &str, engine: bool, now: chrono::DateTime<chrono:
     else {
         return;
     };
-    if !queue::valid_session_id(id) {
+    // A session run without persistence ends with a path nothing was written to; queued, it
+    // would wait out the debounce only to be dropped as gone.
+    if !queue::valid_session_id(id) || !Path::new(transcript).is_file() {
         return;
     }
     let Ok(Some(project)) = settings::find_project(Path::new(cwd)) else {
@@ -147,8 +149,10 @@ mod tests {
     }
 
     fn end_stdin(id: &str, cwd: &Path) -> String {
+        let transcript = cwd.join("transcript.jsonl");
+        std::fs::write(&transcript, "").unwrap();
         serde_json::json!({"hook_event_name": "Stop", "session_id": id,
-            "transcript_path": format!("/tmp/{id}.jsonl"), "cwd": cwd})
+            "transcript_path": transcript, "cwd": cwd})
         .to_string()
     }
 
@@ -200,6 +204,19 @@ mod tests {
         end(&home, r#"{"session_id": "33333333-cccc"}"#, false, now());
         assert!(queue::read_all(&home.queue_dir()).is_empty());
         assert!(!home.queue_dir().exists(), "nothing is created for a no-op");
+    }
+
+    #[test]
+    fn a_session_that_kept_no_transcript_is_not_queued() {
+        let repo = repo_with_project();
+        let tmp = tempfile::tempdir().unwrap();
+        let home = Home {
+            root: tmp.path().to_path_buf(),
+        };
+        let stdin = serde_json::json!({"hook_event_name": "Stop", "session_id": "11111111-aaaa",
+            "transcript_path": repo.path().join("never-written.jsonl"), "cwd": repo.path()});
+        end(&home, &stdin.to_string(), false, now());
+        assert!(!home.queue_dir().exists());
     }
 
     #[test]
