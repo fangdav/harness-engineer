@@ -19,7 +19,11 @@ use settings::Home;
 use std::time::Duration;
 
 #[derive(Parser)]
-#[command(name = "harness", about = "Team memory for Claude Code and Codex")]
+#[command(
+    name = "harness",
+    version,
+    about = "Team memory for Claude Code and Codex"
+)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -56,7 +60,7 @@ enum Cmd {
     },
     /// Check this machine's harness setup
     Doctor,
-    /// Import a directory of frontmatter memory files (e.g. ~/.claude/memory-pools/fight-stack)
+    /// Import a folder of memory files, each a markdown file with frontmatter
     Import {
         dir: std::path::PathBuf,
         #[arg(long)]
@@ -64,21 +68,23 @@ enum Cmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Run the fast lane: watch the queue and file lessons (started by the LaunchAgent)
+    /// Run in the background: file the lessons of finished sessions as team memories, and make
+    /// the nightly run (started at login by `harness setup`)
     Daemon {
         /// Run one pass and exit
         #[arg(long)]
         once: bool,
     },
-    /// Show the fast lane: the daemon, the queue, today's runs and their reported cost
+    /// Show what harness is doing: the daemon, the queue, today's runs and their cost, and the
+    /// last nightly run
     Status {
         /// Print JSON instead of text (the menu-bar app reads this)
         #[arg(long)]
         json: bool,
     },
-    /// Stop starting engine runs (hooks keep queuing)
+    /// Stop filing lessons and stop the nightly run until `harness resume`; sessions keep queuing
     Pause,
-    /// Start engine runs again
+    /// Undo `harness pause`
     Resume,
     /// List the open pull requests harness made on the repos under `[slow_lane] repos`
     Proposals {
@@ -86,7 +92,7 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Run the slow lane now: turn friction that came back in several sessions into pull requests
+    /// Make the nightly run now: turn friction that came back in several sessions into pull requests
     /// on each repo's agent instructions
     Nightly {
         /// Run on this checkout only, instead of the `[slow_lane] repos` list in config.toml
