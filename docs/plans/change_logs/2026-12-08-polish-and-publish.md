@@ -60,6 +60,7 @@ Left from the review, not done:
 | 12-08, round 4, review | Neutral picture for a verdict; tooltip with the whole of a cut line; fuller spoken names; height bound back to 600 (findings 15, 16, 23, 24, 25) | "Did not help" had an upward chart; a cut line could not be read; the count in the menu bar was a bare number to VoiceOver | `Tokens.swift`, `HarnessMenuBarApp.swift`, `HarnessMenuBarTests.swift`; `swift test --package-path menubar`: 18 tests, 0 failures | Done |
 | 12-08, round 5, correction | Record the first attempts that failed (transcript reader) | The earlier rows give only the final state | Round 4: the edit that rewrote `recent_actions` also deleted `built_skills` (`harness slow-skills`); the build failed with "`built_skills` not found", and it was restored from `git show HEAD:`. Round 2: the new test `a_warning_stored_under_an_older_threshold_is_not_shown` failed on its first run and was rewritten. Round 3: the every-state Swift test did not compile at first. Round 1: the first report build printed "PAGE LIMITS BROKEN" and the text was tightened again | Corrected here; earlier rows are left as written |
 | 12-08, round 5, correction | Rerun the checks the session did not show plainly | The per-crate counts were from two different runs; the query-cache check's exit status was not shown; `swift test` ran before the last doc edits; "0 unnamed elements" in round 4 walked no window | `cargo sqlx prepare --workspace --check`: exit 0. `cargo test --workspace`: 487 passed, 0 failed (harness-cli 275, harness-core 117). `swift test --package-path menubar`: 18 tests, 0 failures | Confirmed. The accessibility walk and the dark-mode look hold for rounds 1 and 2 only (the picture is `docs/plans/04-menubar-ui/panel-live.png`); round 4 is unseen in the running app |
+| 12-08, round 5 | Run `harness setup` with no arguments on this laptop's real home | Round 4 tested it only on an empty home | `harness setup`: exit 0, every line PASS; then `harness status`: "daemon running". `harness doctor` from the agent's shell shows one FAIL, "HARNESS_API_KEY is not set: open a new terminal", which is that shell and not the setup | Works; the saved server and key were reused |
 
 ## Where it runs
 
@@ -79,4 +80,3 @@ Not run: VoiceOver's own voice; light mode in the running app; increased contras
 
 - The owner fixes the GitHub account's billing so CI runs again.
 - Look at the round 4 panel in the running app once the screen is unlocked.
-- Run `harness setup` with no arguments once on a real home.
