@@ -286,9 +286,15 @@ async fn admin_restore_and_list(db: PgPool) {
     memories::archive(&s.state, &a, &s.alice, "m", "oops")
         .await
         .unwrap();
-    admin::restore(&s.state.db, "fight-stack", "m")
-        .await
-        .unwrap();
+    let restored = admin::run(
+        &s.state.db,
+        admin::AdminCmd::Restore {
+            slug: "fight-stack".into(),
+            name: "m".into(),
+        },
+    )
+    .await;
+    assert_eq!(restored.unwrap(), "m restored in fight-stack\n");
     assert!(memories::get(&s.state, &a, &s.alice, "m").await.is_ok());
     let err = admin::restore(&s.state.db, "fight-stack", "m")
         .await
