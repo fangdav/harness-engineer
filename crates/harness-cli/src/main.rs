@@ -33,18 +33,23 @@ struct Cli {
 enum Cmd {
     /// Map this repo to a harness project (writes .harness/config.toml; commit it)
     Init {
+        /// The project's slug on the server, as `harness doctor` lists it
         #[arg(long)]
         project: String,
     },
     /// Search team memory
     Search {
+        /// What to look for, in plain words
         query: String,
+        /// The project to search. Left out, it is the one `harness init` set for this repo
         #[arg(long)]
         project: Option<String>,
     },
     /// Show one memory
     Get {
+        /// The memory's name, as a search result shows it
         name: String,
+        /// The project to read from. Left out, it is the one `harness init` set for this repo
         #[arg(long)]
         project: Option<String>,
     },
@@ -63,9 +68,12 @@ enum Cmd {
     Doctor,
     /// Import a folder of memory files, each a markdown file with frontmatter
     Import {
+        /// The folder of `.md` files. Subfolders and `MEMORY.md` are left out
         dir: std::path::PathBuf,
+        /// The project the memories go to, visible to all its members
         #[arg(long)]
         project: String,
+        /// Read and check the files and print the counts, sending nothing
         #[arg(long)]
         dry_run: bool,
     },
@@ -462,4 +470,23 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Hook { .. } => unreachable!("handled above"),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    #[test]
+    fn every_option_and_argument_of_a_listed_command_has_help() {
+        let cli = super::Cli::command();
+        let mut bare = Vec::new();
+        for command in cli.get_subcommands().filter(|c| !c.is_hide_set()) {
+            for arg in command.get_arguments().filter(|a| !a.is_hide_set()) {
+                if arg.get_help().is_none() {
+                    bare.push(format!("{} {}", command.get_name(), arg.get_id()));
+                }
+            }
+        }
+        assert_eq!(bare, Vec::<String>::new());
+    }
 }
