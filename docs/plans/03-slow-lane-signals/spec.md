@@ -403,7 +403,7 @@ gh 2.82.0, git 2.54.0, Claude Code 2.1.333. Engine probes used invented one-line
 | `gh pr create --label` fails for a label that does not exist | From memory of gh behaviour | Covered either way: labels are created first |
 | The subscription token from `claude setup-token` works in a Linux container through `CLAUDE_CODE_OAUTH_TOKEN` | Needs the owner's browser sign-in | Plan Task 4, before any eval run |
 | How often real corrections and re-discoveries carry a usable fingerprint | Needs real sessions; only counts may be printed | Plan Task 2's measurement step, counts only |
-| The secret scanner catches what matters in examples | It knows sixteen patterns (nine until 2026-12-08) (`crates/harness-core/src/secrets.rs:13`) | Stated limit. Examples are cut to 300 characters and a person reads every non-deletion PR. |
+| The secret scanner catches what matters in examples | It knows fifteen patterns (nine until 2026-12-08; "sixteen" here until round 101 was a miscount, as the temporary AWS key id joined the existing AWS pattern) (`crates/harness-core/src/secrets.rs:13`) | Stated limit. Examples are cut to 300 characters and a person reads every non-deletion PR. |
 | `--max-turns` stays supported | Works on 2.1.333 but is not in `--help` | Runner test asserts the flag; the 20-minute kill is the other bound |
 | Opus under `--restricted` follows both skills well enough | That is what the suites measure | Plan Task 4 |
 | Two laptops racing the same fingerprint | Needs two laptops | Accepted risk (decision 13) |
