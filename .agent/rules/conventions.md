@@ -29,7 +29,7 @@ Now that the code exists:
 crates/
 ├── harness-core/     # shared types (Memory, Visibility, MemoryType), secret scanner, link parser (`Scope` is in the server's `domain`)
 ├── harness-server/   # axum + rmcp server, sqlx queries, embeddings backfill, `harness-server admin …` (no LLM calls)
-└── harness-cli/      # `harness` binary: setup, init, doctor, search, import, status, hook subcommands, `harness daemon`
+└── harness-cli/      # `harness` binary: setup, init, doctor, search, get, import, status, pause/resume, proposals, nightly, hook subcommands, `harness daemon`
 menubar/              # SwiftPM package: the menu-bar app; draws the CLI's `--json` output (bundle.sh builds Harness.app)
 migrations/           # sqlx migrations (private `harness` schema)
 .sqlx/                # committed sqlx offline query cache
@@ -37,7 +37,7 @@ evals/                # synthetic eval sets + dated results (see agent-evals.md)
 docs/plans/
 ├── README.md                     # roadmap index and status of every sub-project
 ├── 00-architecture/spec.md       # whole-system design and decision log
-├── 01-thin-server-and-install/   # spec.md (+ plan.md once written)
+├── 01-thin-server-and-install/   # spec.md, plan.md
 ├── 02-laptop-app-fast-lane/      # spec.md, condenser-ablation.md
 ├── 03-slow-lane-signals/  04-menubar-ui/  05-close-the-loop/
 └── change_logs/
@@ -53,7 +53,7 @@ docs/plans/
 - **Docs**: `docs/<area>/YYYY-MM-DD-kebab-slug.md` for dated artifacts (research, change logs, error logs). Specs are **not** dated in the filename: `docs/plans/NN-feature/spec.md`, with a status and date header at the top of the file. `NN` is the roadmap order.
 - **Laptop files** (product runtime layout):
   - `~/.config/harness/config.toml` (server URL, engine settings) and `~/.config/harness/credentials` (API key, mode 0600).
-  - `~/.harness/queue/` (one file per queued session), `~/.harness/work/` (condensed transcripts, deleted after each run), `~/.harness/logs/` and `~/.harness/state/` (per-session processed offsets).
+  - `~/.harness/queue/` (one file per queued session), `~/.harness/work/` (condensed transcripts, deleted after each run), `~/.harness/logs/`, `~/.harness/state/` (per-session processed offsets) and `~/.harness/signals/` (one signal record per processed part of a session).
   - `.harness/config.toml` in each opted-in repo holds its project slug, and is committed.
 - **Memory names** (product data): kebab-case slugs, unique per project; `[[name]]` is the link syntax.
 
@@ -67,7 +67,7 @@ docs/plans/
 
 - **Rust edition 2024**, stable toolchain.
 - **Async only at the edges**: `tokio` for the server, HTTP and DB calls; parsing, ranking, secret scanning and config merging are plain synchronous functions (rule 10).
-- **Errors**: `thiserror` enums in `harness-core` and the server's domain layer; `anyhow` only in binary `main`s and CLI command handlers.
+- **Errors**: `thiserror` enums in the server (domain, embed); `harness-core` returns `Result<_, String>`; `anyhow` in the CLI crate and the server's start-up code.
 - **SQL**: `sqlx::query!` / `query_as!` macros for compile-time checking; commit the `.sqlx/` cache.
 - **No `unwrap()`/`expect()`** outside tests, unless an invariant makes failure impossible and a comment names that invariant.
 - **Swift** only under `menubar/` (and one small script, `docs/brand/render.swift`, that draws the logo files): a SwiftPM package with no dependencies, tools version 5.9 (Swift 5 language mode), macOS 13 or newer. It decodes the CLI's JSON and draws it; rules stay in Rust.

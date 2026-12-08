@@ -22,7 +22,7 @@ Model-quality defaults are chosen by pre-registered ablations: the arms, dataset
 
 ## Where Evals Run
 
-Evals run on the AWS machine, in an `evals` container with its own Claude login that never reads the server's `deploy/.env` (`docs/plans/00-architecture/spec.md` §7). The slow-lane agent's skills must pass their suites there before any 03 product code is written. The agent may merge a change kind only while that kind's suite passes (`docs/plans/03-slow-lane-signals/spec.md` §2).
+Evals are meant to run on the AWS machine, in an `evals` container with its own Claude login that never reads the server's `deploy/.env` (`docs/plans/00-architecture/spec.md` §7). That container is not built: it needs a login only the owner can create, so the runs of record so far were on the owner's laptop (`docs/plans/change_logs/2026-12-02-slow-lane-and-close-the-loop.md`). The slow-lane agent's skills had to pass their suites before any 03 product code was written. The agent may merge a change kind only while that kind's suite passes (`docs/plans/03-slow-lane-signals/spec.md` §2).
 
 ## Writing Evals
 

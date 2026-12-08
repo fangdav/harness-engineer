@@ -16,7 +16,7 @@ Service-specific code lives in exactly one adapter module per service (rule 11);
 | **Claude Code CLI** (the engine) | Fast-lane extraction and supersede detection; slow-lane proposals (sub-project 03) | `claude -p` spawned with `std::process::Command` using the isolation recipe; auth is the user's subscription (OAuth) in v1 | `harness-cli` `adapters/engine` |
 | **Harness server** (from the laptop) | Wake-up fetches, the engine's MCP calls, CLI commands | `reqwest` (REST) and MCP over streamable HTTP | `harness-cli` `client.rs` |
 | **GitHub** | Slow-lane PRs and reading closed PRs for rejected proposals (sub-project 03) | `gh` CLI on the laptop | `harness-cli` `adapters/github` |
-| **MCP** (protocol) | The agent-facing surface for Claude Code, Codex and the engine | `rmcp` (official Rust SDK), streamable HTTP | `harness-server` `mcp/` |
+| **MCP** (protocol) | The agent-facing surface for Claude Code, Codex and the engine | `rmcp` (official Rust SDK), streamable HTTP | `harness-server` `mcp.rs` |
 
 Supabase notes:
 
@@ -32,7 +32,7 @@ Voyage notes: ✅ the current models are `voyage-4-large`, `voyage-4`, `voyage-4
 - Credentials come only from environment variables or the credentials file: the server holds only `DATABASE_URL` and `VOYAGE_API_KEY` (no Anthropic key, since the server makes no LLM calls); teammate machines hold `HARNESS_API_KEY`. Never put them in code, logs, fixtures or LLM prompts (rules 1 and 2).
 - **On laptops the key lives in `~/.config/harness/credentials` (mode 0600).** The LaunchAgent daemon reads that file, because launchd does not load shell profiles. The user's shell profile exports `HARNESS_API_KEY` from the same file so that Codex's `bearer_token_env_var` can see it.
 - The engine authenticates to Claude with the user's own subscription login in v1. API-key mode (`--bare` + `ANTHROPIC_API_KEY`) is a later addition for teammates without a subscription.
-- Teammate API keys look like `hk_<32 random bytes>`, are shown once, and are stored as SHA-256 hashes. A fast hash is appropriate because the keys are high-entropy, unlike passwords.
+- Teammate API keys look like `hk_<64 hex characters>` (two random UUIDs), are shown once, and are stored as SHA-256 hashes. A fast hash is appropriate because the keys are high-entropy, unlike passwords.
 - Codex rejects a literal `bearer_token` for HTTP MCP servers (`codex-rs/config/src/mcp_types.rs:519` in openai/codex, verified 2026-09-29), so both agents read the key from `HARNESS_API_KEY` (Codex via `bearer_token_env_var`).
 
 ## Error Handling

@@ -48,7 +48,8 @@ The user chose to record these as decisions rather than non-negotiables. Follow 
 - **The server makes no LLM calls.** All model calls run on laptops through the engine, so the server holds no Anthropic key.
 - **Engine isolation recipe.**
   - Run from a neutral empty folder (never inside the repo), with `HARNESS_ENGINE=1` so our hooks do nothing.
-  - Flags: `--tools "Read"`, `--mcp-config` (harness only) with `--strict-mcp-config`, `--no-session-persistence`, `--permission-prompts none`, `--max-turns`, `--output-format json`.
+  - Fast-lane flags: `--model`, `--restricted`, `--tools "Read"`, `--allowedTools`, `--mcp-config` (harness only) with `--strict-mcp-config`, `--no-session-persistence`, `--permission-prompts none`, `--max-turns`, `--output-format json`.
+  - The slow lane's flags are in `skills/slow-lane/flags.json`: no MCP, file tools only, run in a work folder that holds a clone in `repo/`.
   - Auth is the user's subscription in v1.
 
 ## Proposed Product Principles (NOT adopted; open for negotiation, rule 7)

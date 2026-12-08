@@ -54,7 +54,7 @@ Non-negotiable for every change.
 
 ## Verification
 
-**IMPORTANT: Always run `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --workspace` before claiming work is complete.** The gate becomes active once the Cargo workspace lands; `cargo sqlx prepare --check` joins it once `sqlx` is in use. Docs changes run `python3 docs/check.py`, which checks every relative link and that every cited `path:line` exists; `--show <file>` prints each cited line beside its claim, to read after code moves. Changes under `menubar/` also run `swift test --package-path menubar`, and are checked by eye in the running app.
+**IMPORTANT: Always run `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --workspace` before claiming work is complete.** After changing a query, also run `cargo sqlx prepare --workspace --check` (needs sqlx-cli and the test database; CI does not run it). Docs changes run `python3 docs/check.py`, which checks every relative link and that every cited `path:line` exists; `--show <file>` prints each cited line beside its claim, to read after code moves. Changes under `menubar/` also run `swift test --package-path menubar`, and are checked by eye in the running app.
 
 ## Git Safety
 

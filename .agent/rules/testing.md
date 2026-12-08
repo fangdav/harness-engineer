@@ -11,9 +11,9 @@ How the Rust workspace is tested and what must have tests. AGENTS.md is the exec
 
 ## Commands
 
-- Full gate: `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --workspace` (plus `cargo sqlx prepare --check` once `sqlx` is in use).
+- Full gate: `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --workspace` (plus `cargo sqlx prepare --workspace --check` after changing a query; it needs sqlx-cli and the test database, and CI does not run it).
 - One crate: `cargo test -p harness-core`.
-- One test: `cargo test -p harness-server scope_hides_private_memories`.
+- One test: `cargo test -p harness-server is_visible_truth_table`.
 - Live Voyage smoke test: an ignored test, run by hand with `VOYAGE_API_KEY=… cargo test -p harness-server -- --ignored voyage_live`.
 
 ## What to Test
@@ -28,7 +28,7 @@ How the Rust workspace is tested and what must have tests. AGENTS.md is the exec
 | Real agents | Manual acceptance | Claude Code and Codex both see the wake-up block and can search, write and supersede |
 | **Transcript condenser** (sub-project 02) | Unit with synthetic JSONL fixtures | Every config flag; **unknown fields and unknown entry types are ignored, not errors**; truncation limits; the size-ratio tripwire; resumed sessions (processing from a byte offset) |
 | **Daemon queue** (02) | Unit + temp-dir integration | An item is kept until the engine exits 0, it runs out of attempts, or its session turns out too short or gone to be worth a run, 10-minute debounce, per-repo batching, daily cap, `HARNESS_ENGINE=1` makes hooks do nothing |
-| **Engine runner** (02) | Integration with a **fake `claude`** | A stub script placed first on `PATH` emits canned `--output-format json`, so the recipe's flags, timeouts and error paths are tested without any model call |
+| **Engine runner** (02) | Integration with a **fake `claude`** | A stub script handed to the runner as `claude_path` emits canned `--output-format json`, so the recipe's flags, timeouts and error paths are tested without any model call |
 
 Model outputs (fast-lane extraction, slow-lane proposals) are evaluated, not unit-tested; see `agent-evals.md`. The condenser's *content* defaults are settled by the ablation study in `docs/plans/02-laptop-app-fast-lane/condenser-ablation.md` (rule 19).
 
