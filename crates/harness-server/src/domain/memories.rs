@@ -159,6 +159,12 @@ async fn missing(state: &AppState, scope: &Scope, name: &str, editing: bool) -> 
     let mut place = scope.project_slug.clone();
     if editing && scope.project_id != scope.team_id {
         place.push_str(" (a team-wide memory is edited with project \"_team\")");
+        // A live one the caller can read comes before an archived one of the same name.
+        match db::find_by_name(&state.db, scope, name).await {
+            Ok(rows) if rows.is_empty() => {}
+            Ok(_) => return DomainError::NotFound(name.to_string(), place),
+            Err(e) => return DomainError::Db(e),
+        }
     }
     match db::archived_exists(&state.db, scope, name).await {
         Ok(true) => DomainError::Archived,

@@ -622,3 +622,28 @@ async fn a_project_memory_may_take_a_name_someone_holds_privately(db: PgPool) {
     let his = search::search(&s.state, &b, &s.bob, own("own")).await;
     assert_eq!(private_hits(his.unwrap()), 0, "and for nobody else");
 }
+
+/// The project's own memory of that name is archived, but the one the caller can read is the
+/// team's, and it is live: "archived: restore via admin" would send them the wrong way.
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_edit_that_meets_a_live_team_memory_is_not_told_archived(db: PgPool) {
+    let s = common::seed(db).await;
+    let a = s.scope(&s.alice, "acme-shop").await;
+    memories::write(&s.state, &a, &s.alice, input("team-rule", "old, local"))
+        .await
+        .unwrap();
+    memories::archive(&s.state, &a, &s.alice, "team-rule", "replaced")
+        .await
+        .unwrap();
+    let team = s.scope(&s.alice, "_team").await;
+    memories::write(&s.state, &team, &s.alice, input("team-rule", "always pnpm"))
+        .await
+        .unwrap();
+    let err = memories::update(&s.state, &a, &s.alice, upd("team-rule", 1, "always bun"))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "no memory named team-rule in acme-shop (a team-wide memory is edited with project \"_team\")"
+    );
+}
