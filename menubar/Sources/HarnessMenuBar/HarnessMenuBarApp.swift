@@ -287,7 +287,8 @@ struct Panel: View {
                 asOf(model.statusAt, stale: Glance.isStale(model.statusAt, now: model.now))
             }
             if let more {
-                Text(more).font(Tokens.TextStyle.detail)
+                // Our own words, so their `code` is drawn as code; outside text never is.
+                Text(LocalizedStringKey(more)).font(Tokens.TextStyle.detail)
                     .foregroundStyle(s.daemon == .notRunning ? Tokens.Colour.failure : Tokens.Colour.quiet)
             }
         }
