@@ -188,7 +188,9 @@ pub fn run_pass(
                 Ok(Some(p))
                     if p.user_prompts < lane.min_prompts
                         && (tripwire(p.raw_bytes, p.text.len() as u64)
-                            || (p.user_prompts == 0 && p.raw_bytes >= TRIPWIRE_MIN_RAW)) =>
+                            || (p.user_prompts == 0
+                                && p.tool_results == 0
+                                && p.raw_bytes >= TRIPWIRE_MIN_RAW)) =>
                 {
                     Some((p.raw_bytes, p.user_prompts))
                 }
@@ -794,6 +796,30 @@ mod tests {
             !state::format_doubt(&w.home, at(NOW)),
             "a marker found ahead of the clock is deleted, so it cannot come alive later"
         );
+    }
+
+    /// An agent left to work alone types no prompt, and its transcript is still read correctly.
+    #[test]
+    fn a_long_stretch_of_work_with_no_typed_prompt_raises_no_warning() {
+        let w = world();
+        let item = w.session("22222222-bbbb", "acme-shop", 0, 60);
+        let lines: String = (0..120)
+            .map(|n| {
+                let call = serde_json::json!({"type": "assistant", "message": {"content": [
+                    {"type": "tool_use", "id": format!("t{n}"), "name": "Bash", "input": {"command": "cargo test"}}
+                ]}});
+                let result = serde_json::json!({"type": "user", "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": format!("t{n}"), "content": "x".repeat(1000)}
+                ]}});
+                format!("{call}\n{result}\n")
+            })
+            .collect();
+        std::fs::write(&item.transcript_path, lines).unwrap();
+        let mut engine = |_: &str, _: &[Prepared]| panic!("nothing to run");
+        let report = w.pass(MEMBER, &mut engine);
+        assert_eq!(report.notes, Vec::<String>::new());
+        assert!(w.queued().is_empty());
+        assert!(!state::format_doubt(&w.home, at(NOW)));
     }
 
     /// With text to keep, the offset stays and a later pass reads the same part again, so the

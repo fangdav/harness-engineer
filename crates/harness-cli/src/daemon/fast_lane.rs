@@ -18,6 +18,9 @@ pub struct Prepared {
     pub raw_bytes: u64,
     pub new_offset: u64,
     pub user_prompts: usize,
+    /// Tool results arrive in the same kind of entry as prompts, so one that was read shows the
+    /// user's side of the transcript is still understood.
+    pub tool_results: usize,
     pub signals: Vec<Signal>,
 }
 
@@ -42,6 +45,19 @@ pub fn prepare(
         raw_bytes: parsed.consumed as u64,
         new_offset: (start + parsed.consumed) as u64,
         user_prompts: parsed.user_prompts,
+        tool_results: parsed
+            .entries
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    condenser::Entry::Tool {
+                        result: Some(_),
+                        ..
+                    }
+                )
+            })
+            .count(),
         signals: signals::detect(&parsed.entries),
     }))
 }

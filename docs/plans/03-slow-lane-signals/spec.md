@@ -46,7 +46,7 @@ A **signal** is evidence of friction found in one session by plain Rust code. No
 
 - The condenser gains a structured step. `condenser::parse(raw)` returns the session's entries; `condenser::render(parsed, cfg)` turns them into the text the fast lane reads. `condense` stays as the two together, so its output does not change. ✅ When this was written the entries existed only as a private `Line` enum inside `condense`. (Built since: the public `Entry` enum at `crates/harness-core/src/condenser.rs:77`, `parse` at `:120`.)
 - `signals::detect(&entries)` is a pure function in `harness-core` (rule 10).
-- The daemon calls it where it already reads each session: ✅ `fast_lane::prepare` (`crates/harness-cli/src/daemon/fast_lane.rs:26`), called once per due session by the pass (`crates/harness-cli/src/daemon/pass.rs:167`).
+- The daemon calls it where it already reads each session: ✅ `fast_lane::prepare` (`crates/harness-cli/src/daemon/fast_lane.rs:29`), called once per due session by the pass (`crates/harness-cli/src/daemon/pass.rs:167`).
 - Detection does not wait for the fast-lane engine. A failed or capped engine run still leaves the signals on disk.
 
 ### The four kinds
@@ -331,7 +331,7 @@ hour = 2                               # local hour after which the daily run ma
 
 | Needs | State on 2026-12-02 |
 |---|---|
-| The condenser, `fast_lane::prepare`, the pass | ✅ Built (`crates/harness-core/src/condenser.rs:110`, `crates/harness-cli/src/daemon/fast_lane.rs:25`, `crates/harness-cli/src/daemon/pass.rs:138`) |
+| The condenser, `fast_lane::prepare`, the pass | ✅ Built (`crates/harness-core/src/condenser.rs:110`, `crates/harness-cli/src/daemon/fast_lane.rs:29`, `crates/harness-cli/src/daemon/pass.rs:138`) |
 | The engine runner and its fake `claude` | ✅ Built (`crates/harness-cli/src/adapters/engine.rs:314`, `:413`) |
 | `harness pause`, `settings::save` keeping other keys, the LaunchAgent | Not built: 02 plan Tasks 7 and 8. Plan Task 9 here waits for them. |
 
