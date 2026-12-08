@@ -184,48 +184,65 @@ pub fn run_pass(
                 }
             }
             // Such a session never reaches a run, so no run record would carry the warning.
-            if let Ok(Some(p)) = &prepared
-                && p.user_prompts < lane.min_prompts
-                && (tripwire(p.raw_bytes, p.text.len() as u64)
-                    || (p.user_prompts == 0 && p.raw_bytes >= TRIPWIRE_MIN_RAW))
-            {
-                report.notes.push(format!(
-                    "{}: {} bytes of transcript held {} prompts: has the transcript format changed?",
-                    item.session_id, p.raw_bytes, p.user_prompts
-                ));
-                if let Err(e) = state::mark_format_doubt(home, now) {
-                    report.failed_write(format!("could not note that for `harness status`: {e}"));
+            let unreadable = match &prepared {
+                Ok(Some(p))
+                    if p.user_prompts < lane.min_prompts
+                        && (tripwire(p.raw_bytes, p.text.len() as u64)
+                            || (p.user_prompts == 0 && p.raw_bytes >= TRIPWIRE_MIN_RAW)) =>
+                {
+                    Some((p.raw_bytes, p.user_prompts))
                 }
-            }
-            match prepared {
+                _ => None,
+            };
+            let dropped = match prepared {
                 // Nothing new to read, as after a crash between the offset write and the delete.
                 Ok(Some(p)) if p.text.is_empty() => {
                     match state::set_offset(home, &item.session_id, p.new_offset) {
-                        Ok(()) => {
-                            let _ = queue::remove_if_unchanged(&queue_dir, item);
+                        Ok(()) => queue::remove_if_unchanged(&queue_dir, item).unwrap_or(false),
+                        Err(e) => {
+                            report.failed_write(format!(
+                                "could not store the offset of {}: {e}",
+                                item.session_id
+                            ));
+                            false
                         }
-                        Err(e) => report.failed_write(format!(
-                            "could not store the offset of {}: {e}",
-                            item.session_id
-                        )),
                     }
                 }
                 // Too little to be worth a run. The offset stays, so a later turn reconsiders the whole part.
                 Ok(Some(p)) if p.user_prompts < lane.min_prompts => {
-                    let _ = queue::remove_if_unchanged(&queue_dir, item);
+                    queue::remove_if_unchanged(&queue_dir, item).unwrap_or(false)
                 }
-                Ok(Some(p)) => ready.push(p),
+                Ok(Some(p)) => {
+                    ready.push(p);
+                    false
+                }
                 Ok(None) => {
                     let _ = queue::remove_if_unchanged(&queue_dir, item);
                     state::clear_offset(home, &item.session_id);
                     report
                         .notes
                         .push(format!("transcript gone, dropped {}", item.session_id));
+                    false
                 }
-                Err(e) => report.notes.push(format!(
-                    "could not read the transcript of {}: {e}",
+                Err(e) => {
+                    report.notes.push(format!(
+                        "could not read the transcript of {}: {e}",
+                        item.session_id
+                    ));
+                    false
+                }
+            };
+            // Only once it has left the queue: a session that stays is looked at again next pass.
+            if let Some((raw_bytes, prompts)) = unreadable
+                && dropped
+            {
+                report.notes.push(format!(
+                    "{}: {raw_bytes} bytes of transcript held {prompts} prompts: has the transcript format changed?",
                     item.session_id
-                )),
+                ));
+                if let Err(e) = state::mark_format_doubt(home, now) {
+                    report.failed_write(format!("could not note that for `harness status`: {e}"));
+                }
             }
         }
         if ready.is_empty() {
@@ -768,6 +785,23 @@ mod tests {
         assert!(state::format_doubt(&w.home, at(NOW)));
         assert!(!state::format_doubt(&w.home, at(NOW) + Duration::hours(25)));
         assert!(!state::format_doubt(&w.home, at(NOW) - Duration::hours(25)));
+    }
+
+    #[test]
+    fn a_session_that_could_not_leave_the_queue_raises_no_warning() {
+        use std::os::unix::fs::PermissionsExt;
+        let w = world();
+        let item = w.session("22222222-bbbb", "acme-shop", 0, 60);
+        let line = serde_json::json!({"kind": "turn", "payload": "x".repeat(1000)}).to_string();
+        std::fs::write(&item.transcript_path, format!("{line}\n").repeat(120)).unwrap();
+        let queue = w.home.queue_dir();
+        std::fs::set_permissions(&queue, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let mut engine = |_: &str, _: &[Prepared]| panic!("nothing to run");
+        let report = w.pass(MEMBER, &mut engine);
+        std::fs::set_permissions(&queue, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(w.queued().len(), 1, "still queued");
+        assert!(report.notes.iter().all(|n| !n.contains("format changed")));
+        assert!(!state::format_doubt(&w.home, at(NOW)));
     }
 
     fn run_at(when: DateTime<Utc>) -> RunRecord {
