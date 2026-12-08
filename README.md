@@ -87,6 +87,17 @@ repos = ["/path/to/a/checkout"]
 The server runs from `deploy/` (Docker Compose and Caddy) against any Postgres with pgvector.
 Its design is in [`docs/plans/01-thin-server-and-install/spec.md`](docs/plans/01-thin-server-and-install/spec.md).
 
+To add a teammate, run the server's admin commands on the server machine, in `deploy/`.
+They talk to the database directly and are not reachable over the network:
+
+```sh
+admin() { docker compose run --rm server harness-server admin "$@"; }
+admin add-user alice                    # also joins the team-wide project, _team
+admin add-project your-project          # once per project
+admin add-member your-project alice
+admin add-key alice                     # prints the key once; give it to alice for `harness setup`
+```
+
 ## Where to read more
 
 - The whole design and its decisions: [`docs/plans/00-architecture/spec.md`](docs/plans/00-architecture/spec.md)
