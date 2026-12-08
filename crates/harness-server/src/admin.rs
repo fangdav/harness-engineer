@@ -211,7 +211,7 @@ pub async fn run(db: &PgPool, cmd: AdminCmd) -> anyhow::Result<String> {
     Ok(match cmd {
         AdminCmd::Migrate => {
             migrate(db).await?;
-            String::new()
+            "migrations applied\n".into()
         }
         AdminCmd::AddUser { handle } => format!("user {} created\n", add_user(db, &handle).await?),
         AdminCmd::AddKey { handle, label } => {
@@ -221,7 +221,7 @@ pub async fn run(db: &PgPool, cmd: AdminCmd) -> anyhow::Result<String> {
         }
         AdminCmd::RevokeKey { key_id } => {
             revoke_key(db, key_id).await?;
-            String::new()
+            format!("key {key_id} revoked\n")
         }
         AdminCmd::AddProject { slug, name } => {
             let name = name.unwrap_or_else(|| slug.clone());
@@ -233,15 +233,15 @@ pub async fn run(db: &PgPool, cmd: AdminCmd) -> anyhow::Result<String> {
             admin,
         } => {
             add_member(db, &slug, &handle, admin).await?;
-            String::new()
+            format!("{handle} added to {slug}\n")
         }
         AdminCmd::RemoveMember { slug, handle } => {
             remove_member(db, &slug, &handle).await?;
-            String::new()
+            format!("{handle} removed from {slug}\n")
         }
         AdminCmd::Restore { slug, name } => {
             restore(db, &slug, &name).await?;
-            String::new()
+            format!("{name} restored in {slug}\n")
         }
         AdminCmd::List => list(db).await?,
     })
