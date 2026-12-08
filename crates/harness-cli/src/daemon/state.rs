@@ -68,12 +68,13 @@ pub fn mark_format_doubt(home: &Home, now: DateTime<Utc>) -> std::io::Result<()>
     std::fs::write(format_doubt_file(home), now.to_rfc3339())
 }
 
-/// True for a day after the last such drop.
+/// True for a day after the last such drop. A time further than a day ahead is a clock that
+/// was wrong when it was written, and counts as no marker.
 pub fn format_doubt(home: &Home, now: DateTime<Utc>) -> bool {
     std::fs::read_to_string(format_doubt_file(home))
         .ok()
         .and_then(|t| DateTime::parse_from_rfc3339(t.trim()).ok())
-        .is_some_and(|at| now.signed_duration_since(at) < chrono::Duration::days(1))
+        .is_some_and(|at| now.signed_duration_since(at).abs() < chrono::Duration::days(1))
 }
 
 /// Offsets have their own folder, so no session id can collide with `paused` or `daemon.lock`.

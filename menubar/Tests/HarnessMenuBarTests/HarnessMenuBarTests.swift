@@ -323,7 +323,7 @@ final class HarnessMenuBarTests: XCTestCase {
         let unreadable = try edited("status", [
             "warnings": [
                 "condensed output is far smaller than usual; run `harness doctor`",
-                "a large transcript held no readable prompts; run `harness doctor`",
+                "a large transcript held too few readable prompts; run `harness doctor`",
             ],
         ])
         let paused = try edited("status", ["daemon": "paused", "paused": true])

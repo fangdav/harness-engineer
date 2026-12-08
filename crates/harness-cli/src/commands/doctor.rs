@@ -234,7 +234,7 @@ pub async fn doctor(home: &Home, cwd: &Path, env: &Env<'_>, run: &mut Runner<'_>
             "condensed output is far smaller than usual: the transcript format probably changed"
                 .into()
         } else if unreadable {
-            "a session was dropped in the last day because its large transcript held no readable prompts: the transcript format probably changed"
+            "a session was dropped in the last day because its large transcript held too few readable prompts: the transcript format probably changed"
                 .into()
         } else {
             format!("{} runs on record", runs.len())

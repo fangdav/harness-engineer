@@ -15,7 +15,7 @@ const NIGHTLY_ACTIONS: usize = 5;
 const LINE_CHARS: usize = 200;
 const TRIPWIRE_WARNING: &str = "condensed output is far smaller than usual; run `harness doctor`";
 const UNREADABLE_WARNING: &str =
-    "a large transcript held no readable prompts; run `harness doctor`";
+    "a large transcript held too few readable prompts; run `harness doctor`";
 
 fn warnings(s: &Status) -> Vec<&'static str> {
     [

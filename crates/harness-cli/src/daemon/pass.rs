@@ -193,7 +193,9 @@ pub fn run_pass(
                     "{}: {} bytes of transcript held {} prompts: has the transcript format changed?",
                     item.session_id, p.raw_bytes, p.user_prompts
                 ));
-                let _ = state::mark_format_doubt(home, now);
+                if let Err(e) = state::mark_format_doubt(home, now) {
+                    report.failed_write(format!("could not note that for `harness status`: {e}"));
+                }
             }
             match prepared {
                 // Nothing new to read, as after a crash between the offset write and the delete.
@@ -765,6 +767,7 @@ mod tests {
         assert!(w.queued().is_empty());
         assert!(state::format_doubt(&w.home, at(NOW)));
         assert!(!state::format_doubt(&w.home, at(NOW) + Duration::hours(25)));
+        assert!(!state::format_doubt(&w.home, at(NOW) - Duration::hours(25)));
     }
 
     fn run_at(when: DateTime<Utc>) -> RunRecord {
