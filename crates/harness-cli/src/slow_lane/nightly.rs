@@ -558,12 +558,24 @@ fn after_merge(
 
 /// Step 7 for one pull request opened tonight: say the agent merged it, then ask GitHub to merge
 /// it while its head is still `head`. The label comes first: a merge with no label would never
-/// be counted against the agent if a person undid it (05 spec §5).
+/// be counted against the agent if a person undid it (05 spec §5). A merge GitHub refuses (a
+/// repo that does not allow auto-merge, say) takes the label back off, so that a person who
+/// merges the pull request later is not counted as the agent.
 fn merge(run: &mut Runner, slug: &str, url: &str, head: &str) -> anyhow::Result<u64> {
     let number = github::pr_number(url).context("the pull request URL has no number")?;
     github::ensure_labels(run, slug, &[change::AUTO_MERGED_LABEL]).context("gh label create")?;
     github::add_label(run, slug, number, change::AUTO_MERGED_LABEL).context("gh pr edit")?;
-    github::merge_auto(run, slug, number, head).context("gh pr merge")?;
+    if let Err(refused) = github::merge_auto(run, slug, number, head).context("gh pr merge") {
+        return Err(
+            match github::remove_label(run, slug, number, change::AUTO_MERGED_LABEL) {
+                Ok(()) => refused,
+                Err(kept) => refused.context(format!(
+                    "the {} label could not be taken back off #{number} ({kept:#})",
+                    change::AUTO_MERGED_LABEL
+                )),
+            },
+        );
+    }
     Ok(number)
 }
 
@@ -2146,6 +2158,55 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
         );
         assert_eq!(world.gh_asked("merge"), 0);
         assert_eq!(world.gh_asked("edit"), 0);
+    }
+
+    #[test]
+    fn a_merge_github_refuses_takes_the_label_back_off() {
+        let world = world_with_a_dead_reference("2026-11-20T10:00:00Z");
+        world.opt_in("\"stale-removal\"");
+        let mut delete = deletes_line(SEED_RULE);
+        let edits = RefCell::new(Vec::new());
+        let mut run = |cmd: &str, args: &[String]| match cmd {
+            "gh" if args[..2] == ["pr", "edit"] => {
+                edits.borrow_mut().push(args[5..].join(" "));
+                Ok(String::new())
+            }
+            "gh" if args[..2] == ["pr", "merge"] => {
+                anyhow::bail!("gh: Auto merge is not allowed for this repository")
+            }
+            "gh" if args[..2] == ["pr", "list"] => Ok("[]".to_string()),
+            "gh" => Ok(format!("{PR_URL}\n")),
+            _ => {
+                let local = world.origin.to_string_lossy().into_owned();
+                let args: Vec<String> =
+                    args.iter().map(|a| a.replace(GITHUB_URL, &local)).collect();
+                testing::run(cmd, &args)
+            }
+        };
+        let input = NightlyInput {
+            home: &world.home,
+            repo_path: &world.checkout,
+            now: NOW.parse().unwrap(),
+            dry_run: false,
+            allow_unpassed: false,
+            eligible: &|_| true,
+        };
+        let actions = run_repo(&input, &mut run, &mut delete);
+        let last = actions.last().unwrap();
+        assert_eq!(
+            (last.what, last.detail.as_str()),
+            (
+                "failed",
+                "gh pr merge: gh: Auto merge is not allowed for this repository"
+            )
+        );
+        assert_eq!(
+            *edits.borrow(),
+            [
+                "--add-label harness:auto-merged",
+                "--remove-label harness:auto-merged"
+            ]
+        );
     }
 
     #[test]
