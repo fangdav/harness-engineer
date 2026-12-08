@@ -4,6 +4,7 @@ use crate::{
 };
 use harness_core::{
     frontmatter::{ParsedMemory, parse_memory_file},
+    links::extract_links,
     secrets,
     types::{MemoryType, validate_body, validate_description, validate_name},
 };
@@ -23,6 +24,8 @@ pub struct Summary {
     pub index_files: usize,
     pub non_md_files: usize,
     pub subdirs: usize,
+    /// `[[links]]` that named a file and were rewritten to that file's memory name.
+    pub relinked: usize,
     /// Set when a batch failed; the counts above cover the batches before it.
     pub error: Option<String>,
 }
@@ -43,6 +46,12 @@ impl Summary {
         );
         for (file, why) in &self.rejected {
             out += &format!("  rejected {file}: {why}\n");
+        }
+        if self.relinked > 0 {
+            out += &format!(
+                "  {} [[links]] named a file and now name that file's memory\n",
+                self.relinked
+            );
         }
         if !self.defaulted_type.is_empty() {
             out += &format!(
@@ -108,6 +117,8 @@ pub fn collect(dir: &Path) -> (Vec<Value>, Summary) {
     }
     files.sort();
     let mut items = Vec::new();
+    // File stem → memory name, for links written as `[[file-stem]]`.
+    let mut by_stem = std::collections::HashMap::new();
     for path in files {
         let file = path
             .file_name()
@@ -122,6 +133,9 @@ pub fn collect(dir: &Path) -> (Vec<Value>, Summary) {
                 if m.memory_type.is_none() {
                     summary.defaulted_type.push(m.name.clone());
                 }
+                if let Some(stem) = path.file_stem() {
+                    by_stem.insert(stem.to_string_lossy().into_owned(), m.name.clone());
+                }
                 items.push(json!({
                     "name": m.name, "description": m.description, "body": m.body,
                     "type": m.memory_type.unwrap_or(MemoryType::Project).as_str(),
@@ -131,6 +145,18 @@ pub fn collect(dir: &Path) -> (Vec<Value>, Summary) {
             }
             Err(why) => summary.rejected.push((file, why)),
         }
+    }
+    // The server resolves a link by memory name only. A name wins over a file of the same stem.
+    let names: std::collections::HashSet<&String> = by_stem.values().collect();
+    for item in &mut items {
+        let mut body = item["body"].as_str().unwrap_or_default().to_string();
+        for link in extract_links(&body) {
+            if let Some(name) = by_stem.get(&link).filter(|_| !names.contains(&link)) {
+                body = body.replace(&format!("[[{link}]]"), &format!("[[{name}]]"));
+                summary.relinked += 1;
+            }
+        }
+        item["body"] = json!(body);
     }
     (items, summary)
 }
@@ -250,6 +276,36 @@ mod tests {
                 .all(|(_, why)| !why.contains("ghp_")),
             "never echoes secrets"
         );
+    }
+
+    #[test]
+    fn a_link_written_as_a_file_name_is_rewritten_to_that_files_memory_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let file = |name: &str, body: &str| {
+            format!("---\nname: {name}\ndescription: d\nmetadata:\n  type: project\n---\n{body}\n")
+        };
+        write(d, "project_refunds.md", &file("refund-window", "14 days"));
+        write(d, "checkout.md", &file("checkout", "its own name"));
+        write(
+            d,
+            "support.md",
+            &file(
+                "support-script",
+                "see [[project_refunds]] and [[project_refunds]], [[checkout]], [[nowhere]]",
+            ),
+        );
+        let (items, summary) = collect(d);
+        let body = |name: &str| {
+            let item = items.iter().find(|i| i["name"] == name).unwrap();
+            item["body"].as_str().unwrap().trim().to_string()
+        };
+        assert_eq!(
+            body("support-script"),
+            "see [[refund-window]] and [[refund-window]], [[checkout]], [[nowhere]]"
+        );
+        assert_eq!(summary.relinked, 1);
+        assert!(summary.report(true).contains("1 [[links]] named a file"));
     }
 
     #[test]

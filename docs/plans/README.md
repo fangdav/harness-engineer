@@ -27,7 +27,7 @@ One list, gathered from every change log and every spec's "Not verified" section
 2. ~~Real memory names from the first imported pool are still in code and tests.~~ Done 2026-12-08: invented names in all of `crates/`. Left: `docs/presentation/demo.sh` and the older plans and logs still name the real project.
 3. ~~If the transcript format changes, sessions are dropped as "under three prompts" with no warning.~~ Done 2026-12-08 (02 spec, decision 26): the daemon's log names each one. Left: `harness status` does not show it.
 4. ~~`sslmode` is not enforced on `DATABASE_URL`.~~ Done 2026-12-08 (01 spec, change table): TLS is required to a remote database. Left: the certificate is not checked by default.
-5. `harness import`: always project-visible, `[[links]]` written as file stems are not resolved, CRLF and zero-width handling undecided.
+5. `harness import`: always project-visible; ~~`[[links]]` written as file stems are not resolved~~ (done 2026-12-08: rewritten to the file's memory name at import); CRLF and zero-width handling undecided.
 6. CI runs neither the sqlx check, `swift test` nor `cargo audit`.
 7. Deploy hardening. ~~The image runs as root, `caddy:2` is not pinned, the local test database listens on all interfaces~~ (done 2026-12-08). Left: the secrets bundle rests in S3 for a day.
 8. `NO_PROXY` is not copied for the daemon. Looked at 2026-12-08 and left: it needs a second stored setting threaded to three commands, for a set-up nobody has reported. `debugging.md` has no proxy entry.
