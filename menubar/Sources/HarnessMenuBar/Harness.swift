@@ -96,9 +96,11 @@ enum Harness {
         private var data = Data()
         private let lock = NSLock()
         private let ended = DispatchSemaphore(value: 0)
+        private let handle: FileHandle
 
         init(_ pipe: Pipe) {
-            pipe.fileHandleForReading.readabilityHandler = { [self] handle in
+            handle = pipe.fileHandleForReading
+            handle.readabilityHandler = { [self] handle in
                 let chunk = handle.availableData
                 if chunk.isEmpty {
                     handle.readabilityHandler = nil
@@ -120,6 +122,9 @@ enum Harness {
             defer { lock.unlock() }
             return data
         }
+
+        /// Stops reading, so a pipe that something still holds open is let go of.
+        func stop() { handle.readabilityHandler = nil }
     }
 
     /// How long after a program exits its output is still waited for.
@@ -153,6 +158,10 @@ enum Harness {
             throw Failed(message: "Could not start \(bin): \(error.localizedDescription)")
         }
         let (printed, complaint) = (Drain(out), Drain(err))
+        defer {
+            printed.stop()
+            complaint.stop()
+        }
         guard exited.wait(timeout: .now() + timeout) == .success else {
             kill(process.processIdentifier, SIGKILL)
             // The pipes are not waited for: something `harness` started may still hold them.
