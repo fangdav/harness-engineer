@@ -108,7 +108,10 @@ pub async fn doctor(home: &Home, cwd: &Path, env: &Env<'_>, run: &mut Runner<'_>
         Err(e) => check(
             "claude mcp",
             false,
-            format!("{e}; run `harness setup` if it is not registered"),
+            format!(
+                "{}; run `harness setup` if it is not registered",
+                e.to_string().trim_end_matches('.')
+            ),
         ),
     });
     let profile = home.shell_profile(env.shell);

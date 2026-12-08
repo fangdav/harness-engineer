@@ -65,7 +65,11 @@ impl Client {
             .http
             .get(format!("{}/healthz", self.base))
             .send()
-            .await?;
+            .await
+            .map_err(|e| {
+                let e = anyhow!(e.without_url());
+                anyhow!("could not be reached: {}", e.root_cause())
+            })?;
         if res.status().is_success() {
             Ok(())
         } else {
