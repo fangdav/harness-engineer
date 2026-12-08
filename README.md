@@ -11,7 +11,10 @@ Together they give a repository's coding agents (Claude Code and Codex) a shared
 It was built as the final project for Stanford CS 329M (Autumn 2026), Team 6.
 The report is [`docs/report/6.harness-engineer.pdf`](docs/report/6.harness-engineer.pdf).
 
-<img src="docs/plans/04-menubar-ui/panel.png" alt="The menu-bar panel: the daemon is running, three tiles for the queue, today's runs and their cost, the last run, the nightly run's verdict on a merged change, and one proposal waiting for review" width="360">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/plans/04-menubar-ui/panel-dark.png">
+  <img src="docs/plans/04-menubar-ui/panel.png" alt="The menu-bar panel: the daemon is running, three tiles for the queue, today's runs and their cost, the last run, the nightly run's verdict on a merged change, and one proposal waiting for review" width="360">
+</picture>
 
 ## What it does
 

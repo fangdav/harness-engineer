@@ -326,6 +326,14 @@ final class HarnessMenuBarTests: XCTestCase {
             ("trouble", "status) cat '\(trouble)' ;;"),
             ("quiet", "status) cat '\(quiet)' ;;"),
         ]
+        // All well, with one proposal waiting: the picture the README shows.
+        let well = Model(env: try fakeHarness(
+            "status) cat '\(fixtureURL("status").path)' ;; proposals) cat '\(try edited("proposals", ["problems": [Any]()]))' ;;").env)
+        await well.refreshStatus()
+        await well.refreshProposals()
+        for dark in [false, true] {
+            XCTAssertGreaterThan(panelHeight(well, picture: dark ? "well-dark" : "well", dark: dark), 100)
+        }
         for (name, statusCase) in states {
             let model = Model(env: try fakeHarness("\(statusCase) proposals) cat '\(nothing)' ;;").env)
             await model.refreshStatus()
