@@ -198,12 +198,24 @@ struct Panel: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// A line someone else wrote: shown as it is, never read as markdown, and never taller than
-    /// a few lines.
+    /// `text` with each span between two backticks drawn as code, without the backticks. Nothing
+    /// else in it is read as markdown, and a line with an odd backtick is left as it is.
+    static func codeSpans(_ text: String) -> AttributedString {
+        let parts = text.split(separator: "`", omittingEmptySubsequences: false)
+        guard parts.count % 2 == 1 else { return AttributedString(text) }
+        return parts.enumerated().reduce(into: AttributedString()) { line, part in
+            var piece = AttributedString(String(part.element))
+            if part.offset % 2 == 1 { piece.inlinePresentationIntent = .code }
+            line += piece
+        }
+    }
+
+    /// A line someone else wrote: never read as markdown, bar a command in backticks, and never
+    /// taller than a few lines.
     private func external(_ text: String) -> some View {
         // Without the fixed height, a line beside a picture is cut to one line where three fit.
         // The whole of a line that was cut is in its tooltip, and a right-click copies it.
-        Text(verbatim: text).lineLimit(Tokens.Limit.lines).multilineTextAlignment(.leading)
+        Text(Self.codeSpans(text)).lineLimit(Tokens.Limit.lines).multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .help(text)
             .contextMenu {

@@ -358,6 +358,14 @@ final class HarnessMenuBarTests: XCTestCase {
 
     /// `harness` runs `gh`, and a helper `gh` leaves behind can hold the pipe open for as long
     /// as it lives.
+    func test_a_command_in_backticks_is_drawn_as_code_and_nothing_else_is_markdown() {
+        let line = Panel.codeSpans("too few prompts; run `harness doctor` **now**")
+        XCTAssertEqual(String(line.characters), "too few prompts; run harness doctor **now**")
+        let code = line.runs.filter { $0.inlinePresentationIntent == .code }
+        XCTAssertEqual(code.map { String(line[$0.range].characters) }, ["harness doctor"])
+        XCTAssertEqual(String(Panel.codeSpans("an odd ` mark").characters), "an odd ` mark")
+    }
+
     func test_a_day_from_the_cli_reads_like_the_panels_other_dates() throws {
         let day = try XCTUnwrap(
             Calendar(identifier: .gregorian).date(
