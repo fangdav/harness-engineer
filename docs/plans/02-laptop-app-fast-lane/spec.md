@@ -118,7 +118,7 @@ Stdout goes to a file in the work folder, stderr to `~/.harness/logs/daemon.log`
 | `HARNESS_ENGINE=1` | The engine's own run re-queuing itself. This is the real loop guard: ✅ P2 shows `Stop` and `SessionEnd` still fire under `--no-session-persistence`, with a `transcript_path` that does not exist | ✅ `crates/harness-cli/src/main.rs:240` already reads it |
 | `--no-session-persistence` | Engine runs piling up as transcripts | ✅ P2 |
 | `--permission-prompts none` | An unattended run hanging on a prompt | ✅ in `claude --help` |
-| `--max-turns 30` | Runaway loops. ✅ P4: when the limit is hit the exit code is 1 and the result is `is_error: true`, `subtype: "error_max_turns"` | ✅ accepted by 2.1.333, but ❓ not listed in `claude --help` (§11) |
+| `--max-turns 30` | Runaway loops. ✅ P4: when the limit is hit the exit code is 1 and the result is `is_error: true`, `subtype: "error_max_turns"` | ✅ accepted by 2.1.333, and by 2.1.339 on 2026-12-08 (the live run of that day's change log, round 113, passes it); ✅ not listed in `claude --help` on 2.1.339 either (315 lines of help, no `--max-turns`; `--output-format` is there). Why it is unlisted stays ❓ (§11) |
 | `--output-format json` | Gives the daemon a record: turns, reported cost, the final text | ✅ P1 |
 | `--model sonnet` | Extraction is a well-scoped task, so it spends less of the subscription allowance | — |
 
