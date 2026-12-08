@@ -52,7 +52,8 @@ The runners and result files are in [`evals/`](evals/).
 
 ## Build and test
 
-You need Rust (the version in `rust-toolchain.toml`), Docker for the test database, and Xcode's Swift for the menu-bar app.
+You need Rust (the version in `rust-toolchain.toml`), Docker for the test database, and Swift for the menu-bar app.
+Apple's Command Line Tools are enough to build the app; its tests need Xcode, which brings XCTest.
 
 ```sh
 docker compose up -d db            # Postgres with pgvector on port 5433
