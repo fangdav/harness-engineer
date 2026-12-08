@@ -153,10 +153,16 @@ pub async fn embed_and_store(state: &AppState, id: Uuid, revision: i32, text: St
 }
 
 /// Why no live memory answers to `name`: it is archived, or it was never there.
-async fn missing(state: &AppState, scope: &Scope, name: &str) -> DomainError {
+/// An edit looks only in the project it names, unlike a read, so its error says where the
+/// team-wide memories are.
+async fn missing(state: &AppState, scope: &Scope, name: &str, editing: bool) -> DomainError {
+    let mut place = scope.project_slug.clone();
+    if editing && scope.project_id != scope.team_id {
+        place.push_str(" (a team-wide memory is edited with project \"_team\")");
+    }
     match db::archived_exists(&state.db, scope, name).await {
         Ok(true) => DomainError::Archived,
-        Ok(false) => DomainError::NotFound(name.to_string(), scope.project_slug.clone()),
+        Ok(false) => DomainError::NotFound(name.to_string(), place),
         Err(e) => DomainError::Db(e),
     }
 }
@@ -264,7 +270,7 @@ pub async fn get(
 ) -> Result<MemoryView, DomainError> {
     let mut rows = db::find_by_name(&state.db, scope, name).await?;
     if rows.is_empty() {
-        return Err(missing(state, scope, name).await);
+        return Err(missing(state, scope, name, false).await);
     }
     let mut notes = Vec::new();
     if let Some(by) = &rows[0].superseded_by {
@@ -321,7 +327,7 @@ pub async fn update(
         check_body(b)?;
     }
     let Some(id) = db::find_editable_id(&state.db, scope, &input.name).await? else {
-        return Err(missing(state, scope, &input.name).await);
+        return Err(missing(state, scope, &input.name, true).await);
     };
     let mut tx = state.db.begin().await?;
     // The row lock makes concurrent updates serialize: the loser sees the bumped revision.
@@ -374,7 +380,7 @@ pub async fn archive(
     reject_hidden("reason", reason)?;
     reject_secrets("reason", reason)?;
     let Some(id) = db::find_editable_id(&state.db, scope, name).await? else {
-        return Err(missing(state, scope, name).await);
+        return Err(missing(state, scope, name, true).await);
     };
     let mut tx = state.db.begin().await?;
     if !db::archive(&mut tx, id, reason).await? {

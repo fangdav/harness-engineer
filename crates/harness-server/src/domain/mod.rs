@@ -48,7 +48,7 @@ pub enum DomainError {
         "no project named {0} that you are a member of: check the slug, or ask an admin to add you"
     )]
     NoProject(String),
-    #[error("no memory named {0} in {1} (a team-wide memory is edited with project \"_team\")")]
+    #[error("no memory named {0} in {1}")]
     NotFound(String, String),
     #[error("archived: restore via admin")]
     Archived,
