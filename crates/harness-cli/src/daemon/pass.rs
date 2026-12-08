@@ -232,6 +232,10 @@ pub fn run_pass(
                 .push(format!("daily cap reached ({})", lane.daily_cap));
             return report;
         }
+        // Again, because reading the batch's transcripts can take a while.
+        if state::is_paused(home) {
+            return report;
+        }
         let result = engine(&batch.project, &ready).unwrap_or_else(|e| {
             report.notes.push(format!("engine did not start: {e}"));
             EngineResult::failed("spawn_failed")

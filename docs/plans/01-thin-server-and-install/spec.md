@@ -215,9 +215,9 @@ Request body limit: 256 KB, or 8 MB for `/v1/import`.
 
 ## 12. Teammate CLI (`harness`)
 
-### `harness setup --server URL [--key KEY]`
+### `harness setup [--server URL] [--key KEY]`
 
-It is idempotent, and it makes a **timestamped backup of every agent or shell file before merging into it** (not of harness's own `config.toml` and `credentials`; see §18). Without `--key`, it asks for the key on stdin, so the key stays out of shell history and `ps`.
+It is idempotent, and it makes a **timestamped backup of every agent or shell file before merging into it** (not of harness's own `config.toml` and `credentials`; see §18). The first setup needs `--server`. Since 2026-12-08 a later one may leave it out and repeats the saved server and key (`setup_target` in `crates/harness-cli/src/settings.rs`). With `--server` and no `--key`, or with no key saved, it asks for the key on stdin, so the key stays out of shell history and `ps`.
 
 1. Write `~/.config/harness/config.toml` (`server_url`) and `~/.config/harness/credentials` (mode 0600).
 2. Add a marked block to the shell profile (`~/.zshrc` for zsh, `~/.bashrc` for bash) that exports `HARNESS_API_KEY` from the credentials file. If the block already exists, replace it.

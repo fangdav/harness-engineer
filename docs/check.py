@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Checks the tracked markdown files: every relative link and picture leads to a file, and
 every `path:line` citation of a file in this repository names a line that file has. A short
-citation such as `:80` is checked against the file named before it on the same line.
+citation such as `:80` is checked against the file named before it on the same line, with or
+without a line number of its own.
 
 Not checked: reference-style links, and a range's second number.
 
@@ -18,8 +19,8 @@ import sys
 root = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
 os.chdir(root)
 tracked = subprocess.check_output(["git", "ls-files"], text=True).split()
-LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)\s]*)?(?:\s+\"[^\"]*\")?\)|(?:src|srcset)=\"([^\"#\s]+)")
-CITE = re.compile(r"`((?:\.\./)*[\w./-]+\.(?:rs|swift|sh|toml|py|md|yaml|yml|json|sql))?:(\d+)`")
+LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)\s]*)?(?:\s+\"[^\"]*\")?\)|src=\"([^\"#\s]+)|srcset=\"([^\"]+)")
+CITE = re.compile(r"`((?:\.\./)*[\w./-]+\.(?:rs|swift|sh|toml|py|md|yaml|yml|json|sql))?(?::(\d+))?`")
 TOP = {t.split("/")[0] for t in tracked if "/" in t}
 FENCE = re.compile(r"^```.*?^```", re.S | re.M)
 
@@ -38,7 +39,7 @@ def citations(text):
     path = None
     for m in CITE.finditer(text):
         path = m.group(1) or path
-        if path:
+        if path and m.group(2):
             yield m, path, int(m.group(2))
 
 
@@ -65,11 +66,13 @@ def check():
         text = open(doc).read()
         # A link inside a code block is an example, written for where it will be pasted.
         for m in LINK.finditer(FENCE.sub("", text)):
-            link = m.group(1) or m.group(2)
-            if not re.match(r"[a-z]+:", link):
-                target = os.path.normpath(os.path.join(os.path.dirname(doc), link))
-                if not os.path.exists(target):
-                    problems.append(f"{doc}: link to {link} leads nowhere")
+            # A srcset lists several pictures, each followed by its size.
+            links = [c.split()[0] for c in (m.group(3) or "").split(",") if c.split()]
+            for link in links or [m.group(1) or m.group(2)]:
+                if not re.match(r"[a-z]+:", link):
+                    target = os.path.normpath(os.path.join(os.path.dirname(doc), link))
+                    if not os.path.exists(target):
+                        problems.append(f"{doc}: link to {link} leads nowhere")
         for line in text.splitlines():
             for _, path, at in citations(line):
                 found = cited(doc, path)

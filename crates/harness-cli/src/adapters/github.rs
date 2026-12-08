@@ -283,6 +283,19 @@ pub fn merge_auto(run: &mut Runner, repo: &str, number: u64, head: &str) -> anyh
     .map(drop)
 }
 
+/// Whether GitHub merged the pull request or holds a request to merge it. Asked after a
+/// `merge_auto` that reported an error, because an answer can be lost after the request was taken.
+pub fn merge_took(run: &mut Runner, repo: &str, number: u64) -> anyhow::Result<bool> {
+    let number = number.to_string();
+    let fields = "state,autoMergeRequest";
+    let out = gh(
+        run,
+        &["pr", "view", &number, "--repo", repo, "--json", fields],
+    )?;
+    let pr: serde_json::Value = serde_json::from_str(&out).context("gh pr view")?;
+    Ok(pr["state"] == "MERGED" || !pr["autoMergeRequest"].is_null())
+}
+
 /// Takes back a `merge_auto` that GitHub has not carried out yet.
 pub fn disable_auto_merge(run: &mut Runner, repo: &str, number: u64) -> anyhow::Result<()> {
     let number = number.to_string();

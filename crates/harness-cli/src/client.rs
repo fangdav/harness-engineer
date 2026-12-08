@@ -30,10 +30,11 @@ pub fn check_server_url(url: &str) -> anyhow::Result<()> {
     );
     // Messages name the server by this address, so it may hold nothing secret.
     let plain = parsed
-        .is_some_and(|u| u.username().is_empty() && u.password().is_none() && u.query().is_none());
+        .is_some_and(|u| u.username().is_empty() && u.password().is_none() && u.query().is_none())
+        && !url.contains('#');
     anyhow::ensure!(
         plain,
-        "server_url must not hold a user name, a password or a query"
+        "server_url must not hold a user name, a password, a query or a # part"
     );
     Ok(())
 }
@@ -176,10 +177,11 @@ mod tests {
             "https://user:pw@harness.example",
             "https://user@harness.example",
             "https://harness.example/?token=abc",
+            "https://harness.example/#token=abc",
         ] {
             assert_eq!(
                 check_server_url(secret).unwrap_err().to_string(),
-                "server_url must not hold a user name, a password or a query"
+                "server_url must not hold a user name, a password, a query or a # part"
             );
         }
     }

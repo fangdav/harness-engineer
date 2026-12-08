@@ -141,7 +141,7 @@ pub async fn doctor(home: &Home, cwd: &Path, env: &Env<'_>, run: &mut Runner<'_>
         (None, false, _) => check(
             "key env",
             false,
-            "HARNESS_API_KEY is not set: add `export HARNESS_API_KEY=$(cat ~/.config/harness/credentials)` to your shell's profile",
+            "HARNESS_API_KEY is not set: have your shell's profile set it to what ~/.config/harness/credentials holds (in sh-like shells: `export HARNESS_API_KEY=$(cat ~/.config/harness/credentials)`)",
         ),
     });
     let codex_mcp = std::fs::read_to_string(home.codex_config())

@@ -558,25 +558,30 @@ fn after_merge(
 
 /// Step 7 for one pull request opened tonight: say the agent merged it, then ask GitHub to merge
 /// it while its head is still `head`. The label comes first: a merge with no label would never
-/// be counted against the agent if a person undid it (05 spec §5). A merge GitHub refuses (a
-/// repo that does not allow auto-merge, say) takes the label back off, so that a person who
-/// merges the pull request later is not counted as the agent.
+/// be counted against the agent if a person undid it (05 spec §5). When the merge reports an
+/// error, GitHub is asked what it holds: a merge it took stands, and one it refused (a repo that
+/// does not allow auto-merge, say) takes the label back off, so that a person who merges the
+/// pull request later is not counted as the agent. With no answer the label stays.
 fn merge(run: &mut Runner, slug: &str, url: &str, head: &str) -> anyhow::Result<u64> {
     let number = github::pr_number(url).context("the pull request URL has no number")?;
     github::ensure_labels(run, slug, &[change::AUTO_MERGED_LABEL]).context("gh label create")?;
     github::add_label(run, slug, number, change::AUTO_MERGED_LABEL).context("gh pr edit")?;
-    if let Err(refused) = github::merge_auto(run, slug, number, head).context("gh pr merge") {
-        return Err(
-            match github::remove_label(run, slug, number, change::AUTO_MERGED_LABEL) {
-                Ok(()) => refused,
-                Err(kept) => refused.context(format!(
-                    "the {} label could not be taken back off #{number} ({kept:#})",
-                    change::AUTO_MERGED_LABEL
-                )),
-            },
-        );
+    let Err(refused) = github::merge_auto(run, slug, number, head).context("gh pr merge") else {
+        return Ok(number);
+    };
+    let label = change::AUTO_MERGED_LABEL;
+    match github::merge_took(run, slug, number) {
+        Ok(true) => Ok(number),
+        Ok(false) => Err(match github::remove_label(run, slug, number, label) {
+            Ok(()) => refused,
+            Err(kept) => refused.context(format!(
+                "the {label} label could not be taken back off #{number} ({kept:#})"
+            )),
+        }),
+        Err(unknown) => Err(refused.context(format!(
+            "#{number} keeps the {label} label: GitHub did not say whether it merged ({unknown:#})"
+        ))),
     }
-    Ok(number)
 }
 
 /// What the harness files of a clone point at.
@@ -2174,6 +2179,9 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
             "gh" if args[..2] == ["pr", "merge"] => {
                 anyhow::bail!("gh: Auto merge is not allowed for this repository")
             }
+            "gh" if args[..2] == ["pr", "view"] => {
+                Ok(r#"{"state":"OPEN","autoMergeRequest":null}"#.to_string())
+            }
             "gh" if args[..2] == ["pr", "list"] => Ok("[]".to_string()),
             "gh" => Ok(format!("{PR_URL}\n")),
             _ => {
@@ -2207,6 +2215,60 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
                 "--remove-label harness:auto-merged"
             ]
         );
+    }
+
+    #[test]
+    fn a_merge_whose_answer_was_lost_keeps_its_label() {
+        for (held, expected) in [
+            (
+                r#"{"state":"OPEN","autoMergeRequest":{"enabledAt":"2026-12-02T03:00:00Z"}}"#,
+                (
+                    "merged",
+                    "#15 merges once GitHub's own requirements are met".to_string(),
+                ),
+            ),
+            (
+                "",
+                (
+                    "failed",
+                    "#15 keeps the harness:auto-merged label: GitHub did not say whether it \
+                     merged (gh pr view: EOF while parsing a value at line 1 column 0): \
+                     gh pr merge: gh: timed out"
+                        .to_string(),
+                ),
+            ),
+        ] {
+            let world = world_with_a_dead_reference("2026-11-20T10:00:00Z");
+            world.opt_in("\"stale-removal\"");
+            let mut delete = deletes_line(SEED_RULE);
+            let mut run = |cmd: &str, args: &[String]| match cmd {
+                "gh" if args[..2] == ["pr", "edit"] => {
+                    assert_eq!(args[5], "--add-label");
+                    Ok(String::new())
+                }
+                "gh" if args[..2] == ["pr", "merge"] => anyhow::bail!("gh: timed out"),
+                "gh" if args[..2] == ["pr", "view"] => Ok(held.to_string()),
+                "gh" if args[..2] == ["pr", "list"] => Ok("[]".to_string()),
+                "gh" => Ok(format!("{PR_URL}\n")),
+                _ => {
+                    let local = world.origin.to_string_lossy().into_owned();
+                    let args: Vec<String> =
+                        args.iter().map(|a| a.replace(GITHUB_URL, &local)).collect();
+                    testing::run(cmd, &args)
+                }
+            };
+            let input = NightlyInput {
+                home: &world.home,
+                repo_path: &world.checkout,
+                now: NOW.parse().unwrap(),
+                dry_run: false,
+                allow_unpassed: false,
+                eligible: &|_| true,
+            };
+            let actions = run_repo(&input, &mut run, &mut delete);
+            let last = actions.last().unwrap();
+            assert_eq!((last.what, last.detail.clone()), expected);
+        }
     }
 
     #[test]

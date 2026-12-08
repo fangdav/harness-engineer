@@ -29,6 +29,8 @@ for _ in 0..<3 where !shown() {
 guard let line = find(ax, { (attr($0, kAXRoleAttribute) as? String) == "AXStaticText" && said($0).hasPrefix(start) }) else { print("line not found"); exit(4) }
 let whole = said(line)
 let before = NSPasteboard.general.string(forType: .string)
+// Emptied first, so that a line already on the clipboard cannot pass for a copy.
+NSPasteboard.general.clearContents()
 print("show menu:", AXUIElementPerformAction(line, "AXShowMenu" as CFString).rawValue)
 Thread.sleep(forTimeInterval: 1.5)
 if let copy = find(ax, { (attr($0, kAXRoleAttribute) as? String) == "AXMenuItem" && (attr($0, kAXTitleAttribute) as? String) == "Copy" }) {

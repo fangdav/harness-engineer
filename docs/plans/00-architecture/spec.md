@@ -25,7 +25,7 @@ It has two lanes:
 | **Engine** | A headless Claude Code run (`claude -p`) that the laptop app starts to analyse sessions |
 | **Condenser** | Pure Rust code that shrinks a raw transcript to what the engine needs |
 | **Signal** | Evidence of friction or success in a session: a correction, revert, repeated failure, re-discovered fact, tests going from fail to pass, turns to finish |
-| **Signal summary** | A small, redacted, structured record of a signal. This is what's shared, never the transcript. |
+| **Signal summary** | A small, redacted, structured record of a signal. It is what may be shared, never the transcript; in v1 it stays on the laptop and nothing uploads it (flow 5 below). |
 | **Context-cost ladder** | Where a piece of knowledge lives, ordered by how much it costs every session (§6) |
 | **Tier 1 / Tier 2** | Tier 1: memories on the server, changed automatically. Tier 2: harness files in the repo, changed only by PR (the agent merges opted-in low-risk kinds, 03 §2). |
 
