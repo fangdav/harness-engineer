@@ -146,11 +146,12 @@ pub fn run_pass(
         member_of,
     } = *input;
     let mut report = PassReport::default();
-    if state::is_paused(home) {
-        return report;
-    }
     let queue_dir = home.queue_dir();
     for batch in due_batches(queue::read_all(&queue_dir), now, lane.debounce_secs) {
+        // Asked before each run, so a pause during one run stops the next from starting.
+        if state::is_paused(home) {
+            return report;
+        }
         let Some(projects) = member_of else {
             report.notes.push("server unreachable: queue kept".into());
             return report;
@@ -1059,6 +1060,23 @@ mod tests {
         });
         assert_eq!((calls, report), (0, PassReport::default()));
         assert_eq!(w.queued(), vec![item]);
+    }
+
+    #[test]
+    fn a_pause_during_a_run_stops_the_next_one_from_starting() {
+        let w = world();
+        w.session("11111111-aaaa", "acme-shop", 3, 90);
+        let later = w.session("22222222-bbbb", "acme-docs", 3, 60);
+        let paused = w.home.state_dir().join("paused");
+        let mut calls = 0;
+        let report = w.pass(Some(&["acme-shop", "acme-docs"]), &mut |_, _| {
+            calls += 1;
+            std::fs::create_dir_all(paused.parent().unwrap()).unwrap();
+            std::fs::write(&paused, "").unwrap();
+            reply("nothing to file")
+        });
+        assert_eq!((calls, report.runs), (1, 1));
+        assert_eq!(w.queued(), vec![later]);
     }
 
     #[test]
