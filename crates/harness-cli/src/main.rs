@@ -54,8 +54,8 @@ enum Cmd {
         /// by an earlier setup, which is how to restart a daemon that is not running.
         #[arg(long)]
         server: Option<String>,
-        /// Your API key. Leave it out to keep the saved one, or to be asked for it when none is
-        /// saved, so it stays out of shell history and `ps`.
+        /// Your API key. Leave it out to be asked for it, so it stays out of shell history
+        /// and `ps`. With `--server` left out too, the saved key is kept and nothing is asked.
         #[arg(long)]
         key: Option<String>,
     },
