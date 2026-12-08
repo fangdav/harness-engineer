@@ -6,7 +6,7 @@ Exit check for every round: the gate passes (`cargo fmt --check`, `cargo clippy 
 
 ## Attention
 
-Reviewed by Codex (outside reviewer, a different model family; read the log, the commits `91df59a..1ed5379`, the app and the README): 25 findings. The rows dated "round 4" say what was done about each. No transcript reader has run for this log yet.
+Reviewed by Codex (outside reviewer, a different model family; read the log, the commits `91df59a..1ed5379`, the app and the README): 25 findings. The rows dated "round 4" say what was done about each. A transcript reader (Claude Sonnet, the same family as the author) then read the log against the session: it found five failed first attempts the log left out and four verification lines that said more than the session showed. The rows dated "round 5, correction" record them.
 
 Left from the review, not done:
 
@@ -58,6 +58,8 @@ Left from the review, not done:
 | 12-08, round 4, review | Spec, roadmap and rule files brought in step (findings 17, 18, 19) | "last five actions", "not yet seen to pass", "design phase, no product code yet", `tokio::process`, "shared signal summaries" | `docs/plans/04-menubar-ui/spec.md`, `docs/plans/README.md`, `AGENTS.md`, `.agent/rules/{conventions,api,architecture,agent-evals}.md` | Each corrected after checking the code |
 | 12-08, round 4, review | Commit the report's build script with the page-limit check (finding 20) | The log said a script enforced the limit, and the script was only in the session's scratch folder | `bash docs/report/build.sh`: "references start on page 10 … PAGE LIMITS OK" | Done. It exits 1 and leaves the PDF alone when the limit is broken |
 | 12-08, round 4, review | Neutral picture for a verdict; tooltip with the whole of a cut line; fuller spoken names; height bound back to 600 (findings 15, 16, 23, 24, 25) | "Did not help" had an upward chart; a cut line could not be read; the count in the menu bar was a bare number to VoiceOver | `Tokens.swift`, `HarnessMenuBarApp.swift`, `HarnessMenuBarTests.swift`; `swift test --package-path menubar`: 18 tests, 0 failures | Done |
+| 12-08, round 5, correction | Record the first attempts that failed (transcript reader) | The earlier rows give only the final state | Round 4: the edit that rewrote `recent_actions` also deleted `built_skills` (`harness slow-skills`); the build failed with "`built_skills` not found", and it was restored from `git show HEAD:`. Round 2: the new test `a_warning_stored_under_an_older_threshold_is_not_shown` failed on its first run and was rewritten. Round 3: the every-state Swift test did not compile at first. Round 1: the first report build printed "PAGE LIMITS BROKEN" and the text was tightened again | Corrected here; earlier rows are left as written |
+| 12-08, round 5, correction | Rerun the checks the session did not show plainly | The per-crate counts were from two different runs; the query-cache check's exit status was not shown; `swift test` ran before the last doc edits; "0 unnamed elements" in round 4 walked no window | `cargo sqlx prepare --workspace --check`: exit 0. `cargo test --workspace`: 487 passed, 0 failed (harness-cli 275, harness-core 117). `swift test --package-path menubar`: 18 tests, 0 failures | Confirmed. The accessibility walk and the dark-mode look hold for rounds 1 and 2 only (the picture is `docs/plans/04-menubar-ui/panel-live.png`); round 4 is unseen in the running app |
 
 ## Where it runs
 
@@ -68,7 +70,7 @@ This laptop: the `harness` binary in `~/.cargo/bin` (reinstalled), the launchd d
 - `cargo fmt --check`: clean. `cargo clippy --all-targets -- -D warnings`: clean. `cargo test --workspace` (after round 2): harness-cli 275 passed, harness-core 117 passed, server suites passed, 0 failed.
 - `swift test --package-path menubar` (after round 4): 18 tests, 0 failures.
 - After round 4: `cargo test --workspace`: 487 passed, 0 failed. `cargo sqlx prepare --workspace --check`: passed. `python3 -I evals/condenser/test_ablation.py` and `evals/slow-lane/test_run.py`: OK.
-- Running app: panel opened through the accessibility API, 0 unnamed elements, the picture is of the panel window only.
+- Running app (rounds 1 and 2 only): panel opened through the accessibility API, 0 unnamed elements, the picture is of the panel window only. In round 4 the screen was locked and no window was walked.
 - Report: 13 pages, body ends on page 10, 47 references, 0 overfull boxes, 0 undefined citations.
 
 Not run: VoiceOver's own voice; light mode in the running app; increased contrast.
