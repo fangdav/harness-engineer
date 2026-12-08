@@ -319,6 +319,13 @@ final class HarnessMenuBarTests: XCTestCase {
             "waiting": 0, "due": 0, "retrying": 0, "runs_today": 0, "cost_today_usd": 0,
             "nightly_last": NSNull(), "nightly_actions": [Any](),
         ])
+        // Both warnings at once: each is a line of its own.
+        let unreadable = try edited("status", [
+            "warnings": [
+                "condensed output is far smaller than usual; run `harness doctor`",
+                "a large transcript held no readable prompts; run `harness doctor`",
+            ],
+        ])
         let paused = try edited("status", ["daemon": "paused", "paused": true])
         let stopped = try edited("status", ["daemon": "not_running"])
         let states: [(String, String)] = [
@@ -327,6 +334,7 @@ final class HarnessMenuBarTests: XCTestCase {
             ("status-failed", "status) echo 'config.toml: invalid type at line 3' >&2; exit 1 ;;"),
             ("trouble", "status) cat '\(trouble)' ;;"),
             ("quiet", "status) cat '\(quiet)' ;;"),
+            ("two-warnings", "status) cat '\(unreadable)' ;;"),
         ]
         // All well, with one proposal waiting: the picture the README shows.
         let well = Model(env: try fakeHarness(
