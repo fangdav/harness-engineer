@@ -483,7 +483,7 @@ mod tests {
             ),
             (
                 "--mcp-config",
-                r#"{"mcpServers":{"harness":{"type":"http","url":"https://h.example/mcp","headers":{"Authorization":"Bearer ${HARNESS_API_KEY}","X-Harness-Project":"acme-shop","X-Harness-Source":"engine"}}}}"#,
+                r#"{"mcpServers":{"harness":{"type":"http","url":"https://h.example/mcp","headers":{"Authorization":"Bearer ${HARNESS_API_KEY}","X-Harness-Source":"engine","X-Harness-Project":"acme-shop"}}}}"#,
             ),
             ("--permission-prompts", "none"),
             ("--max-turns", "30"),
