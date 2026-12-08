@@ -332,7 +332,7 @@ hour = 2                               # local hour after which the daily run ma
 | Needs | State on 2026-12-02 |
 |---|---|
 | The condenser, `fast_lane::prepare`, the pass | ✅ Built (`crates/harness-core/src/condenser.rs:110`, `crates/harness-cli/src/daemon/fast_lane.rs:29`, `crates/harness-cli/src/daemon/pass.rs:138`) |
-| The engine runner and its fake `claude` | ✅ Built (`crates/harness-cli/src/adapters/engine.rs:318`, `:436`) |
+| The engine runner and its fake `claude` | ✅ Built (`crates/harness-cli/src/adapters/engine.rs:318`, `:442`) |
 | `harness pause`, `settings::save` keeping other keys, the LaunchAgent | Not built: 02 plan Tasks 7 and 8. Plan Task 9 here waits for them. |
 
 ## 14. Decision log

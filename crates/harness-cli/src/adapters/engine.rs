@@ -355,18 +355,22 @@ struct Spawn<'a> {
     keep: fn(&str) -> String,
 }
 
-fn spawn(run: &Spawn) -> anyhow::Result<EngineResult> {
-    let out_path = run.work_dir.join(OUTPUT_FILE);
-    // Opened, then unlinked: the engine has file tools in this folder and must not read or
-    // rewrite what it printed. The open handle still works.
-    let err_path = run.work_dir.join(STDERR_FILE);
-    let mut said = File::options()
+/// A file opened, then unlinked: the engine has file tools in its work folder and must not read
+/// or rewrite what it printed. The open handle still works.
+fn hidden_file(path: &Path) -> std::io::Result<File> {
+    let file = File::options()
         .read(true)
         .write(true)
         .create_new(true)
-        .open(&err_path)?;
-    std::fs::remove_file(&err_path)?;
+        .open(path)?;
+    std::fs::remove_file(path)?;
+    Ok(file)
+}
+
+fn spawn(run: &Spawn) -> anyhow::Result<EngineResult> {
     // Stdout goes to a file, not a pipe: a pipe fills up while we wait and the child would stall.
+    let mut printed = hidden_file(&run.work_dir.join(OUTPUT_FILE))?;
+    let mut said = hidden_file(&run.work_dir.join(STDERR_FILE))?;
     let mut child = Command::new(run.claude_path)
         .args(&run.args)
         .current_dir(run.work_dir)
@@ -378,7 +382,7 @@ fn spawn(run: &Spawn) -> anyhow::Result<EngineResult> {
                 .flat_map(|p| crate::process::PROXY_VARS.map(|k| (k, *p))),
         )
         .stdin(Stdio::null())
-        .stdout(File::create(&out_path)?)
+        .stdout(printed.try_clone()?)
         .stderr(said.try_clone()?)
         .process_group(0)
         .spawn()
@@ -410,7 +414,9 @@ fn spawn(run: &Spawn) -> anyhow::Result<EngineResult> {
         Ok(status) => status,
         Err(why) => return Ok(EngineResult::failed(why)),
     };
-    let stdout = std::fs::read_to_string(&out_path).unwrap_or_default();
+    let mut stdout = String::new();
+    let _ = printed.seek(SeekFrom::Start(0));
+    let _ = printed.read_to_string(&mut stdout);
     let Some(mut result) = parse_output_keeping(&stdout, run.keep) else {
         return Ok(EngineResult::failed("no_result"));
     };
@@ -916,8 +922,8 @@ mod tests {
         );
         let listing = std::fs::read_to_string(work.path().join("listing")).unwrap();
         assert!(
-            !listing.contains("stderr.txt"),
-            "the engine cannot see the file its stderr goes to: {listing}"
+            !listing.contains("engine-"),
+            "the engine cannot see the files its output goes to: {listing}"
         );
     }
 
