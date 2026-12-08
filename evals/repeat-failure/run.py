@@ -26,7 +26,10 @@ FAILURES = {
         "rule": {"pr": 1},
     },
 }
-ARMS = {"none": (False, False), "memory": (False, True), "rule": (True, False), "memory+rule": (True, True)}
+ARMS = {"none": (False, False), "memory": (False, True), "rule": (True, False), "memory+rule": (True, True),
+        "tools-only": (False, True)}
+# The memory tools with the session-start list off (README, "Ablation, 2026-12-09").
+NO_LIST = {"tools-only"}
 MEMORY_TOOLS = ["mcp__harness__memory_search", "mcp__harness__memory_get"]
 
 
@@ -130,6 +133,8 @@ def one(failure, arm, rep, key, cache, commits):
                 "--no-session-persistence", "--allowedTools", f"Bash({spec['script']}:*)", "Read"]
         if with_memory:
             args += MEMORY_TOOLS
+            if arm in NO_LIST:
+                env["HARNESS_ENGINE"] = "1"
         else:
             env["HARNESS_ENGINE"] = "1"
             args += ["--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
@@ -159,8 +164,10 @@ def summary(rows):
 
 
 def main():
+    arms = sys.argv[1:] or [a for a in ARMS if a not in NO_LIST]
+    name = "repeat-failure-ablation" if NO_LIST & set(arms) else "repeat-failure"
     out = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "results",
-                       f"{datetime.date.today().isoformat()}-repeat-failure.json")
+                       f"{datetime.date.today().isoformat()}-{name}.json")
     rows = json.load(open(out))["runs"] if os.path.exists(out) else []
     done = {(r["failure"], r["arm"], r["rep"]) for r in rows}
     key = api_key()
@@ -170,7 +177,7 @@ def main():
     print("commits (before, with rule):", {f: (a[:7], b[:7]) for f, (a, b) in commits.items()}, flush=True)
     for rep in range(1, RUNS + 1):
         for failure in FAILURES:
-            for arm in ARMS:
+            for arm in arms:
                 if (failure, arm, rep) in done:
                     continue
                 row = one(failure, arm, rep, key, cache, commits)

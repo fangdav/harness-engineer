@@ -68,3 +68,31 @@ The measures above were registered in terms of exit codes. `run.py` reads them f
 - 13 of the 40 runs had a refused call (12 of them in arms with a lesson). The one refused call that was looked at was the right command with `; echo` attached.
 - The allow-list also means a session in the `none` arm cannot explore with other commands, which may be why 4 of 5 `check` runs stopped after the failed run.
 - The memory arms get the two harness memory tools; the other arms get an empty MCP config and `HARNESS_ENGINE=1`, which turns the wake-up hook off.
+
+## Ablation, 2026-12-09: the session-start list removed
+
+Registered before any run of it.
+
+**Question.** In the `memory` arm no session called a memory tool, so the lesson seems to have reached the agent through the list of recent memories printed at the start of the session. Does the lesson still arrive when that list is removed and only the memory tools are left?
+
+**Arms.** Three, run on the same day with the same `claude` version, 5 runs per arm per failure (30 runs), copy of the repo before the rule in all three:
+
+| Arm | Session-start list | Memory tools |
+|---|---|---|
+| `none` | off | off |
+| `tools-only` (new) | off (`HARNESS_ENGINE=1`, so the hook prints nothing) | on (`memory_search`, `memory_get`) |
+| `memory` | on | on |
+
+`none` and `memory` are run again so that the comparison does not mix two dates and two `claude` versions. The prompts, the model, the measures and the counting code are unchanged.
+
+**Measures.** As above: runs with a failed run before the first success, and runs that called a memory tool.
+
+**Prediction.** `tools-only` fails about as often as `none`, and few of its sessions call a memory tool. `memory` fails in no run.
+
+**Reading, fixed now.** If `tools-only` has at least 3 more runs with a failure (of 10) than `memory`, we say the list carries the delivery. If it has at most 1 more, we say the tools alone were enough here. Anything between is reported as not decided. If today's `memory` arm fails in 2 or more runs of 10, the lesson is no longer on the list (the store has grown since 2026-12-07) and the comparison is reported as void.
+
+**Limits.** The same as above, and one more: the user's own MCP configuration is loaded in `tools-only` and `memory` alike, so other servers' tools are present in both.
+
+```bash
+python3 -I evals/repeat-failure/run.py none tools-only memory   # writes evals/results/<date>-repeat-failure-ablation.json
+```
