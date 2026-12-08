@@ -163,7 +163,12 @@ pub fn nightly(
         stderr: &state::log_file(home, slow_lane::LOG)?,
     };
     let mut run_skill = |skill: Skill, work: &Path| slow_lane::run_skill(&engine, skill, work);
-    let mut log = state::log_file(home, NIGHTLY_LOG)?;
+    // A dry run changes nothing, so it leaves no line for `harness status` to show as the last
+    // nightly run; its lines are printed to whoever asked for it.
+    let mut log = match opts.dry_run {
+        true => None,
+        false => Some(state::log_file(home, NIGHTLY_LOG)?),
+    };
     let mut all = Vec::new();
     for repo in &repos {
         let input = NightlyInput {
@@ -175,7 +180,9 @@ pub fn nightly(
             eligible: &slow_lane::eligible,
         };
         for action in nightly::run_repo(&input, run, &mut run_skill) {
-            writeln!(log, "{}", serde_json::to_string(&action)?)?;
+            if let Some(log) = &mut log {
+                writeln!(log, "{}", serde_json::to_string(&action)?)?;
+            }
             all.push(action);
         }
     }
@@ -395,20 +402,24 @@ echo '{"type":"result","subtype":"success","is_error":false,"num_turns":2,"resul
     /// that lock until it execs, a moment after the call returned.
     fn night(home: &Home, repo: Option<&Path>) -> anyhow::Result<Option<Vec<Action>>> {
         for _ in 0..100 {
-            match night_once(home, repo) {
+            match night_once(home, repo, false) {
                 Err(e) if e.to_string() == "another nightly run is going" => {
                     std::thread::sleep(std::time::Duration::from_millis(20))
                 }
                 done => return done,
             }
         }
-        night_once(home, repo)
+        night_once(home, repo, false)
     }
 
-    fn night_once(home: &Home, repo: Option<&Path>) -> anyhow::Result<Option<Vec<Action>>> {
+    fn night_once(
+        home: &Home,
+        repo: Option<&Path>,
+        dry_run: bool,
+    ) -> anyhow::Result<Option<Vec<Action>>> {
         let opts = NightlyOpts {
             repo: repo.map(Path::to_path_buf),
-            dry_run: false,
+            dry_run,
             allow_unpassed: false,
         };
         let mut gh_only = |cmd: &str, args: &[String]| match (cmd, args) {
@@ -440,6 +451,9 @@ echo '{"type":"result","subtype":"success","is_error":false,"num_turns":2,"resul
 
         let repo = dir.path().join("not-a-project");
         std::fs::create_dir_all(&repo).unwrap();
+        let dry = night_once(&home, Some(&repo), true).unwrap().unwrap();
+        assert_eq!(dry.len(), 1);
+        assert!(!log.exists(), "a dry run is not the last nightly run");
         let actions = night(&home, Some(&repo)).unwrap().unwrap();
         assert_eq!(actions.len(), 1);
         assert_eq!(
@@ -452,7 +466,9 @@ echo '{"type":"result","subtype":"success","is_error":false,"num_turns":2,"resul
 
         let held = state::lock_named(&home, "nightly.lock").unwrap();
         assert_eq!(
-            night_once(&home, Some(&repo)).unwrap_err().to_string(),
+            night_once(&home, Some(&repo), false)
+                .unwrap_err()
+                .to_string(),
             "another nightly run is going"
         );
         drop(held);
