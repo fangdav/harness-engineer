@@ -57,10 +57,12 @@ fn render_results(out: &Value) -> String {
 /// What `harness get` prints, with the same stripping.
 fn render_memory(m: &Value) -> String {
     strip_hidden(&format!(
-        "# {} (rev {}, by {})\n{}\n\n{}\n",
+        "# {} (rev {}, by {}, written by {})\n{}\n\n{}\n",
         m["name"].as_str().unwrap_or(""),
         m["revision"],
         m["author"].as_str().unwrap_or(""),
+        // Who wrote it: an agent in a session, a person, an import, or the engine after one.
+        m["source"].as_str().unwrap_or("unknown"),
         m["description"].as_str().unwrap_or(""),
         m["body"].as_str().unwrap_or("")
     ))
@@ -97,12 +99,12 @@ mod tests {
 
     #[test]
     fn get_output_keeps_line_breaks_and_tabs_and_drops_the_rest() {
-        let m = json!({"name": "relaunch-rule", "revision": 2, "author": "alice",
+        let m = json!({"name": "relaunch-rule", "revision": 2, "author": "alice", "source": "engine",
             "description": "armed but no orders\u{7}",
             "body": "step one\n\tstep two\u{1b}]0;title\u{7}\u{2066}"});
         assert_eq!(
             render_memory(&m),
-            "# relaunch-rule (rev 2, by alice)\narmed but no orders\n\nstep one\n\tstep two]0;title\n"
+            "# relaunch-rule (rev 2, by alice, written by engine)\narmed but no orders\n\nstep one\n\tstep two]0;title\n"
         );
     }
 }
