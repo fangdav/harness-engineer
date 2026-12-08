@@ -229,7 +229,7 @@ pub async fn setup(
             done.push(format!("exported HARNESS_API_KEY in {}", path.display()));
         }
         _ => done.push(format!(
-            "unknown shell {}: add `export HARNESS_API_KEY=$(cat ~/.config/harness/credentials)` yourself",
+            "unknown shell {}: have its profile set HARNESS_API_KEY to what ~/.config/harness/credentials holds (in sh-like shells: `export HARNESS_API_KEY=$(cat ~/.config/harness/credentials)`)",
             opts.shell
         )),
     }
