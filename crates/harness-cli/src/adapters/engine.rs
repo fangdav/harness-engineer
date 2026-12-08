@@ -928,6 +928,20 @@ mod tests {
     }
 
     #[test]
+    fn an_engine_stopped_for_time_still_has_its_stderr_logged() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let stuck = script(dir.path(), "echo 'still waiting' >&2\nexec sleep 30");
+        // Long enough for a script this machine has not run before to reach its first line.
+        let out = run_with(&stuck, work.path(), Duration::from_secs(3));
+        assert_eq!(out.subtype, "timeout");
+        assert_eq!(
+            std::fs::read_to_string(work.path().join("stderr.log")).unwrap(),
+            "still waiting\n"
+        );
+    }
+
+    #[test]
     fn an_engine_that_floods_stderr_adds_a_bounded_amount_to_the_log() {
         let dir = tempfile::tempdir().unwrap();
         let work = tempfile::tempdir().unwrap();
