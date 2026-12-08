@@ -220,6 +220,9 @@ async fn admin_commands_say_what_they_did(db: PgPool) {
     assert_eq!(added.unwrap(), "alice added to fight-stack\n");
     let migrated = admin::run(&s.state.db, admin::AdminCmd::Migrate).await;
     assert_eq!(migrated.unwrap(), "migrations applied\n");
+    let (key_id, _) = admin::add_key(&s.state.db, "alice", None).await.unwrap();
+    let revoked = admin::run(&s.state.db, admin::AdminCmd::RevokeKey { key_id }).await;
+    assert_eq!(revoked.unwrap(), format!("key {key_id} revoked\n"));
 }
 
 #[sqlx::test(migrations = "../../migrations")]
