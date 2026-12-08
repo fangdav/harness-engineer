@@ -928,6 +928,18 @@ mod tests {
     }
 
     #[test]
+    fn an_engine_that_floods_stderr_adds_a_bounded_amount_to_the_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let flood = script(dir.path(), "head -c 300000 /dev/zero | tr '\\0' 'x' >&2");
+        run_with(&flood, work.path(), Duration::from_secs(10));
+        let logged = std::fs::metadata(work.path().join("stderr.log"))
+            .unwrap()
+            .len();
+        assert_eq!(logged, STDERR_KEPT);
+    }
+
+    #[test]
     fn a_claude_that_cannot_be_started_is_an_error_naming_the_path() {
         let work = tempfile::tempdir().unwrap();
         let stderr = File::create(work.path().join("stderr.log")).unwrap();
