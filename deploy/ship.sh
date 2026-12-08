@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the server image on this machine, ship it to the AWS machine through S3, migrate, restart.
-# The repo is private, so the machine never clones it; presigned URLs expire before anyone could reuse them
+# The machine never clones the repo and holds no GitHub login; presigned URLs expire before anyone could reuse them
 # from SSM command history, and the bucket's lifecycle rule deletes each bundle after a day.
 set -euo pipefail
 : "${HARNESS_INSTANCE_ID:?}" "${HARNESS_DOMAIN:?}" "${HARNESS_DEPLOY_BUCKET:?}"
