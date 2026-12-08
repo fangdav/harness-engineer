@@ -84,6 +84,16 @@ sh menubar/bundle.sh                         # builds ~/Applications/Harness.app
 open ~/Applications/Harness.app
 ```
 
+Day to day there is nothing to run: sessions are captured by the hooks and the daemon files their lessons. These are for looking and for stepping in (each has `--help`):
+
+```sh
+harness status                               # the daemon, the queue, today's runs and cost, the last nightly run
+harness search "how do we deploy"            # search team memory from the terminal
+harness get a-memory-name                    # read one memory in full
+harness pause                                # start nothing new until `harness resume`
+harness import ./memories --project your-project --dry-run   # bring in a folder of memory files; drop --dry-run to send
+```
+
 The nightly step is off until you name the checkouts it may open pull requests on, in `~/.config/harness/config.toml`, and it needs the GitHub CLI signed in (`gh auth login`):
 
 ```toml
