@@ -19,7 +19,7 @@
     {
       "project": "acme-shop",
       "what": "effect",
-      "detail": "#14: helped (before 3 of 5 sessions, after 0 of 10)"
+      "detail": "#14: helped (failed in 3 of 5 sessions before the merge, 0 of 10 after)"
     },
     {
       "project": "acme-shop",

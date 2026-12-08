@@ -73,7 +73,11 @@ pub fn gather(home: &Home, now: DateTime<Utc>, run: &mut Runner<'_>) -> anyhow::
                 cut(&said, LINE_CHARS),
             )
         }),
-        tripwire: runs.iter().rev().take(TRIPWIRE_WINDOW).any(|r| r.tripwire),
+        tripwire: runs
+            .iter()
+            .rev()
+            .take(TRIPWIRE_WINDOW)
+            .any(state::RunRecord::tripped),
         nightly_last: state::nightly_last(home),
         nightly_actions: slow::recent_actions(home, NIGHTLY_ACTIONS)
             .into_iter()
@@ -200,7 +204,7 @@ mod tests {
             nightly_actions: vec![
                 action(
                     "effect",
-                    "#14: helped (before 3 of 5 sessions, after 0 of 10)",
+                    "#14: helped (failed in 3 of 5 sessions before the merge, 0 of 10 after)",
                 ),
                 action("skipped", "in PR #12 (closed)"),
             ],
@@ -310,7 +314,7 @@ mod tests {
              today      3 of 20 runs, reported cost $0.42\n\
              last run   2026-12-02 10:14 UTC  acme-shop  ok  filed: orders-tests-need-db-feature\n\
              nightly    last started by the daemon on 2026-12-02\n           \
-             acme-shop effect: #14: helped (before 3 of 5 sessions, after 0 of 10)\n           \
+             acme-shop effect: #14: helped (failed in 3 of 5 sessions before the merge, 0 of 10 after)\n           \
              acme-shop skipped: in PR #12 (closed)\n"
         );
     }
@@ -424,8 +428,7 @@ mod tests {
                     project: "acme-shop".into(),
                     sessions: vec!["00000000-0000".into()],
                     raw_bytes: 200_000,
-                    condensed_bytes: 300,
-                    tripwire,
+                    condensed_bytes: if tripwire { 50 } else { 300 },
                     engine: EngineResult {
                         total_cost_usd: cost,
                         ..engine
@@ -495,6 +498,34 @@ mod tests {
     }
 
     #[test]
+    fn a_warning_stored_under_an_older_threshold_is_not_shown() {
+        let (_dir, home) = temp_home();
+        std::fs::create_dir_all(home.logs_dir()).unwrap();
+        // The sizes of the real run of 2026-12-02: 0.18% of the raw size, flagged when the limit
+        // was 0.2%, and written with the flag that records carried then.
+        let mut line = serde_json::to_value(state::RunRecord {
+            at: "2026-12-02T06:38:00Z".parse().unwrap(),
+            project: "acme-shop".into(),
+            sessions: vec!["00000000-0000".into()],
+            raw_bytes: 586_903,
+            condensed_bytes: 1_056,
+            engine: EngineResult {
+                exit_ok: true,
+                subtype: "success".into(),
+                result: "nothing to file".into(),
+                ..EngineResult::default()
+            },
+        })
+        .unwrap();
+        line["tripwire"] = true.into();
+        std::fs::write(home.logs_dir().join("runs.jsonl"), format!("{line}\n")).unwrap();
+        let mut loaded = |_: &str, _: &[String]| Ok(String::new());
+        let got = gather(&home, "2026-12-07T20:00:00Z".parse().unwrap(), &mut loaded).unwrap();
+        assert_eq!(got.last_run.unwrap().3, "nothing to file");
+        assert!(!got.tripwire);
+    }
+
+    #[test]
     fn a_long_reply_or_nightly_line_is_cut_and_loses_its_control_characters() {
         let (_dir, home) = temp_home();
         let now: DateTime<Utc> = "2026-12-02T20:00:00Z".parse().unwrap();
@@ -506,7 +537,6 @@ mod tests {
                 sessions: vec!["00000000-0000".into()],
                 raw_bytes: 200_000,
                 condensed_bytes: 300,
-                tripwire: false,
                 engine: EngineResult {
                     exit_ok: true,
                     subtype: "success".into(),

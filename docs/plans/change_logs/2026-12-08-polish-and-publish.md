@@ -11,7 +11,7 @@ Not reviewed yet: no outside reviewer has read this log. A review is a later rou
 - **An earlier claim was wrong and is now made true.** The 2026-12-07 log said the verdict on PR #6 "arrives by itself" in `harness status` and the menu-bar app. As built on 12-07 it would not have shown: status printed the last five lines of the nightly log, and the verdict is written first in a run of eight. Fixed in round 1 (decision 1 below).
 - **The report's body was over 10 pages.** The check on 12-07 only looked at which page the references started on. About six body lines sat above them on page 11 after the 12-07 addition, and eleven after this round's. The body now ends on page 10 and the build script fails loudly otherwise.
 - **History holds some of the owner's infrastructure details, none of them a credential.** The server's public address and `sslip.io` name, two EC2 instance ids, the AWS account id, a Supabase pooler host name without the project's credentials, `/Users/davidfang` paths, the names of the owner's other repositories, and three memory names from the owner's own pool used as examples in code comments and tests. Removing them would mean rewriting history with a force-push, which needs the owner's word.
-- **CI had failed on every push since 2026-12-07 10:30 UTC, and not because of the code.** GitHub did not start the job: "recent account payments have failed or your spending limit needs to be increased". Public repositories run Actions without that limit; whether CI passes after the repo is public is checked in the Verification section.
+- **CI has failed on every push since 2026-12-07 10:30 UTC, and not because of the code.** GitHub does not start the job: "recent account payments have failed or your spending limit needs to be increased". Making the repo public did not lift it. The repo page shows a red mark until the owner fixes billing.
 - **The redesigned panel was checked in dark mode in the running app and in light mode by an off-screen render only.** VoiceOver's own voice is still not tested (the 12-07 log says why).
 
 ## What changed
@@ -34,6 +34,10 @@ Not reviewed yet: no outside reviewer has read this log. A review is a later rou
 | 12-08, round 1 | Let long lines wrap beside a picture | In the running app the verdict was cut to one line with "…" where three fit | `panel-live.png` before and after; `external` in `HarnessMenuBarApp.swift` | Fixed with a fixed vertical size |
 | 12-08, round 1 | Bring the report's body back to 10 pages | The owner's limit; the old check missed the spill | Build script output: "references start on page 10 … PAGE LIMITS OK"; 13 pages in all; 0 overfull boxes; 0 undefined citations; voice checker exit 0 | Four passages tightened, no finding removed |
 | 12-08, round 1 | Write a root README and commit the report PDF | A public repo with no README gives a grader nothing to start from | `README.md`; each claim in it was checked against the CLI's help text, `compose.yaml` and the report's abstract | Done |
+| 12-08, round 1 | Make the repo public | The owner's instruction, after the two scans above | `gh repo view fangdav/harness-engineer --json visibility`: PUBLIC; `curl` of the repo page without a login: 200 | Done. A description was added |
+| 12-08, round 1 | Rerun CI on the public repo | To see whether a public repo gets past the billing stop | `gh run rerun 47965770460`; the job's annotation again: "The job was not started because recent account payments have failed or your spending limit needs to be increased" | Still not started. Only the owner can fix the account's billing. The gate is run on the laptop for every round instead |
+| 12-08, round 2 | Work the small-output warning out from the recorded sizes; stop storing it | One run of 2026-12-02 was flagged at the old 0.2% limit. The limit is 0.05% now, but the stored flag kept the warning in `harness status`, kept `harness doctor` at FAIL, and kept the menu-bar icon on "needs attention" for five days | `crates/harness-cli/src/daemon/state.rs` (`RunRecord::tripped`); test `a_warning_stored_under_an_older_threshold_is_not_shown`; `harness doctor`: "PASS fast lane 13 runs on record"; the icon's spoken name went from "Harness: needs attention" to "Harness: running" | Fixed at the cause: a stored answer cannot go stale when it is not stored |
+| 12-08, round 2 | Say verdicts in plain words (05 spec, "How a verdict reads") | `too-early` is a slug; the line is read by a person | `crates/harness-core/src/effect.rs` (`Verdict::as_str`); `harness nightly --repo ~/harness-scratch --dry-run`: "#6: too early to say (failed in 0 of 5 sessions before the merge, 0 of 10 after)"; `cargo test --workspace`: 0 failed | Done. Nothing reads the words back; the revert acts on the enum |
 
 ## Where it runs
 
@@ -41,7 +45,7 @@ This laptop: the `harness` binary in `~/.cargo/bin` (reinstalled), the launchd d
 
 ## Verification performed
 
-- `cargo fmt --check`: clean. `cargo clippy --all-targets -- -D warnings`: clean. `cargo test --workspace`: harness-cli 274 passed, harness-core 117 passed, server suites passed, 0 failed.
+- `cargo fmt --check`: clean. `cargo clippy --all-targets -- -D warnings`: clean. `cargo test --workspace` (after round 2): harness-cli 275 passed, harness-core 117 passed, server suites passed, 0 failed.
 - `swift test --package-path menubar`: 16 tests, 0 failures.
 - Running app: panel opened through the accessibility API, 0 unnamed elements, the picture is of the panel window only.
 - Report: 13 pages, body ends on page 10, 47 references, 0 overfull boxes, 0 undefined citations.
@@ -50,6 +54,5 @@ Not run: VoiceOver's own voice; light mode in the running app; increased contras
 
 ## Follow-ups
 
-- Say the verdict in plain words ("too early to say") instead of the slug `too-early`, in Rust so the terminal and the app agree.
-- The tripwire warning from one run on 2026-12-02 still turns the menu-bar icon into a warning five days later. Look at whether a warning should age out.
+- The owner fixes the GitHub account's billing so CI runs again.
 - An outside review of this log and of the redesigned panel.

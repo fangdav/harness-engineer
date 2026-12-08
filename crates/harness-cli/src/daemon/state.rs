@@ -143,10 +143,17 @@ pub struct RunRecord {
     pub sessions: Vec<String>,
     pub raw_bytes: u64,
     pub condensed_bytes: u64,
-    #[serde(default)]
-    pub tripwire: bool,
     #[serde(flatten)]
     pub engine: EngineResult,
+}
+
+impl RunRecord {
+    /// Whether this run condensed to almost nothing. Worked out from the sizes each time and
+    /// never stored: a record written under an older threshold must not keep a warning that the
+    /// rule of today would not raise.
+    pub fn tripped(&self) -> bool {
+        crate::daemon::pass::tripwire(self.raw_bytes, self.condensed_bytes)
+    }
 }
 
 const RUNS_FILE: &str = "runs.jsonl";
@@ -199,7 +206,6 @@ mod tests {
             sessions: vec![session.into()],
             raw_bytes: 9000,
             condensed_bytes: 400,
-            tripwire: false,
             engine: EngineResult {
                 exit_ok: true,
                 subtype: "success".into(),

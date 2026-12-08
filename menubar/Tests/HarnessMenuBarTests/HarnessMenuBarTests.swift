@@ -76,7 +76,7 @@ final class HarnessMenuBarTests: XCTestCase {
         XCTAssertEqual(s.warnings, [])
         XCTAssertEqual(s.nightlyLast, "2026-12-02")
         XCTAssertEqual(s.nightlyActions.map(\.what), ["effect", "skipped"])
-        XCTAssertEqual(s.nightlyActions.first?.detail, "#14: helped (before 3 of 5 sessions, after 0 of 10)")
+        XCTAssertEqual(s.nightlyActions.first?.detail, "#14: helped (failed in 3 of 5 sessions before the merge, 0 of 10 after)")
     }
 
     func test_proposals_decode_what_the_cli_prints() throws {

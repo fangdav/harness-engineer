@@ -482,7 +482,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"num_turns":2,"resul
         for action in [
             later(
                 "effect",
-                "#6: helped (before 3 of 5 sessions, after 0 of 10)",
+                "#6: helped (failed in 3 of 5 sessions before the merge, 0 of 10 after)",
             ),
             later(
                 "counts",
@@ -502,7 +502,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"num_turns":2,"resul
             lines(3),
             [
                 "acme-shop failed: gh pr list: timeout",
-                "acme-shop effect: #6: helped (before 3 of 5 sessions, after 0 of 10)",
+                "acme-shop effect: #6: helped (failed in 3 of 5 sessions before the merge, 0 of 10 after)",
                 "acme-shop opened: https://github.com/acme/shop/pull/15"
             ]
         );

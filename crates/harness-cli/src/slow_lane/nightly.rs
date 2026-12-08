@@ -515,7 +515,7 @@ fn after_merge(
                 "effect",
                 &fingerprint,
                 format!(
-                    "#{n}: {} (before {} of {} sessions, after {} of {})",
+                    "#{n}: {} (failed in {} of {} sessions before the merge, {} of {} after)",
                     verdict.as_str(),
                     before.hits,
                     before.sessions,
@@ -2241,7 +2241,8 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
         world.listed = json!([pr]).to_string();
         let effect = (
             "effect",
-            "#12: did-not-help (before 6 of 12 sessions, after 10 of 20)".to_string(),
+            "#12: did not help (failed in 6 of 12 sessions before the merge, 10 of 20 after)"
+                .to_string(),
         );
         let title = "Revert harness PR #12: it did not help";
         assert_eq!(
@@ -2308,28 +2309,28 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
         };
         assert_eq!(
             effect_on(&world, "2026-11-20T03:00:00Z"),
-            "#12: too-early (before 6 of 12 sessions, after 0 of 0)"
+            "#12: too early to say (failed in 6 of 12 sessions before the merge, 0 of 0 after)"
         );
         world.sessions("2026-11-20", 9, 9);
         assert_eq!(
             effect_on(&world, NOW),
-            "#12: too-early (before 6 of 12 sessions, after 9 of 9)"
+            "#12: too early to say (failed in 6 of 12 sessions before the merge, 9 of 9 after)"
         );
         assert_eq!(
             effect_on(&world, "2026-12-26T03:00:00Z"),
-            "#12: not-enough-data (before 6 of 12 sessions, after 9 of 9)"
+            "#12: not enough sessions to say (failed in 6 of 12 sessions before the merge, 9 of 9 after)"
         );
         world.sessions("2026-11-21", 11, 0);
         assert_eq!(
             effect_on(&world, NOW),
-            "#12: unclear (before 6 of 12 sessions, after 9 of 20)"
+            "#12: unclear (failed in 6 of 12 sessions before the merge, 9 of 20 after)"
         );
         world.sessions("2026-11-22", 20, 0);
         assert_eq!(
             effect_on(&world, NOW),
-            "#12: helped (before 6 of 12 sessions, after 9 of 40)"
+            "#12: helped (failed in 6 of 12 sessions before the merge, 9 of 40 after)"
         );
-        assert_eq!(world.creates().len(), 0, "only did-not-help acts");
+        assert_eq!(world.creates().len(), 0, "only did not help acts");
     }
 
     /// A repo that opted in, where the agent merged #9 (a removal) and a person reverted it,

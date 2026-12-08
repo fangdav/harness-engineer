@@ -244,7 +244,6 @@ pub fn run_pass(
             sessions: ready.iter().map(|p| p.item.session_id.clone()).collect(),
             raw_bytes,
             condensed_bytes,
-            tripwire: tripwire(raw_bytes, condensed_bytes),
             engine: result.clone(),
         };
         // The daily cap counts these records, so a run that is not logged is not capped.
@@ -737,7 +736,6 @@ mod tests {
             sessions: vec!["00000000-0000".into()],
             raw_bytes: 9000,
             condensed_bytes: 400,
-            tripwire: false,
             engine: EngineResult::failed("timeout"),
         }
     }
@@ -838,9 +836,10 @@ mod tests {
         w.pass(MEMBER, &mut |_, _| reply("nothing to file"));
         let runs = state::runs(&w.home);
         assert!(
-            runs[0].tripwire,
+            runs[0].tripped(),
             "{} of {}",
-            runs[0].condensed_bytes, runs[0].raw_bytes
+            runs[0].condensed_bytes,
+            runs[0].raw_bytes
         );
     }
 

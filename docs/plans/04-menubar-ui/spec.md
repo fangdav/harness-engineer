@@ -109,7 +109,7 @@ One fixture file per contract, kept in `menubar/Tests/HarnessMenuBarTests/Fixtur
   "warnings": [],
   "nightly_last": "2026-12-02",
   "nightly_actions": [
-    {"project": "acme-shop", "what": "effect", "detail": "#14: helped (before 3 of 5 sessions, after 0 of 10)"},
+    {"project": "acme-shop", "what": "effect", "detail": "#14: helped (failed in 3 of 5 sessions before the merge, 0 of 10 after)"},
     {"project": "acme-shop", "what": "skipped", "detail": "in PR #12 (closed)"}
   ]
 }

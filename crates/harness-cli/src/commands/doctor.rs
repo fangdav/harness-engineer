@@ -207,7 +207,11 @@ pub async fn doctor(home: &Home, cwd: &Path, env: &Env<'_>, run: &mut Runner<'_>
         ));
     }
     let runs = state::runs(home);
-    let tripped = runs.iter().rev().take(TRIPWIRE_WINDOW).any(|r| r.tripwire);
+    let tripped = runs
+        .iter()
+        .rev()
+        .take(TRIPWIRE_WINDOW)
+        .any(state::RunRecord::tripped);
     out.push(check(
         "fast lane",
         !tripped,
@@ -423,8 +427,7 @@ mod tests {
             project: "acme-shop".into(),
             sessions: vec!["11111111-aaaa".into()],
             raw_bytes: 200_000,
-            condensed_bytes: 300,
-            tripwire,
+            condensed_bytes: if tripwire { 50 } else { 300 },
             engine: crate::adapters::engine::EngineResult::default(),
         };
         state::append_run(&home, &record(true)).unwrap();

@@ -27,13 +27,14 @@ pub enum Verdict {
 }
 
 impl Verdict {
+    /// The words a person reads in `harness status` and the menu-bar app.
     pub fn as_str(self) -> &'static str {
         match self {
-            Verdict::TooEarly => "too-early",
-            Verdict::NotEnoughData => "not-enough-data",
+            Verdict::TooEarly => "too early to say",
+            Verdict::NotEnoughData => "not enough sessions to say",
             Verdict::Helped => "helped",
             Verdict::Unclear => "unclear",
-            Verdict::DidNotHelp => "did-not-help",
+            Verdict::DidNotHelp => "did not help",
         }
     }
 }
