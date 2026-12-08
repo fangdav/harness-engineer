@@ -1156,6 +1156,26 @@ mod tests {
     }
 
     #[test]
+    fn a_summary_that_holds_a_secret_opens_nothing() {
+        let world = World::new();
+        world.seen_in(&["3f9a1c2e", "b71d0a44"], FINGERPRINT);
+        let mut engine = |_: Skill, work: &Path| {
+            std::fs::write(work.join("repo/AGENTS.md"), format!("{RULES}{RULE_21}\n"))?;
+            let key = format!("hk_{}", "a".repeat(64));
+            replied(&format!(
+                "title: Add the db feature rule\nsummary: Added rule 21, as the session with {key} showed."
+            ))
+        };
+        assert_eq!(
+            world.tonight(&mut engine),
+            [(
+                "refused",
+                "the pull request's text looks like a harness API key".to_string()
+            )]
+        );
+    }
+
+    #[test]
     fn two_sessions_with_the_same_fix_open_one_pr() {
         let world = World::new();
         world.seen_in(&["3f9a1c2e", "b71d0a44"], FINGERPRINT);
