@@ -603,4 +603,22 @@ async fn a_project_memory_may_take_a_name_someone_holds_privately(db: PgPool) {
         kept, 1,
         "the private memory is untouched, though no longer reachable by name"
     );
+    use harness_server::domain::search::{self, SearchParams};
+    let own = |query: &str| SearchParams {
+        query: query.into(),
+        memory_type: None,
+        limit: None,
+    };
+    let private_hits = |out: search::SearchOutput| {
+        let hits = out.results.into_iter();
+        hits.filter(|h| h.visibility == "private").count()
+    };
+    let hers = search::search(&s.state, &a, &s.alice, own("own")).await;
+    assert_eq!(
+        private_hits(hers.unwrap()),
+        1,
+        "search still finds it for its holder"
+    );
+    let his = search::search(&s.state, &b, &s.bob, own("own")).await;
+    assert_eq!(private_hits(his.unwrap()), 0, "and for nobody else");
 }
