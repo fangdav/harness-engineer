@@ -16,7 +16,7 @@ The person looking at harness-engineer's output is a developer deciding whether 
 
 ## Tokens
 
-Every colour, text style, distance and icon name of the menu-bar app (`docs/plans/04-menubar-ui/spec.md`) is in one file: `menubar/Sources/HarnessMenuBar/Tokens.swift`. No view names a colour, font, distance or icon directly.
+Every colour, text style, distance and icon name of the menu-bar app (`docs/plans/04-menubar-ui/spec.md`) is in one file: `menubar/Sources/HarnessMenuBar/Tokens.swift`. No view names a colour, font, distance or icon directly. The one exception is `Color.clear`, which draws nothing and is used once to measure the panel's height.
 
 The tokens are system colours, system text styles and SF Symbols only. The system swaps them for dark mode and increased contrast, so light and dark share one table. They do not grow with a text-size setting: ✅ on 2026-12-07 the panel drew the same pixels at `.dynamicTypeSize(.large)` and `.accessibility5` (macOS 26.7). A person who needs larger text uses the display's scaling or zoom.
 

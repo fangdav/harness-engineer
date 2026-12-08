@@ -1,0 +1,21 @@
+// Opens the panel, presses the button with the given name, waits, and prints the names of the
+// buttons and the heading afterwards.
+import AppKit
+import ApplicationServices
+func attr(_ e: AXUIElement, _ n: String) -> AnyObject? { var v: AnyObject?; return AXUIElementCopyAttributeValue(e, n as CFString, &v) == .success ? v : nil }
+func kids(_ e: AXUIElement) -> [AXUIElement] { (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] }
+func all(_ e: AXUIElement, _ role: String) -> [AXUIElement] { ((attr(e, kAXRoleAttribute) as? String) == role ? [e] : []) + kids(e).flatMap { all($0, role) } }
+func said(_ e: AXUIElement) -> String { [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap { attr(e, $0) as? String }.first { !$0.isEmpty } ?? "" }
+let app = NSWorkspace.shared.runningApplications.first { $0.bundleURL?.lastPathComponent == "Harness.app" }!
+let ax = AXUIElementCreateApplication(app.processIdentifier)
+let item = kids(attr(ax, "AXExtrasMenuBar") as! AXUIElement).first!
+AXUIElementPerformAction(item, kAXPressAction as CFString)
+Thread.sleep(forTimeInterval: 4)
+let windows = (attr(ax, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+guard let w = windows.first, let b = all(w, "AXButton").first(where: { said($0) == CommandLine.arguments[1] }) else { print("button not found"); exit(4) }
+AXUIElementPerformAction(b, kAXPressAction as CFString)
+Thread.sleep(forTimeInterval: 4)
+let after = (attr(ax, kAXWindowsAttribute) as? [AXUIElement])?.first ?? w
+print("heading:", all(after, "AXStaticText").first.map(said) ?? "", "| buttons:", all(after, "AXButton").map(said).filter { $0 == "Pause" || $0 == "Resume" })
+print("menu-bar item:", said(item))
+AXUIElementPerformAction(item, kAXPressAction as CFString)

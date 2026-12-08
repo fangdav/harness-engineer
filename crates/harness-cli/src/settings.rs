@@ -176,8 +176,8 @@ pub fn load(home: &Home) -> anyhow::Result<(Config, String)> {
 }
 
 /// The server and key `harness setup` works with. Without `--server` it repeats an earlier
-/// setup from what that one saved; a key given now replaces the saved one, which may be missing.
-/// No key in the answer means the person is asked for it.
+/// setup from what that one saved; a key given now replaces the saved one.
+/// No key in the answer means none is saved either, and the person is asked for it.
 pub fn setup_target(
     home: &Home,
     server: Option<String>,
@@ -188,8 +188,11 @@ pub fn setup_target(
         (None, _) if !home.config_file().exists() => {
             bail!("the first setup needs the server: harness setup --server <URL>")
         }
-        (None, Some(key)) => Ok((server_url(home)?, Some(key))),
-        (None, None) => load(home).map(|(config, saved)| (config.server_url, Some(saved))),
+        (None, key) => {
+            let saved = std::fs::read_to_string(home.credentials_file()).ok();
+            let saved = saved.map(|saved| saved.trim().to_string());
+            Ok((server_url(home)?, key.or(saved)))
+        }
     }
 }
 
@@ -497,10 +500,10 @@ mod tests {
         let saved = ("https://h.example".to_string(), Some("hk_new".to_string()));
         // The credentials file is missing: a key given now is enough.
         assert_eq!(target(None, Some("hk_new")), Ok(saved));
-        assert!(
-            target(None, None)
-                .unwrap_err()
-                .contains("missing credentials")
+        // With neither, the person is asked for the key.
+        assert_eq!(
+            target(None, None),
+            Ok(("https://h.example".to_string(), None))
         );
         std::fs::write(home.credentials_file(), "hk_saved\n").unwrap();
         assert_eq!(
