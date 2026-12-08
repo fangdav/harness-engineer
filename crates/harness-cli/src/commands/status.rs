@@ -14,6 +14,18 @@ const NIGHTLY_ACTIONS: usize = 5;
 /// A model's reply and a nightly log line are as long as their writer made them.
 const LINE_CHARS: usize = 200;
 const TRIPWIRE_WARNING: &str = "condensed output is far smaller than usual; run `harness doctor`";
+const UNREADABLE_WARNING: &str =
+    "a large transcript held no readable prompts; run `harness doctor`";
+
+fn warnings(s: &Status) -> Vec<&'static str> {
+    [
+        s.tripwire.then_some(TRIPWIRE_WARNING),
+        s.unreadable.then_some(UNREADABLE_WARNING),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
 
 /// What `harness status` shows. Counts, costs and memory names only (rule 2).
 #[derive(Debug, PartialEq)]
@@ -29,6 +41,8 @@ pub struct Status {
     /// When, project, whether it succeeded, and what it filed or why it failed.
     pub last_run: Option<(DateTime<Utc>, String, bool, String)>,
     pub tripwire: bool,
+    /// A session was dropped in the last day because its large transcript held no prompts.
+    pub unreadable: bool,
     /// The local date of the last nightly run the daemon started.
     pub nightly_last: Option<NaiveDate>,
     /// What the last nightly run did, the most important first.
@@ -78,8 +92,8 @@ pub fn gather(home: &Home, now: DateTime<Utc>, run: &mut Runner<'_>) -> anyhow::
             .iter()
             .rev()
             .take(TRIPWIRE_WINDOW)
-            .any(state::RunRecord::tripped)
-            || state::format_doubt(home, now),
+            .any(state::RunRecord::tripped),
+        unreadable: state::format_doubt(home, now),
         nightly_last: state::nightly_last(home),
         nightly_actions: slow::recent_actions(home, NIGHTLY_ACTIONS)
             .into_iter()
@@ -118,8 +132,8 @@ pub fn render(s: &Status) -> String {
             if *ok { "ok" } else { "failed" }
         ));
     }
-    if s.tripwire {
-        out.push_str(&format!("warning    {TRIPWIRE_WARNING}\n"));
+    for warning in warnings(s) {
+        out.push_str(&format!("warning    {warning}\n"));
     }
     if s.nightly_last.is_some() || !s.nightly_actions.is_empty() {
         out.push_str(&match s.nightly_last {
@@ -143,7 +157,7 @@ pub fn json(s: &Status) -> serde_json::Value {
     } else {
         "running"
     };
-    let warnings: Vec<&str> = s.tripwire.then_some(TRIPWIRE_WARNING).into_iter().collect();
+    let warnings = warnings(s);
     serde_json::json!({
         "daemon": daemon,
         "paused": s.paused,
@@ -204,6 +218,7 @@ mod tests {
                 "filed: orders-tests-need-db-feature".into(),
             )),
             tripwire: false,
+            unreadable: false,
             nightly_last: Some("2026-12-02".parse().unwrap()),
             nightly_actions: vec![
                 action(
@@ -244,6 +259,7 @@ mod tests {
             paused: true,
             daemon_loaded: false,
             tripwire: true,
+            unreadable: false,
             last_run: Some((
                 "2026-12-02T10:14:00.039188Z".parse().unwrap(),
                 "acme-shop".into(),
@@ -354,6 +370,7 @@ mod tests {
         );
         let tripped = render(&Status {
             tripwire: true,
+            unreadable: false,
             nightly_last: None,
             nightly_actions: vec![],
             last_run: Some((
@@ -496,6 +513,7 @@ mod tests {
                     "filed: a; superseded: b -> c".into()
                 )),
                 tripwire: true,
+                unreadable: false,
                 nightly_last: Some("2026-12-01".parse().unwrap()),
                 nightly_actions: vec![action("skipped", "no eligible kind")],
             }
@@ -535,13 +553,17 @@ mod tests {
         let (_dir, home) = temp_home();
         let now: DateTime<Utc> = "2026-12-02T20:00:00Z".parse().unwrap();
         let mut loaded = |_: &str, _: &[String]| Ok(String::new());
-        assert!(!gather(&home, now, &mut loaded).unwrap().tripwire);
+        assert!(!gather(&home, now, &mut loaded).unwrap().unreadable);
         state::mark_format_doubt(&home, now).unwrap();
         let soon = gather(&home, now + Duration::hours(23), &mut loaded).unwrap();
-        assert!(soon.tripwire);
-        assert!(render(&soon).contains(TRIPWIRE_WARNING));
+        assert!(soon.unreadable && !soon.tripwire);
+        assert!(render(&soon).ends_with(&format!("warning    {UNREADABLE_WARNING}\n")));
+        assert_eq!(
+            json(&soon)["warnings"],
+            serde_json::json!([UNREADABLE_WARNING])
+        );
         let later = gather(&home, now + Duration::hours(25), &mut loaded).unwrap();
-        assert!(!later.tripwire);
+        assert!(!later.unreadable);
     }
 
     #[test]

@@ -225,11 +225,16 @@ pub async fn doctor(home: &Home, cwd: &Path, env: &Env<'_>, run: &mut Runner<'_>
         .rev()
         .take(TRIPWIRE_WINDOW)
         .any(state::RunRecord::tripped);
+    // `harness status` sends its warning here, so both of its causes must fail this check.
+    let unreadable = state::format_doubt(home, chrono::Utc::now());
     out.push(check(
         "runs",
-        !tripped,
+        !tripped && !unreadable,
         if tripped {
             "condensed output is far smaller than usual: the transcript format probably changed"
+                .into()
+        } else if unreadable {
+            "a session was dropped in the last day because its large transcript held no readable prompts: the transcript format probably changed"
                 .into()
         } else {
             format!("{} runs on record", runs.len())
@@ -468,6 +473,14 @@ mod tests {
         let c = doctor(&home, dir.path(), &env(true), &mut run).await;
         let c = find(&c, "runs");
         assert_eq!((c.ok, c.detail.as_str()), (true, "11 runs on record"));
+        state::mark_format_doubt(&home, chrono::Utc::now()).unwrap();
+        let c = doctor(&home, dir.path(), &env(true), &mut run).await;
+        let c = find(&c, "runs");
+        assert!(
+            !c.ok
+                && c.detail
+                    .starts_with("a session was dropped in the last day")
+        );
     }
 
     fn find<'a>(checks: &'a [Check], name: &str) -> &'a Check {
