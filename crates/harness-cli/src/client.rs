@@ -45,7 +45,10 @@ impl Client {
     }
 
     async fn json(&self, req: reqwest::RequestBuilder) -> anyhow::Result<Value> {
-        let res = req.bearer_auth(&self.key).send().await?;
+        // The address in reqwest's own message carries the whole query, so it is left out.
+        let res = req.bearer_auth(&self.key).send().await.map_err(|e| {
+            anyhow!(e.without_url()).context(format!("could not reach {}", self.base))
+        })?;
         let status = res.status();
         let body: Value = res.json().await.unwrap_or(Value::Null);
         if !status.is_success() {

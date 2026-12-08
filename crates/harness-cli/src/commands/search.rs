@@ -40,7 +40,12 @@ fn render_results(out: &Value) -> String {
             "{} — {}\n    {}\n",
             hit["name"].as_str().unwrap_or(""),
             hit["description"].as_str().unwrap_or(""),
-            hit["snippet"].as_str().unwrap_or("")
+            // The server marks the matched words for agents; a terminal would show the tags.
+            hit["snippet"]
+                .as_str()
+                .unwrap_or("")
+                .replace("<b>", "")
+                .replace("</b>", "")
         );
     }
     if let Some(note) = out["note"].as_str() {
@@ -81,7 +86,7 @@ mod tests {
     fn search_output_never_carries_escape_or_bidi_characters() {
         let out = json!({
             "results": [{"name": "relaunch-rule", "description": "armed \u{1b}[2Jbut no orders",
-                         "snippet": "relaunch \u{202e}the engine\r"}],
+                         "snippet": "relaunch \u{202e}the <b>engine</b>\r"}],
             "note": "keyword-only: embeddings unavailable"
         });
         assert_eq!(
