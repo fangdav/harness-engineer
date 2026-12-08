@@ -22,8 +22,8 @@ The report is [`docs/report/6.harness-engineer.pdf`](docs/report/6.harness-engin
 
 | Step | When | What happens |
 |---|---|---|
-| **Capture** | During a session | Small hooks note that a Claude Code session happened. The transcript never leaves the laptop. |
-| **Adapt** (fast lane) | About 10 minutes after a session ends | The laptop condenses the transcript and runs Claude Code on it without a window (`claude -p`, on your own subscription), which files the session's lessons as shared memories or replaces ones that are no longer true. |
+| **Capture** | During a session | Small hooks note that a Claude Code session happened. The transcript is never sent to the shared server. |
+| **Adapt** (fast lane) | About 10 minutes after a session ends | The laptop condenses the transcript and runs Claude Code on it without a window (`claude -p`, on your own subscription), which files the session's lessons as shared memories or replaces ones that are no longer true. The shortened transcript goes to the same model provider the session itself used, and nowhere else; lines that look like a secret are taken out first. |
 | **Recall** | At the start of every session | The agent gets a short, ranked block of team memories, and five tools (over MCP, the protocol agents call tools through) to search, read, write, update and archive them. |
 | **Optimize** (slow lane) | Nightly | Friction seen in two or more sessions within 14 days becomes a pull request on the repository's instruction files. Instructions that merged code made stale get a pull request that removes them. |
 | **Check** | At least 14 days after a merge, once 10 sessions have run since | The nightly run compares how often the failure behind that change came back before and after, and opens a revert when the change did not help. |
