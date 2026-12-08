@@ -78,7 +78,7 @@ One file per session part, `~/.harness/signals/<session_id>-<from_offset>.json`,
 
 - The name is the key, so writing the same part twice replaces the file. A session with no signals still gets a record: 05 needs the number of sessions.
 - `example` is at most 300 characters, with `/Users/<name>/` and `/home/<name>/` replaced by `~/`.
-- **Secrets.** A signal whose fingerprint or example trips the secret scanner (✅ `crates/harness-core/src/secrets.rs:33`) is dropped whole.
+- **Secrets.** A signal whose fingerprint or example trips the secret scanner (✅ `crates/harness-core/src/secrets.rs:40`) is dropped whole.
 - Records older than 90 days are deleted by the nightly run. 05's longest window is 14 + 45 days.
 - This shape is the summary a server table would hold later, less `people` (decision 3).
 
