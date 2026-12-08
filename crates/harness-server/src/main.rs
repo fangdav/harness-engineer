@@ -1,6 +1,6 @@
 use clap::{Parser, Subcommand};
 use harness_server::admin::{self, AdminCmd};
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
 
 #[derive(Parser)]
 #[command(
@@ -36,7 +36,7 @@ async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     let db = PgPoolOptions::new()
         .max_connections(10)
-        .connect(&std::env::var("DATABASE_URL")?)
+        .connect_with(connect_options(&std::env::var("DATABASE_URL")?)?)
         .await?;
     match cli.cmd {
         Cmd::Admin { cmd } => {
@@ -84,5 +84,56 @@ async fn shutdown_signal() {
     tokio::select! {
         _ = ctrl_c => {}
         _ = sigterm => {}
+    }
+}
+
+/// A database on another machine is reached over TLS or not at all. sqlx's own default asks for
+/// TLS and falls back to plain text when it is refused, which anyone on the path can arrange.
+fn connect_options(url: &str) -> anyhow::Result<PgConnectOptions> {
+    let options: PgConnectOptions = url.parse()?;
+    let host = options.get_host();
+    // A bare name is this machine or a container beside it; an address is local only as loopback.
+    let local =
+        !host.contains(['.', ':']) || host == "127.0.0.1" || host.trim_matches(['[', ']']) == "::1";
+    let weak = matches!(
+        options.get_ssl_mode(),
+        PgSslMode::Disable | PgSslMode::Allow | PgSslMode::Prefer
+    );
+    Ok(if weak && !local {
+        options.ssl_mode(PgSslMode::Require)
+    } else {
+        options
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_database_on_another_machine_is_reached_over_tls() {
+        let mode = |url: &str| connect_options(url).unwrap().get_ssl_mode();
+        for url in [
+            "postgres://u:p@db.example.com/harness",
+            "postgres://u:p@db.example.com/harness?sslmode=disable",
+            "postgres://u:p@db.example.com/harness?sslmode=prefer",
+            "postgres://u:p@10.0.0.5/harness",
+            "postgres://u:p@[2001:db8::1]/harness",
+        ] {
+            assert!(matches!(mode(url), PgSslMode::Require), "{url}");
+        }
+        assert!(matches!(
+            mode("postgres://u:p@db.example.com/harness?sslmode=verify-full"),
+            PgSslMode::VerifyFull
+        ));
+        for url in [
+            "postgres://u:p@localhost/harness",
+            "postgres://u:p@127.0.0.1:5432/harness",
+            "postgres://u:p@db/harness",
+            "postgres://u:p@[::1]/harness",
+        ] {
+            assert!(matches!(mode(url), PgSslMode::Prefer), "{url}");
+        }
+        assert!(connect_options("not a url").is_err());
     }
 }
