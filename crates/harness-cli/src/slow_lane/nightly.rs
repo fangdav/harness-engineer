@@ -698,7 +698,9 @@ fn staleness(
         if change::may_merge(&check) {
             match merge(run, target.slug, &done.detail, &opened.head) {
                 Ok(number) => {
-                    let detail = format!("#{number} merges once GitHub's own requirements are met");
+                    let detail = format!(
+                        "#{number} merges as soon as GitHub's own requirements are met (at once when there are none)"
+                    );
                     log.add("merged", &fingerprint, detail)
                 }
                 Err(e) => log.add("failed", &fingerprint, format!("{e:#}")),
@@ -2121,7 +2123,7 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
                 ("opened", PR_URL.to_string()),
                 (
                     "merged",
-                    "#15 merges once GitHub's own requirements are met".to_string()
+                    "#15 merges as soon as GitHub's own requirements are met (at once when there are none)".to_string()
                 )
             ]
         );
@@ -2224,7 +2226,7 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
                 r#"{"state":"OPEN","autoMergeRequest":{"enabledAt":"x"},"headRefOid":"HEAD"}"#,
                 (
                     "merged",
-                    "#15 merges once GitHub's own requirements are met".to_string(),
+                    "#15 merges as soon as GitHub's own requirements are met (at once when there are none)".to_string(),
                 ),
             ),
             (
@@ -2608,7 +2610,7 @@ Close this pull request. If it is already merged, revert its one commit: `gh pr 
                 ("opened", PR_URL.to_string()),
                 (
                     "merged",
-                    "#15 merges once GitHub's own requirements are met".to_string()
+                    "#15 merges as soon as GitHub's own requirements are met (at once when there are none)".to_string()
                 )
             ]
         );

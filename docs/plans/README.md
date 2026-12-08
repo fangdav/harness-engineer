@@ -23,16 +23,16 @@ One list, gathered from every change log and every spec's "Not verified" section
 
 **An engineer with this repository and a Mac can close these** (most valuable first):
 
-1. The engine's tighter limits rest on a header the client sends; the source should come from the key (`crates/harness-server/src/auth.rs`; 01 log, finding 5).
+1. ~~The engine's tighter limits rest on a header the client sends.~~ Left as it is, 2026-12-08: the header only ever tightens what a key may do (`crates/harness-server/src/domain/memories.rs:59`), the laptop sets it in the engine's MCP config and the engine's tools cannot edit that file, and a second key for the engine would sit on the same laptop as the first. Reopen if a key is ever given to something that should be held to the engine's limits.
 2. ~~Real memory names from the first imported pool are still in code and tests.~~ Done 2026-12-08: invented names in all of `crates/`. Left: `docs/presentation/demo.sh` and the older plans and logs still name the real project.
 3. ~~If the transcript format changes, sessions are dropped as "under three prompts" with no warning.~~ Done 2026-12-08 (02 spec, decision 26): the daemon's log names each one. Left: `harness status` does not show it.
 4. ~~`sslmode` is not enforced on `DATABASE_URL`.~~ Done 2026-12-08 (01 spec, change table): TLS is required to a remote database. Left: the certificate is not checked by default.
 5. `harness import`: always project-visible, `[[links]]` written as file stems are not resolved, CRLF and zero-width handling undecided.
 6. CI runs neither the sqlx check, `swift test` nor `cargo audit`.
 7. Deploy hardening: the image runs as root, `caddy:2` is not pinned, the local test database listens on all interfaces, the secrets bundle rests in S3 for a day.
-8. `NO_PROXY` is not copied for the daemon, and `debugging.md` has no proxy entry.
-9. The slow lane names its model `opus` instead of a pinned id (03 spec, decision 28).
-10. A pull request left unlabelled by a failed create is not adopted later; "merges once GitHub's own requirements are met" misleads on a repo with no checks.
+8. `NO_PROXY` is not copied for the daemon. Looked at 2026-12-08 and left: it needs a second stored setting threaded to three commands, for a set-up nobody has reported. `debugging.md` has no proxy entry.
+9. The slow lane names its model `opus` instead of a pinned id (03 spec, decision 28). Not done on purpose: changing `skills/slow-lane/flags.json` changes its hash, which voids every recorded eval pass and closes the agent's merges until all suites are re-run, and which model to pin is a model-quality default (rule 19).
+10. A pull request left unlabelled by a failed create is not adopted later; ~~the merge line misleads on a repo with no checks~~ (reworded 2026-12-08).
 11. The project slug is parsed back out of the engine's prompt (`crates/harness-cli/src/adapters/engine.rs`).
 12. Slow-lane review items R7, R10, R11, R13 (slow-lane log, Follow-ups).
 13. Smaller server items: `doctor` passes a revoked key, `memory_update` cannot reach a `_team` memory, private and project names can shadow each other, the installer (01 plan, Task 21) is not built.
