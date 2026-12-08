@@ -122,13 +122,18 @@ pub async fn doctor(home: &Home, cwd: &Path, env: &Env<'_>, run: &mut Runner<'_>
                 p.display()
             ),
         ),
-        _ => check(
+        (Some(p), false, false) if exports_key(p) => check(
             "key env",
             false,
             format!(
                 "HARNESS_API_KEY is not set: open a new terminal (setup added it to {})",
-                profile.map_or("your shell profile".into(), |p| p.display().to_string())
+                p.display()
             ),
+        ),
+        _ => check(
+            "key env",
+            false,
+            "HARNESS_API_KEY is not set and your shell profile does not export it: run `harness setup`",
         ),
     });
     let codex_mcp = std::fs::read_to_string(home.codex_config())
@@ -260,6 +265,11 @@ pub async fn doctor(home: &Home, cwd: &Path, env: &Env<'_>, run: &mut Runner<'_>
         )),
     }
     out
+}
+
+/// Whether the shell profile still has the line setup adds.
+fn exports_key(profile: &Path) -> bool {
+    std::fs::read_to_string(profile).is_ok_and(|text| text.contains("export HARNESS_API_KEY="))
 }
 
 #[cfg(test)]
@@ -561,6 +571,18 @@ mod tests {
             root: dir.path().to_path_buf(),
         };
         let mut run = |_: &str, _: &[String]| Ok(String::new());
+        let checks = doctor(&home, dir.path(), &env(false), &mut run).await;
+        let c = find(&checks, "key env");
+        assert!(!c.ok);
+        assert_eq!(
+            c.detail,
+            "HARNESS_API_KEY is not set and your shell profile does not export it: run `harness setup`"
+        );
+        std::fs::write(
+            dir.path().join(".zshrc"),
+            "export HARNESS_API_KEY=\"$(cat \"$HOME/.config/harness/credentials\")\"\n",
+        )
+        .unwrap();
         let checks = doctor(&home, dir.path(), &env(false), &mut run).await;
         let c = find(&checks, "key env");
         assert!(!c.ok);

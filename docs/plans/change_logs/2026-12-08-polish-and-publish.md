@@ -81,6 +81,7 @@ Left from the review, not done:
 | 12-08, round 10 | The token rule now names its one exception, `Color.clear` used to measure the panel | Finding 6 | `.agent/rules/design.md`, spec §11 | Done |
 | 12-08, round 11 | Pressed a proposal row in the real panel | Spec §12 still listed the click as unverified | `swift menubar/scripts/press.swift "Open pull request 5"`: app in front afterwards was the browser; a one-line AppleScript that compares only the front tab's address answered "front tab is pull request 5" | Works |
 | 12-08, round 11 | Looked at the panel in light appearance in the running app | Light had only been drawn off screen | The app started with `-NSRequiresAquaSystemAppearance YES` (light for that app only; the system setting was not touched): [panel-live-light.png](../04-menubar-ui/panel-live-light.png), 0 elements with no spoken name | Looks right. The normal app was started again afterwards |
+| 12-08, round 12 | `harness doctor` reads the shell profile before it says setup added the key line there | It said "open a new terminal (setup added it to ~/.zshrc)" whenever the key was missing, without looking; with the line gone that advice is wrong | `exports_key` in `crates/harness-cli/src/commands/doctor.rs`; test `a_missing_key_in_the_environment_fails_with_the_profile_path` covers both messages; `cargo test --workspace`: 488 passed, 0 failed | Done. With the line missing it now says to run `harness setup` |
 
 ## Where it runs
 
