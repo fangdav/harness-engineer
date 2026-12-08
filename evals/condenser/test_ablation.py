@@ -10,6 +10,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -170,8 +171,9 @@ class Real(unittest.TestCase):
         pm = candidates(10)
         pm[1]["user_prompts"] = 2
         pm[2]["a5_bytes"] = 600_001
-        chosen = ablation.select_sessions({"prediction-market": pm, "fight-model": candidates(3)})
-        self.assertEqual([c["path"] for c in chosen if c["repo"] == "prediction-market"],
+        with mock.patch.object(ablation, "REPOS", ["pear-shop", "fig-notes"]):
+            chosen = ablation.select_sessions({"pear-shop": pm, "fig-notes": candidates(3)})
+        self.assertEqual([c["path"] for c in chosen if c["repo"] == "pear-shop"],
                          [f"/t/{i}.jsonl" for i in (0, 3, 4, 5, 6, 7, 8, 9)])
         self.assertEqual([(c["id"], c["split"]) for c in chosen][:3], [("p01", "dev"), ("p02", "holdout"), ("p03", "dev")])
         self.assertEqual([(c["id"], c["split"]) for c in chosen][8:], [("f01", "dev"), ("f02", "holdout"), ("f03", "dev")])
