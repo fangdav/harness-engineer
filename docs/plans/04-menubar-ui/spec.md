@@ -307,8 +307,8 @@ On this Mac, 2026-12-02. The prototype lived in a scratch folder and is not comm
 
 | Claim | Why unverified | Settled by |
 |---|---|---|
-| The panel looks right in light and dark mode | Settled for dark 2026-12-08: seen in the running app ([panel-live-round10.png](panel-live-round10.png), and with trouble and paused beside it). Light has only been drawn off screen by the tests ([panel.png](panel.png)) | Light: a look at the running app with the system in light mode |
-| A click on a proposal row opens the browser | The row is a button with the right spoken name in the running app, but nobody has pressed it there; `Proposal.link` is unit-tested | Acceptance D3 |
+| ~~The panel looks right in light and dark mode~~ | Settled 2026-12-08: seen in the running app in dark ([panel-live-round10.png](panel-live-round10.png), with trouble and paused beside it) and in light ([panel-live-light.png](panel-live-light.png); the app was started with `-NSRequiresAquaSystemAppearance YES`, which makes that one app light) | Done |
+| ~~A click on a proposal row opens the browser~~ | Settled 2026-12-08: pressing the row for pull request 5 in the running app brought the browser to the front with that pull request as its front tab (change log of 2026-12-08, round 11) | Done |
 | ~~The Pause button changes the real marker file~~ | Settled 2026-12-08: Pause in the running app made `~/.harness/state/paused`, Resume removed it (change log of 2026-12-08, round 10) | Done |
 | ~~The Rust code in the plan compiles as written~~ | Settled: the code is built and passes the cargo gate | Done |
 | `gh` finds its login when `harness` is started by an app that Login Items started | Only an empty-environment `open` was tried, with a fake `harness` | Acceptance D1 starts the app with an empty environment and D3 lists a real PR through it. 03's own check for launchd is still open (✅ `../03-slow-lane-signals/spec.md:379`) |

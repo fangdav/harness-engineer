@@ -79,6 +79,8 @@ Left from the review, not done:
 | 12-08, round 10 | `harness setup` with a saved server and no saved key now asks for the key | Finding 4: it failed with "missing credentials: run `harness setup`", the command just run | `settings::setup_target`; `cargo test -p harness-cli setup_without`: 1 passed | Done |
 | 12-08, round 10 | Pressed Pause, then Resume, in the real panel | Spec §12 still listed the button as unverified (finding 7) | After Pause: heading "Paused", button "Resume", `~/.harness/state/paused` exists, `harness status` says paused. After Resume: the file is gone and status says running | Works. Two Resume tries first failed in the script, which had left the panel open; the daemon was paused for a few minutes meanwhile |
 | 12-08, round 10 | The token rule now names its one exception, `Color.clear` used to measure the panel | Finding 6 | `.agent/rules/design.md`, spec §11 | Done |
+| 12-08, round 11 | Pressed a proposal row in the real panel | Spec §12 still listed the click as unverified | `swift menubar/scripts/press.swift "Open pull request 5"`: app in front afterwards was the browser; a one-line AppleScript that compares only the front tab's address answered "front tab is pull request 5" | Works |
+| 12-08, round 11 | Looked at the panel in light appearance in the running app | Light had only been drawn off screen | The app started with `-NSRequiresAquaSystemAppearance YES` (light for that app only; the system setting was not touched): [panel-live-light.png](../04-menubar-ui/panel-live-light.png), 0 elements with no spoken name | Looks right. The normal app was started again afterwards |
 
 ## Where it runs
 

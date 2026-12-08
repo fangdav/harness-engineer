@@ -1,5 +1,5 @@
-// Opens the panel, presses the button with the given name, waits, and prints the names of the
-// buttons and the heading afterwards.
+// Opens the panel, presses the button whose name starts with the given words, waits, and prints
+// the heading and the Pause or Resume button afterwards, and which app is then in front.
 import AppKit
 import ApplicationServices
 func attr(_ e: AXUIElement, _ n: String) -> AnyObject? { var v: AnyObject?; return AXUIElementCopyAttributeValue(e, n as CFString, &v) == .success ? v : nil }
@@ -12,10 +12,11 @@ let item = kids(attr(ax, "AXExtrasMenuBar") as! AXUIElement).first!
 AXUIElementPerformAction(item, kAXPressAction as CFString)
 Thread.sleep(forTimeInterval: 4)
 let windows = (attr(ax, kAXWindowsAttribute) as? [AXUIElement]) ?? []
-guard let w = windows.first, let b = all(w, "AXButton").first(where: { said($0) == CommandLine.arguments[1] }) else { print("button not found"); exit(4) }
+guard let w = windows.first, let b = all(w, "AXButton").first(where: { said($0).hasPrefix(CommandLine.arguments[1]) }) else { print("button not found"); exit(4) }
 AXUIElementPerformAction(b, kAXPressAction as CFString)
 Thread.sleep(forTimeInterval: 4)
 let after = (attr(ax, kAXWindowsAttribute) as? [AXUIElement])?.first ?? w
 print("heading:", all(after, "AXStaticText").first.map(said) ?? "", "| buttons:", all(after, "AXButton").map(said).filter { $0 == "Pause" || $0 == "Resume" })
 print("menu-bar item:", said(item))
+print("app in front:", NSWorkspace.shared.frontmostApplication?.localizedName ?? "none")
 AXUIElementPerformAction(item, kAXPressAction as CFString)
