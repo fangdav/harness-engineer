@@ -302,7 +302,7 @@ GitHub's own requirements still apply, because `--auto` waits for them. ❓ What
 | GitHub | The branch with the harness-file change, and the PR body: counts, 8-character session ids, examples. |
 | Anywhere else | Nothing |
 
-Examples are short pieces of a session, so they are scanned for secrets and have home folders removed (§3). ❓ A secret the scanner does not know would reach the PR body (§16).
+Examples are short pieces of a session, so they are scanned for secrets and have home folders removed (§3). Since 2026-12-08 they are scanned three times: when the signal is detected, again each time a stored record is read, and once more as part of the pull request's whole title and body, which is refused if anything in it is flagged (✅ `crates/harness-cli/src/slow_lane/nightly.rs:888`, with a test). ❓ A secret of a kind the scanner has no pattern for would still reach the PR body (§16).
 
 ## 12. Settings and cost controls
 
