@@ -215,6 +215,12 @@ mod tests {
             "---\nname: seed-the-db\ndescription: d\nallowed-tools: Bash\n---\nbody",
             "---\nname: seed-the-db\ndescription: d\nhooks:\n  PreToolUse: []\n---\nbody",
             "---\nname: seed-the-db\ndescription: d\nname: other\n---\nbody",
+            "---\nname: seed-the-db\ndescription: d\n\"allowed-tools\": Bash\n---\nbody",
+            "---\nname: seed-the-db\ndescription: d\n<<: {allowed-tools: Bash}\n---\nbody",
+            "---\r\nname: seed-the-db\r\ndescription: d\r\nhooks: {}\r\n---\r\nbody",
+            "\n---\nname: seed-the-db\ndescription: d\n---\nbody",
+            "\u{feff}---\nname: seed-the-db\ndescription: d\n---\nbody",
+            "---\nname: [seed-the-db]\ndescription: d\n---\nbody",
         ] {
             assert!(!has_only_name_and_description(bad), "{bad:?}");
         }
